@@ -15,7 +15,7 @@ function toCssTokenValue(value: string, prefix: string): string {
 export function generateExport(theme: DesignTheme): string {
   const lines: string[] = [];
 
-  lines.push(`/* Design System: ${theme.name} */`);
+  lines.push(`/* Alloy tokens */`);
   lines.push(`@import "tailwindcss";`);
   lines.push(
     `@import url("https://fonts.googleapis.com/css2?family=${encodeURIComponent(
@@ -70,37 +70,6 @@ export function generateExport(theme: DesignTheme): string {
     lines.push(`  font-weight: ${token.weight};`);
     lines.push("}");
   }
-
-  return lines.join("\n");
-}
-
-export function buildGlobalTokenCSS(theme: DesignTheme): string {
-  const lines: string[] = [];
-
-  lines.push(":root {");
-  lines.push(`  --ds-font-sans: "${theme.fontFamily}", sans-serif;`);
-
-  for (const [scaleName, steps] of Object.entries(theme.primitives)) {
-    for (const step of getSortedPrimitiveSteps(steps)) {
-      lines.push(`  --ds-color-${scaleName}-${step}: ${steps[step]};`);
-    }
-  }
-
-  for (const semantic of theme.semantics) {
-    lines.push(
-      `  --ds-color-${semantic.name}: ${toCssTokenValue(semantic.value, "--ds-color-")};`
-    );
-  }
-
-  for (const [tokenName, token] of Object.entries(theme.typography)) {
-    lines.push(`  --ds-text-${tokenName}: ${token.size};`);
-    lines.push(`  --ds-text-${tokenName}-lh: ${token.lineHeight};`);
-    lines.push(`  --ds-text-${tokenName}-ls: ${token.letterSpacing};`);
-    lines.push(`  --ds-text-${tokenName}-w: ${token.weight};`);
-  }
-
-  lines.push("}");
-  lines.push("body { font-family: var(--ds-font-sans); }");
 
   return lines.join("\n");
 }

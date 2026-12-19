@@ -36,6 +36,10 @@ jobs:
 
       - name: Build
         run: npm run build
+      - run: npm run lint
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

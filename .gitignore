@@ -22,3 +22,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+portable
+test-results
+playwright-report
+storybook-static
