@@ -76,7 +76,13 @@ export function Modal({
     </dialog>
   );
 }
-export function CopyButton({ text, label }: { text: string; label: string }) {
+export function CopyButton({
+  text,
+  label,
+}: {
+  text: string | (() => string);
+  label: string;
+}) {
   const [state, set] = useState("");
   useEffect(() => {
     if (state) {
@@ -90,7 +96,9 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
       title={state || label}
       onClick={async () => {
         try {
-          await navigator.clipboard.writeText(text);
+          await navigator.clipboard.writeText(
+            typeof text === "string" ? text : text(),
+          );
           set("Copied");
         } catch {
           set("Copy denied");

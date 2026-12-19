@@ -1,4 +1,6 @@
 import {
+  memo,
+  useCallback,
   lazy,
   Suspense,
   useState,
@@ -55,6 +57,72 @@ function initialSelection() {
     return "primary.500";
   }
 }
+
+type ScaleProps = {
+  s: string;
+  values: Record<number, string>;
+  selected: string;
+  pick: (key: string) => void;
+};
+function Swatches({
+  s,
+  values,
+  selected,
+  pick,
+  matrix = false,
+}: ScaleProps & { matrix?: boolean }) {
+  return (
+    <div className="strip">
+      {Object.entries(values).map(([k, v]) => (
+        <button
+          key={k}
+          aria-label={s + "." + k}
+          title={s + "." + k + " " + v}
+          aria-pressed={selected === s + "." + k}
+          style={{ background: v }}
+          onClick={() => pick(s + "." + k)}
+        >
+          {matrix && <span>{k}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const ScaleRow = memo(
+  function ScaleRow(props: ScaleProps) {
+    const { s, values, selected, pick } = props;
+    return (
+      <details open={!!selected}>
+        <summary>
+          <ChevronRight />
+          {s}
+          <small className="end">{Object.keys(values).length}</small>
+        </summary>
+        <Swatches {...props} />
+        <div className="steps">
+          {Object.entries(values).map(([k, v]) => (
+            <button
+              key={k}
+              aria-pressed={selected === s + "." + k}
+              onClick={() => pick(s + "." + k)}
+            >
+              <i className="chip" style={{ background: v }} />
+              {k}
+              <code className="end">{v.toUpperCase()}</code>
+            </button>
+          ))}
+        </div>
+      </details>
+    );
+  },
+  (a, b) =>
+    a.s === b.s &&
+    a.selected === b.selected &&
+    a.pick === b.pick &&
+    (a.values === b.values ||
+      JSON.stringify(a.values) === JSON.stringify(b.values)),
+);
 
 export default function App() {
   const {
@@ -136,29 +204,31 @@ export default function App() {
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
   }, []);
-  function pick(id: string) {
-    if (!valid(id)) {
-      warn("This scene uses a fallback. Add " + id + " to edit it.");
-      return;
-    }
+  const activate = useCallback((id: string, category = 0) => {
     tint(undefined);
     select(id);
     view("inspector");
     compare(false);
-    tab(
-      id.startsWith("type:")
-        ? 2
-        : id.startsWith("bp:")
-          ? 3
-          : refs.includes(id)
-            ? 0
-            : 1,
-    );
+    tab(category);
     try {
       sessionStorage.setItem(storage, id);
     } catch {
       /* storage disabled */
     }
+  }, []);
+  function pick(id: string) {
+    if (!valid(id)) {
+      warn("This scene uses a fallback. Add " + id + " to edit it.");
+      return;
+    }
+    const category = id.startsWith("type:")
+      ? 2
+      : id.startsWith("bp:")
+        ? 3
+        : refs.includes(id)
+          ? 0
+          : 1;
+    activate(id, category);
   }
   const matches = (s: string) =>
     s.toLowerCase().includes(query.trim().toLowerCase());
@@ -168,36 +238,22 @@ export default function App() {
     Object.keys(t.typography).map((s) => "type:" + s),
     Object.keys(t.breakpoints).map((s) => "bp:" + s),
   ];
-  const found = (query ? entries.flat() : entries[group]).filter((k) =>
-    matches(
-      k +
-        " " +
-        color(t, k) +
-        " " +
-        (t.semantics.find((x) => x.name === k)?.value || ""),
-    ),
-  );
+  const found = !query
+    ? entries[group]
+    : entries
+        .flat()
+        .filter((k) =>
+          matches(
+            k +
+              " " +
+              color(t, k) +
+              " " +
+              (t.semantics.find((x) => x.name === k)?.value || ""),
+          ),
+        );
   const scales = Object.keys(t.primitives).sort((a, b) =>
     a === "primary" ? -1 : b === "primary" ? 1 : 0,
   );
-  function swatches(s: string) {
-    return (
-      <div className="strip">
-        {Object.entries(live.primitives[s]).map(([k, v]) => (
-          <button
-            key={k}
-            aria-label={s + "." + k}
-            title={s + "." + k + " " + v}
-            aria-pressed={key === s + "." + k}
-            style={{ background: v }}
-            onClick={() => pick(s + "." + k)}
-          >
-            {matrix && <span>{k}</span>}
-          </button>
-        ))}
-      </div>
-    );
-  }
   function add() {
     const n = name.trim().toLowerCase();
     if (
@@ -401,29 +457,13 @@ export default function App() {
           </div>
           {group === 0 && !query
             ? scales.map((s) => (
-                <details open={s === scale} key={s}>
-                  <summary>
-                    <ChevronRight />
-                    {s}
-                    <small className="end">
-                      {Object.keys(t.primitives[s]).length}
-                    </small>
-                  </summary>
-                  {swatches(s)}
-                  <div className="steps">
-                    {Object.entries(live.primitives[s]).map(([k, v]) => (
-                      <button
-                        key={k}
-                        aria-pressed={key === s + "." + k}
-                        onClick={() => pick(s + "." + k)}
-                      >
-                        <i className="chip" style={{ background: v }} />
-                        {k}
-                        <code className="end">{v.toUpperCase()}</code>
-                      </button>
-                    ))}
-                  </div>
-                </details>
+                <ScaleRow
+                  key={s}
+                  s={s}
+                  values={live.primitives[s]}
+                  selected={scale === s ? key : ""}
+                  pick={activate}
+                />
               ))
             : found.map((k) => (
                 <button
@@ -510,7 +550,13 @@ export default function App() {
               {scales.map((s) => (
                 <section key={s}>
                   <h3>{s}</h3>
-                  {swatches(s)}
+                  <Swatches
+                    s={s}
+                    values={live.primitives[s]}
+                    selected={key}
+                    pick={activate}
+                    matrix
+                  />
                 </section>
               ))}
             </div>
@@ -772,7 +818,7 @@ export default function App() {
             <p>Adjust text-brand-primary for stronger contrast.</p>
           )}
           <footer>
-            <CopyButton label="Copy CSS" text={generateExport(t)} />
+            <CopyButton label="Copy CSS" text={() => generateExport(t)} />
           </footer>
         </aside>
       </div>

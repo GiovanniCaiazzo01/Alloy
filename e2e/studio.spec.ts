@@ -97,3 +97,44 @@ test("accessible studio on desktop and phone", async ({ page }) => {
     expect(issues).toEqual([]);
   }
 });
+test("picker drag is undoable and compiled Tailwind matches preview", async ({
+  page,
+}) => {
+  const picker = page.locator(".react-colorful__saturation");
+  const bounds = await picker.boundingBox();
+  if (!bounds) throw Error("Picker is missing");
+  await page.mouse.move(bounds.x + 20, bounds.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + 50, bounds.y + 55, { steps: 5 });
+  await page.mouse.up();
+  const login = page.getByRole("button", { name: "Login", exact: true });
+  const expected = await login.evaluate(
+    (el) => getComputedStyle(el).backgroundColor,
+  );
+  expect(expected).not.toBe("rgb(255, 196, 4)");
+  await page.getByLabel("Export", { exact: true }).click();
+  const raw = await page.getByLabel("Export output").inputValue();
+  const { compile } = await import("tailwindcss");
+  const compiler = await compile(
+    raw.replace(/^@import.*$/gm, "") + "@tailwind utilities;",
+  );
+  const css = compiler.build(["bg-background-brand-primary"]);
+  const actual = await page.evaluate((css) => {
+    const f = document.createElement("iframe");
+    document.body.append(f);
+    const doc = f.contentDocument!;
+    const style = doc.createElement("style");
+    style.textContent = css;
+    doc.head.append(style);
+    const target = doc.createElement("button");
+    target.className = "bg-background-brand-primary";
+    doc.body.append(target);
+    const result = getComputedStyle(target).backgroundColor;
+    f.remove();
+    return result;
+  }, css);
+  expect(actual).toBe(expected);
+  await page.keyboard.press("Escape");
+  await page.getByLabel("Undo").click();
+  await expect(login).toHaveCSS("background-color", "rgb(255, 196, 4)");
+});
