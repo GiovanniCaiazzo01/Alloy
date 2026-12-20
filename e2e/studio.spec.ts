@@ -138,3 +138,178 @@ test("picker drag is undoable and compiled Tailwind matches preview", async ({
   await page.getByLabel("Undo").click();
   await expect(login).toHaveCSS("background-color", "rgb(255, 196, 4)");
 });
+
+test("Alloy JSON replacement restores the token graph and live aliases", async ({
+  page,
+}) => {
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const exportGraph = async () => {
+    await button("Export").click();
+    await button("Alloy JSON").click();
+    const json = await page.getByLabel("Export output").inputValue();
+    await page.keyboard.press("Escape");
+    return json;
+  };
+  const hex = page.getByLabel("HEX", { exact: true });
+  await hex.fill("#abcdef");
+  await hex.press("Enter");
+  const saved = await exportGraph();
+  await button("Manrope System").click();
+  await page.getByText("Ocean Depths").click();
+  expect(JSON.parse(await exportGraph())).not.toEqual(JSON.parse(saved));
+
+  await button("Import").click();
+  await page.getByLabel("Token JSON").fill(saved);
+  await button("Replace").click();
+  await button("Apply import").click();
+  expect(JSON.parse(await exportGraph())).toEqual(JSON.parse(saved));
+
+  await expect(hex).toHaveValue("#ABCDEF");
+  await hex.fill("#123456");
+  await hex.press("Enter");
+  await expect(button("Login")).toHaveCSS("background-color", "rgb(18, 52, 86)");
+});
+
+test("recover an incompatible session from an exact backup", async ({ page }) => {
+  await page.waitForFunction(() => localStorage.getItem("alloy:studio:v1") !== null);
+  const raw = await page.evaluate(() => {
+    const key = "alloy:studio:v1";
+    const snapshot = JSON.parse(localStorage.getItem(key)!);
+    snapshot.theme.primitives.primary[500] = "#113355";
+    snapshot.origin.breakpoints.sm = "broken";
+    const data = JSON.stringify(snapshot, null, 2);
+    localStorage.setItem(key, data);
+    return data;
+  });
+  await page.reload();
+  await expect(page.getByRole("dialog", { name: "Recover session" })).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("alloy:studio:v1"))).toBe(raw);
+  expect(await page.evaluate(() => localStorage.getItem("alloy:studio:v1:backup"))).toBe(raw);
+  const backup = page.getByLabel("Session JSON");
+  await expect(backup).toHaveValue(raw);
+  await backup.fill(raw.replace('"broken"', '"440px"'));
+  await page.getByText("Restore session").click();
+  await page.reload();
+  await expect(page.getByLabel("HEX", { exact: true })).toHaveValue("#113355");
+  await page.getByTitle("Rename or reset document").click();
+  await page.getByText("Recover session").click();
+  await expect(backup).toHaveValue(raw);
+});
+
+test("preview, cancel and apply a palette with manual bulk edits as one action", async ({ page }) => {
+  await page.waitForFunction(() => localStorage.getItem("alloy:studio:v1") !== null);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const session = () => page.evaluate(() => JSON.parse(localStorage.getItem("alloy:studio:v1")!));
+  const original = await session();
+  await button("Edit palette").click();
+  await page.getByLabel("Hue shift").press("ArrowRight");
+  await button("Generate shades").click();
+  const shade = page.getByLabel("Shade 100", { exact: true });
+  expect(await shade.inputValue()).not.toBe(original.theme.primitives.primary[100]);
+  expect(await session()).toEqual(original);
+  await page.keyboard.press("Escape");
+  await button("Edit palette").click();
+  await expect(shade).toHaveValue(original.theme.primitives.primary[100]);
+  await button("Generate shades").click();
+  await page.getByLabel("Shade 500").fill("#123456");
+  await shade.fill("#invalid");
+  await button("Apply palette").click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(await session()).toEqual(original);
+  await shade.fill("#abcdef");
+  await button("Apply palette").click();
+  await expect(button("Login")).toHaveCSS("background-color", "rgb(18, 52, 86)");
+  expect((await session()).theme.primitives.primary[100]).toBe("#abcdef");
+  await button("Undo").click();
+  expect(await session()).toEqual(original);
+});
+
+test("keyboard increments and breakpoint sizes reach the scene and export", async ({ page }) => {
+  const title = page.getByRole("button", { name: "Welcome back" });
+  await title.click();
+  const weight = page.getByLabel("weight", { exact: true });
+  await weight.press("ArrowUp");
+  await expect(weight).toHaveValue("501");
+  await page.getByText("Responsive sizes").click();
+  const size = page.getByLabel("Size at md", { exact: true });
+  await size.fill("35px");
+  await size.press("Enter");
+  await expect(title.locator("..")).toHaveCSS("font-size", "35px");
+  await page.getByLabel("Mobile width").click();
+  await expect(title.locator("..")).not.toHaveCSS("font-size", "35px");
+  await page.reload();
+  await expect(size).toHaveValue("35px");
+  await page.getByLabel("Export", {exact: true}).click();
+  await expect(page.getByLabel("Export output")).toHaveValue(/@media \(min-width: 46.5rem\)[^@]+--text-title-large: 35px/);
+});
+
+test("existing v1 session keeps its distinct origin, aliases and theme through export", async ({ page }) => {
+  await page.waitForFunction(() => localStorage.getItem("alloy:studio:v1") !== null);
+  const snapshot = await page.evaluate(() => {
+    const key = "alloy:studio:v1";
+    const data = JSON.parse(localStorage.getItem(key)!);
+    data.theme.name = "Équipe • 東京";
+    data.theme.primitives.primary[500] = "#335577";
+    data.theme.semantics.push({
+      type: "color", name: "background-international-checkout-confirmation-primary-active",
+      value: "primary.500",
+    });
+    localStorage.setItem(key, JSON.stringify(data));
+    return data;
+  });
+  await page.reload();
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const hex = page.getByLabel("HEX", { exact: true });
+  await expect(hex).toHaveValue("#335577");
+  await hex.fill("#012345");
+  await hex.press("Enter");
+  await button("Undo").click();
+  await expect(hex).toHaveValue("#335577");
+  await button("Redo").click();
+  await page.reload();
+  snapshot.theme.primitives.primary[500] = "#012345";
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("alloy:studio:v1")!))).toEqual(snapshot);
+  await button("Export").click();
+  await button("Alloy JSON").click();
+  expect(JSON.parse(await page.getByLabel("Export output").inputValue())).toEqual({
+    format: "alloy/1", theme: snapshot.theme,
+  });
+});
+
+test("drag preview follows linked roles without saving, Escape cancels it", async ({ page }) => {
+  const login = page.getByRole("button", { name: "Login", exact: true });
+  const box = (await page.locator(".react-colorful__saturation").boundingBox())!;
+  await page.mouse.move(box.x + 10, box.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 80, box.y + 80, { steps: 4 });
+  await expect(login).not.toHaveCSS("background-color", "rgb(255, 196, 4)");
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("alloy:studio:v1")!).theme.primitives.primary[500])).toBe("#ffc404");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(login).toHaveCSS("background-color", "rgb(255, 196, 4)");
+  await expect(page.getByLabel("Undo", { exact: true })).toBeDisabled();
+});
+
+test.describe("phone session recovery", () => {
+  test.use({ viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true });
+
+  test("download the untouched session before starting over", async ({ page }) => {
+    const raw = '{"theme":{"name":"Équipe • 東京"},\n"origin":';
+    await page.waitForFunction(() => localStorage.getItem("alloy:studio:v1") !== null);
+    await page.evaluate(data => localStorage.setItem("alloy:studio:v1", data), raw);
+    await page.reload();
+    const link = page.getByRole("link", { name: "Download original" });
+    await expect(link).toBeVisible();
+    expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    const download = page.waitForEvent("download");
+    await link.tap();
+    const file = await download;
+    expect(file.suggestedFilename()).toBe("alloy-session.json");
+    const { readFile } = await import("node:fs/promises");
+    expect(await readFile(await file.path(), "utf8")).toBe(raw);
+    await page.getByRole("button", { name: "Keep backup and save current theme" }).tap();
+    await page.reload();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem("alloy:studio:v1:backup"))).toBe(raw);
+  });
+});

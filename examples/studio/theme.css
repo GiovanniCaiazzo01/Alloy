@@ -1,0 +1,4 @@
+:root {
+  --ink: blue;
+  --label: var(--ink);
+}

@@ -1,8 +1,10 @@
-import { useState, type CSSProperties } from "react";
+import { useText } from "./language";
+import { useId, useState, type CSSProperties } from "react";
 import { ArrowRight, Orbit, Search, Check } from "lucide-react";
-import { brand, color, type Theme } from "./model";
+import { brand, color, previewSize, type Theme } from "./model";
 
 function Landscape({ ink }: { ink: string }) {
+  const id = useId();
   return (
     <svg
       className="landscape"
@@ -11,11 +13,11 @@ function Landscape({ ink }: { ink: string }) {
       aria-hidden="true"
     >
       <defs>
-        <linearGradient id="sky" x2="0" y2="1">
+        <linearGradient id={id+"sky"} x2="0" y2="1">
           <stop stopColor={ink} />
           <stop offset="1" stopColor="#fff4dd" />
         </linearGradient>
-        <filter id="grain">
+        <filter id={id+"grain"}>
           <feTurbulence
             baseFrequency=".67"
             numOctaves="3"
@@ -23,7 +25,7 @@ function Landscape({ ink }: { ink: string }) {
           />
         </filter>
       </defs>
-      <rect width="480" height="156" fill="url(#sky)" />
+      <rect width="480" height="156" fill={`url(#${id}sky)`} />
       <circle cx="327" cy="80" r="52" fill="#fffbed" />
       {Array.from({ length: 6 }, (_, i) => (
         <path
@@ -50,7 +52,7 @@ function Landscape({ ink }: { ink: string }) {
       <rect
         width="100%"
         height="100%"
-        filter="url(#grain)"
+        filter={`url(#${id}grain)`}
         opacity=".23"
         style={{ mixBlendMode: "multiply" }}
       />
@@ -61,15 +63,24 @@ function Landscape({ ink }: { ink: string }) {
 export default function Scene({
   t,
   scene,
+  children,
+  narrow = false,
+  completed = false,
+  orbit = false,
   inspect,
   pick,
 }: {
   t: Theme;
   scene: string;
+  children?: React.ReactNode;
+  narrow?: boolean;
+  completed?: boolean;
+  orbit?: boolean;
   inspect: boolean;
   pick: (key: string) => void;
 }) {
-  const [done, set] = useState(false);
+  const txt = useText();
+  const [done, set] = useState(completed);
   const [query, search] = useState("");
   const get = (k: string, f: string) => color(t, k) || f;
   const ink = get(brand, "#ffc404"),
@@ -79,7 +90,7 @@ export default function Scene({
     const token = t.typography[key];
     return token
       ? {
-          fontSize: token.size,
+          fontSize: previewSize(t, key, narrow),
           fontWeight: token.weight,
           lineHeight: token.lineHeight,
           letterSpacing: token.letterSpacing,
@@ -91,6 +102,7 @@ export default function Scene({
     background: paper,
     color: fg,
   };
+  const examining = orbit && inspect;
   const act = (key: string) => (inspect ? pick(key) : set(!done));
   const auth = scene === "Sign in";
   const title = auth
@@ -123,15 +135,17 @@ export default function Scene({
         </strong>
         <h2 style={text("title-large")}>
           <button disabled={!inspect} onClick={() => pick("type:title-large")}>
-            {title}
+            {txt(title)}
           </button>
         </h2>
         {auth ? (
           <>
-            <p style={text("caption")}>Log in to your Meridian workspace.</p>
+            <p style={text("caption")}>{txt("Log in to your Meridian workspace.")}</p>
             <label>
-              Email address
+              {txt("Email address")}
               <input
+                readOnly={examining}
+                onClick={examining ? () => pick("border-neutral-primary") : undefined}
                 style={field}
                 placeholder="you@company.com"
                 type="email"
@@ -141,6 +155,8 @@ export default function Scene({
             <label>
               Password
               <input
+                readOnly={examining}
+                onClick={examining ? () => pick("border-neutral-primary") : undefined}
                 style={field}
                 placeholder="••••••••"
                 type="password"
@@ -150,7 +166,7 @@ export default function Scene({
           </>
         ) : scene === "Dashboard" ? (
           <>
-            <p style={text("body")}>Monthly revenue</p>
+            <p style={text("body")}>{txt("Monthly revenue")}</p>
             <strong style={text("display-small")}>$48,290</strong>
             <div className="bars">
               {[22, 57, 38, 61, 44, 75, 78, 67, 81, 98].map((n, i) => (
@@ -160,14 +176,15 @@ export default function Scene({
           </>
         ) : scene === "Marketing" ? (
           <p style={text("body")}>
-            A quieter place to plan your next adventure. Keep routes, ideas and
-            field notes together.
+            {txt("A quieter place to plan your next adventure. Keep routes, ideas and field notes together.")}
           </p>
         ) : (
           <>
             <label>
-              <Search size={16} /> Search
+              <Search size={16} /> {txt("Search")}
               <input
+                readOnly={examining}
+                onClick={examining ? () => pick("border-neutral-primary") : undefined}
                 style={field}
                 value={query}
                 onChange={(e) => search(e.target.value)}
@@ -179,37 +196,39 @@ export default function Scene({
               "Invite member",
               "Manage account",
             ]
+              .map(txt)
               .filter((x) => x.toLowerCase().includes(query.toLowerCase()))
               .map((x) => (
-                <button key={x} className="command" onClick={() => search(x)}>
+                <button key={x} className="command" onClick={() => examining ? pick("text-neutral-primary") : search(x)}>
                   {x}
                 </button>
               ))}
           </>
         )}
+        {children}
         <button
           data-role={brand}
           className="cta"
           style={{ background: ink, color: get("text-brand-primary", "#111") }}
           onClick={() => act(brand)}
         >
-          {done && !inspect ? (
+          {done && (!inspect || orbit) ? (
             <>
               <Check />
-              Done
+              {txt("Done")}
             </>
           ) : (
             <>
-              {label}
+              {txt(label)}
               <ArrowRight size={17} />
             </>
           )}
         </button>
         {auth && (
           <div className="signup">
-            New to Meridian?{" "}
+            {txt("New to Meridian?")}{" "}
             <button onClick={() => act("text-neutral-primary")}>
-              Create account
+              {txt("Create account")}
             </button>
           </div>
         )}

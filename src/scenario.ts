@@ -1,0 +1,89 @@
+export const fixtures = ["Loading","Empty","Error","Success"] as const;
+export const reports = ["Revenue","Expenses"] as const;
+export const themes = ["Light","Dark","Current"] as const;
+type Fixture = typeof fixtures[number];
+type Report = typeof reports[number];
+export type Focus = "Reports" | Report | "Report fixture" | "Report entries";
+export type Step =
+  | { kind:"focus"; value:Focus }
+  | { kind:"menu"; value:boolean }
+  | { kind:"report"; value:Report }
+  | { kind:"fixture"; value:Fixture }
+  | { kind:"scroll"; value:number }
+  | { kind:"theme"; value:typeof themes[number] };
+
+export type Dashboard = {
+  menu:boolean; report:Report; fixture:Fixture; scroll:number; focus?:Focus;
+};
+export const initialDashboard: Dashboard = {menu:false, report:"Revenue", fixture:"Success", scroll:0};
+
+export function advance(state: Dashboard, step: Step): Dashboard {
+  switch (step.kind) {
+    case "report": return {...state, report:step.value, menu:false, scroll:0, focus:"Reports"};
+    case "fixture": return {...state, fixture:step.value, scroll:0};
+    case "theme": return state;
+    default: return {...state, [step.kind]:step.value};
+  }
+}
+
+// Generate only known Dashboard operations. Never serialize DOM text, URLs or layout data.
+function instructions(step:Step): string[] {
+  const value = JSON.stringify(step.value);
+  switch (step.kind) {
+    case "theme": return [
+      `await page.getByLabel("Frame theme").selectOption(${value});`,
+      `await expect(frame.locator(":scope > button")).toContainText(${value});`,
+    ];
+    case "menu": return [
+      'await menu.click();',
+      `await expect(menu).toHaveAttribute("aria-expanded", "${step.value}");`,
+    ];
+    case "focus": {
+      const locator = step.value==="Report fixture" || step.value==="Report entries"
+        ? `frame.getByLabel(${value})` : `button(${value})`;
+      return [`await ${locator}.focus();`,`await expect(${locator}).toBeFocused();`];
+    }
+    case "report": return [
+      `await button(${value}).click();`,
+      `await expect(frame.getByRole("heading", { name: ${value} })).toBeVisible();`,
+    ];
+    case "fixture": {
+      const expected = {Loading:"Loading entries…",Empty:"No entries",Error:"Could not load entries",Success:"Entry 1 · $"};
+      return [
+        `await frame.getByLabel("Report fixture").selectOption(${value});`,
+        `await expect(frame).toContainText("${expected[step.value]}");`,
+      ];
+    }
+    case "scroll": return [
+      `await entries.evaluate(el => el.scrollTop = ${value});`,
+      `await expect.poll(() => entries.evaluate(el => el.scrollTop)).toBe(${value});`,
+    ];
+  }
+}
+
+export function exportScenario(steps:Step[], widths:number[]) {
+  const script = `import { test, expect } from "@playwright/test";
+
+// Use a clean context with baseURL pointing to the local Alloy preview.
+for (const width of ${JSON.stringify([...new Set(widths)])}) {
+  test("Orbit dashboard at " + width + "px", async ({ page }) => {
+    await page.goto("./");
+    await page.getByRole("button", { name: "Orbit", exact: true }).click();
+    await page.getByRole("button", { name: "Interact", exact: true }).click();
+    await page.getByLabel("Frame viewport").selectOption(String(width));
+    await page.getByText("Align row", { exact: true }).click();
+    const frame = page.locator(".orbitFrame").first();
+    const button = (name: string) => frame.getByRole("button", { name, exact: true });
+    const menu = button("Reports");
+    const entries = frame.getByLabel("Report entries");
+
+    ${steps.flatMap(instructions).join("\n    ")}
+  });
+}
+`;
+  const link = document.createElement("a");
+  link.download = "orbit.spec.ts";
+  link.href = URL.createObjectURL(new Blob([script],{type:"text/plain"}));
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href),1000);
+}

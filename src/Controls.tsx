@@ -1,15 +1,20 @@
+import { run } from "./engine";
+import { useText } from "./language";
 import { useState, useRef, useEffect, type ReactNode } from "react";
-import { X, Copy, Download, Check } from "lucide-react";
+import { Button } from "@base-ui/react/button";
+import { IconX, IconCopy, IconDownload, IconCheck } from "@tabler/icons-react";
 import { PRESETS } from "./constants";
 import { generateExport } from "./utils/export";
-import { check, parse, steps, type Theme } from "./model";
+import { parse, steps, type Theme } from "./model";
 
 export function Field({
   label,
+  numeric,
   value,
   save,
 }: {
   label: string;
+  numeric?: boolean;
   value: string;
   save: (v: string) => boolean;
 }) {
@@ -25,6 +30,15 @@ export function Field({
           set(undefined);
         }}
         onKeyDown={(e) => {
+          if (numeric && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+            const match = (draft ?? value).match(/^(-?[.0-9]+)(px|rem|em|%)?$/);
+            if (!match) return;
+            e.preventDefault();
+            const unit = match[2] ?? "";
+            const delta = e.shiftKey ? 10 : e.altKey || unit.endsWith("em") ? 0.1 : 1;
+            const next = Number(match[1]) + (e.key === "ArrowUp" ? delta : -delta);
+            if (save(Number(next.toFixed(5)) + unit)) set(undefined);
+          }
           if (e.key === "Escape") {
             e.preventDefault();
             set(undefined);
@@ -44,6 +58,7 @@ export function Modal({
   children: ReactNode;
   close: () => void;
 }) {
+  const txt = useText();
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current!;
@@ -67,8 +82,8 @@ export function Modal({
       <div className="stack">
         <div className="row">
           <h2>{title}</h2>
-          <button className="end" aria-label="Close dialog" onClick={close}>
-            <X />
+          <button className="end" aria-label={txt("Close dialog")} onClick={close}>
+            <IconX aria-hidden />
           </button>
         </div>
         {children}
@@ -83,6 +98,7 @@ export function CopyButton({
   text: string | (() => string);
   label: string;
 }) {
+  const txt = useText();
   const [state, set] = useState("");
   useEffect(() => {
     if (state) {
@@ -91,9 +107,9 @@ export function CopyButton({
     }
   }, [state]);
   return (
-    <button
+    <Button
       aria-label={label}
-      title={state || label}
+      title={txt(state) || label}
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(
@@ -105,9 +121,9 @@ export function CopyButton({
         }
       }}
     >
-      {state === "Copied" ? <Check /> : <Copy />}
-      <span aria-live="polite">{state || label}</span>
-    </button>
+      {state === "Copied" ? <IconCheck aria-hidden /> : <IconCopy aria-hidden />}
+      <span aria-live="polite">{txt(state) || label}</span>
+    </Button>
   );
 }
 export function Transfer({
@@ -119,6 +135,7 @@ export function Transfer({
   t: Theme;
   apply: (v: Theme) => void;
 }) {
+  const txt = useText();
   const [text, set] = useState(""),
     [merge, toggle] = useState(true),
     [json, format] = useState(false);
@@ -126,7 +143,7 @@ export function Transfer({
   if (title === "Presets")
     return (
       <>
-        <p>Start from a preset. Undo brings back your current document.</p>
+        <p>{txt("Start from a preset. Undo brings back your current document.")}</p>
         {PRESETS.map((p) => (
           <button key={p.name} className="preset" onClick={() => apply(p)}>
             {p.name}
@@ -141,8 +158,8 @@ export function Transfer({
     );
   if (title === "Export") {
     const data = json
-      ? JSON.stringify({ format: "alloy/1", theme: t }, null, 2)
-      : generateExport(check(t));
+      ? JSON.stringify(JSON.parse(generateExport(t, "json")), null, 2)
+      : generateExport(t);
     return (
       <>
         <div className="row">
@@ -158,19 +175,19 @@ export function Transfer({
         </div>
         <textarea
           readOnly
-          aria-label="Export output"
+          aria-label={txt("Export output")}
           value={data}
           onFocus={(e) => e.target.select()}
         />
         <div className="row">
-          <CopyButton label="Copy output" text={data} />
+          <CopyButton label={txt("Copy output")} text={data} />
           <a
             className="solid end"
             download={"alloy." + (json ? "json" : "css")}
             href={"data:text/plain;charset=utf-8," + encodeURIComponent(data)}
           >
-            <Download />
-            Download
+            <IconDownload aria-hidden />
+            {txt("Download")}
           </a>
         </div>
       </>
@@ -192,9 +209,9 @@ export function Transfer({
   ];
   return (
     <>
-      <div>Alloy JSON or structured color and type tokens</div>
+      <div>{txt("Alloy JSON or structured color and type tokens")}</div>
       <input
-        aria-label="JSON file"
+        aria-label={txt("JSON file")}
         type="file"
         accept=".json"
         onChange={async (e) => {
@@ -204,14 +221,14 @@ export function Transfer({
               set(await f.text());
               warn("");
             } catch {
-              warn("Unable to read file");
+              warn(txt("Unable to read file"));
               set("");
             }
         }}
       />
       <textarea
-        aria-label="Token JSON"
-        placeholder="Paste JSON here"
+        aria-label={txt("Token JSON")}
+        placeholder={txt("Paste JSON here")}
         value={text}
         onChange={(e) => {
           set(e.target.value);
@@ -220,28 +237,28 @@ export function Transfer({
       />
       <div className="row">
         <button aria-pressed={merge} onClick={() => toggle(true)}>
-          Merge
+          {txt("Merge")}
         </button>
         <button aria-pressed={!merge} onClick={() => toggle(false)}>
-          Replace
+          {txt("Replace")}
         </button>
       </div>
       {!merge && (
-        <p>Missing collections in partial files use Manrope defaults.</p>
+        <p>{txt("Missing collections in partial files use Manrope defaults.")}</p>
       )}
       {(issue || problem) && <p role="alert">{issue || problem}</p>}
       {next && (
         <>
           {["Colors", "Roles", "Text styles", "Breakpoints"].map((k, i) => (
             <div className="row" key={k}>
-              {k}
+              {txt(k)}
               <code className="end">
                 {count(t)[i]} → {count(next!)[i]}
               </code>
             </div>
           ))}
           <details>
-            <summary>Review resulting document</summary>
+            <summary>{txt("Review resulting document")}</summary>
             <pre>{JSON.stringify(next, null, 2)}</pre>
           </details>
         </>
@@ -251,8 +268,49 @@ export function Transfer({
         className="solid"
         onClick={() => next && apply(next)}
       >
-        Apply import
+        {txt("Apply import")}
       </button>
     </>
   );
+}
+
+export function PaletteEditor({ scale, apply }: {
+  scale: Record<number, string>;
+  apply: (next: Record<number, string>) => void;
+}) {
+  const txt = useText();
+  const [values, set] = useState(scale);
+  const [hue, shift] = useState(0);
+  const [chroma, adjust] = useState(0.04);
+  const [problem, warn] = useState("");
+  function generate() {
+    try {
+      const shades = run({ op: "palette", source: JSON.stringify(values[500]), hue, chroma });
+      set({ ...values, ...JSON.parse(shades), 500: values[500] });
+      warn("");
+    } catch (e) {
+      warn(String(e));
+    }
+  }
+  return <>
+    <p>{txt("Generate shades around 500 or edit individual colors.")}</p>
+    <label className="field">{txt("Hue shift")} {hue}°
+      <input type="range" min="-180" max="180" value={hue} onChange={e => shift(+e.target.value)} />
+    </label>
+    <label className="field">{txt("End chroma")} {chroma}
+      <input type="range" min="0" max="0.4" step="0.01" value={chroma} onChange={e => adjust(+e.target.value)} />
+    </label>
+    <button disabled={!values[500]} onClick={generate}>{txt("Generate shades")}</button>
+    {problem && <p role="alert">{problem}</p>}
+    <div className="palette-grid">
+      {Object.entries(values).map(([step, value]) => (
+        <label key={step} className="field">
+          <span className="row"><i className="chip" style={{ backgroundColor: value }} />{step}</span>
+          <input aria-label={txt("Shade") + " " + step} value={value}
+            onChange={e => set({ ...values, [step]: e.target.value })} />
+        </label>
+      ))}
+    </div>
+    <button className="solid" onClick={() => apply(values)}>{txt("Apply palette")}</button>
+  </>;
 }

@@ -1,0 +1,17 @@
+pkgname=alloy-studio-bin
+pkgver={pkgver}
+pkgrel=1
+pkgdesc='Local Alloy Token Studio (private candidate)'
+arch=('{machine}')
+url='{homepage}'
+# License and redistribution rights remain under review.
+depends=('glibc' 'gcc-libs' 'zlib')
+options=('!strip' '!debug')
+source=('{url}')
+sha256sums=('{digest}')
+
+package() {{
+  install -dm755 "$pkgdir/usr/bin" "$pkgdir/usr/lib"
+  cp -a "$srcdir/{name}" "$pkgdir/usr/lib/alloy-studio"
+  ln -s ../lib/alloy-studio/alloy-studio "$pkgdir/usr/bin/alloy-studio"
+}}

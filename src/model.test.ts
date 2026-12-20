@@ -68,3 +68,26 @@ test("rejects invalid units and malformed portable data", () => {
     ),
   ).toThrow();
 });
+test("contrast is symmetric and equivalent hex colors have unit contrast", () => {
+  expect(contrast("#abc", "#AABBCC")).toBe(1);
+  expect(contrast("#f00", "#fff")).toBeCloseTo(4, 2);
+  expect(contrast("#fff", "#f00")).toBeCloseTo(4, 2);
+});
+test("merge rejects ambiguous duplicate steps before JSON normalization", () => {
+  expect(() => parse('{"primitives":{"primary":{"500":"#111","500":"#222"}}}', base, true)).toThrow();
+});
+test("structured primitive trees and responsive type patches keep their data", () => {
+  const tree = { primitives: { brand: { 500: { $type: "color", $value: "#fa0" } } } };
+  const themed = parse(JSON.stringify(tree), base, true);
+  expect(themed.primitives.brand[500]).toBe("#fa0");
+  const patch = { typography: { body: { ...base.typography.body, sizes: { md: "21px", sm: "17px" } } } };
+  const merged = parse(JSON.stringify(patch), themed, true);
+  expect(merged.typography.body.sizes).toEqual(patch.typography.body.sizes);
+  expect(generateExport(merged)).toMatch(/--text-body: 17px;[\s\S]*--text-body: 21px;/);
+  expect(() => check({ ...merged, breakpoints: {} })).toThrow();
+});
+
+test("theoretical contrast composites text and leaves a missing backdrop unknown", () => {
+  expect(contrast("#0008", "#fff")).toBeCloseTo(4.478, 3);
+  expect(contrast("#111", "#fff8")).toBeNaN();
+});

@@ -1,3 +1,6 @@
+import { useLocalWorkspace } from "./useLocalWorkspace";
+import { createContext, useContext } from "react";
+import { Language, useText } from "./language";
 import {
   memo,
   useCallback,
@@ -39,25 +42,20 @@ import {
   Maximize2,
 } from "lucide-react";
 import { createDefaultScale, createDefaultTypographyToken } from "./constants";
-import { useDynamicGoogleFont } from "./hooks/useDynamicGoogleFont";
-import { brand, steps, color, contrast } from "./model";
+import { brand, steps, color, contrast, previewSize } from "./model";
+import { CommandPalette, SourceSelection } from "./Palette";
+import type { Definition } from "./studioProtocol";
+import { Navigation, ProjectView, Divider } from "./Workspace";
+import { demo, home, panels, scenes, usePreference, validRegistry, views, type Branch } from "./preferences";
+import type { Theme } from "./model";
 import { useSession } from "./session";
-import { Field, Modal, Transfer, CopyButton } from "./Controls";
+import { Field, Modal, PaletteEditor, Transfer, CopyButton } from "./Controls";
 import { generateExport } from "./utils/export";
 
+const Orbit = lazy(() => import("./Orbit"));
 const Scene = lazy(() => import("./Scene"));
 const groups = ["Colors", "Roles", "Typography", "Breakpoints"];
 const icons = [Palette, Layers, Type, Monitor];
-const scenes = ["Sign in", "Dashboard", "Marketing", "Command"];
-const storage = "alloy:selection";
-function initialSelection() {
-  try {
-    return sessionStorage.getItem(storage) || "primary.500";
-  } catch {
-    return "primary.500";
-  }
-}
-
 type ScaleProps = {
   s: string;
   values: Record<number, string>;
@@ -124,10 +122,50 @@ const ScaleRow = memo(
       JSON.stringify(a.values) === JSON.stringify(b.values)),
 );
 
+const Local = createContext<ReturnType<typeof useLocalWorkspace>>(null);
+
 export default function App() {
+  const local = useLocalWorkspace();
+  if (local && !local.event) return local.toolbar;
+  return <Local.Provider value={local}><Projects /></Local.Provider>;
+}
+
+function Projects() {
+  const workspace = useContext(Local)?.event;
+  const initial = workspace ? { ...home, project: workspace.workspace, id: workspace.id } : home;
+  const [registry, update] = usePreference(workspace ? "projects:" + workspace.id : "projects", {
+    active: initial.id, branches: [initial, demo],
+  }, validRegistry);
+  const [seed, setSeed] = useState<Theme>();
+  const current = registry.branches.find(b => b.id === registry.active)!;
+  function switchTo(branch: Branch, snapshot?: Theme) {
+    setSeed(snapshot);
+    update({
+      active: branch.id,
+      branches: registry.branches.some(b => b.id === branch.id)
+        ? registry.branches : [...registry.branches, branch],
+    });
+  }
+  const [language, changeLanguage] = usePreference("language", "en", l => ["en","it"].includes(l));
+  useEffect(() => { document.documentElement.lang = language; }, [language]);
+  return <Language value={language}>
+    <Editor language={language} changeLanguage={changeLanguage} key={current.id} current={current} branches={registry.branches}
+    seed={seed} switchTo={switchTo} />
+  </Language>;
+}
+
+function Editor({ current, branches, seed, switchTo, language, changeLanguage }: {
+  language: string;
+  changeLanguage: (value: string) => void;
+  current: Branch;
+  branches: Branch[];
+  seed?: Theme;
+  switchTo: (branch: Branch, snapshot?: Theme) => void;
+}) {
   const {
     theme: t,
     origin,
+    backup, needsRecovery, recover,
     edit,
     commit,
     undo,
@@ -137,22 +175,40 @@ export default function App() {
     warn,
     canUndo,
     canRedo,
-  } = useSession();
-  const [selection, select] = useState(initialSelection);
-  const [group, tab] = useState(0),
-    [query, search] = useState("");
-  const [scene, show] = useState(scenes[0]),
-    [inspect, mode] = useState(true),
-    [matrix, grid] = useState(false);
-  const [before, compare] = useState(false),
-    [narrow, width] = useState(false);
-  const [panel, view] = useState("library"),
-    [hide, collapse] = useState(false),
-    [modal, open] = useState("");
+  } = useSession(current.id, seed);
+  const local = useContext(Local);
+  const prefix = current.id + ":";
+  const txt = useText();
+  const tr = (en: string, it: string) => language === "it" ? it : en;
+  const [page, navigate] = usePreference(prefix+"page", "Studio", v => views.includes(v));
+  const [selection, select] = usePreference<string>(prefix+"selection", "primary.500", Boolean);
+  const [group, tab] = usePreference(prefix+"group", 0, i => Number.isInteger(i) && !!groups[i]);
+  const [query, search] = useState("");
+  const [scene, show] = usePreference(prefix+"scene", scenes[0], s => scenes.includes(s));
+  const [inspect, mode] = usePreference(prefix+"inspect", true, () => true);
+  const [matrix, grid] = usePreference(prefix+"matrix", false, () => true);
+  const [before, compare] = useState(false);
+  const [narrow, width] = usePreference(prefix+"narrow", false, () => true);
+  const [panel, view] = usePreference(prefix+"panel", "library", p => panels.includes(p));
+  const [hide, collapse] = usePreference(prefix+"hide", false, () => true);
+  const [focus, concentrate] = usePreference(prefix+"focus", false, () => true);
+  const [modal, setModal] = useState(needsRecovery ? "Recover session" : "");
+  function open(next: string) {
+    warn("");
+    setModal(next);
+  }
+  const recovery = useRef<HTMLTextAreaElement>(null);
   const [draft, tint] = useState<string>(),
     [name, setName] = useState("");
-  const [left, size] = useState(254);
-  const input = useRef<HTMLInputElement>(null);
+  const [left, size] = usePreference(prefix+"left", 254, n => n >= 220 && n <= 330);
+  const [right, resize] = usePreference(prefix+"right", 308, n => n >= 270 && n <= 380);
+  const [impactStart, setImpactStart] = useState("");
+  const [selectionSource, setSource] = useState<Definition>();
+  const workspace = local?.event?.id === current.id ? local.event : undefined;
+  const source = workspace?.registry?.find(item =>
+    item.kind === selectionSource?.kind && item.name === selectionSource.name &&
+    item.context === selectionSource.context && item.source.file === selectionSource.source.file &&
+    item.source.line === selectionSource.source.line && item.source.column === selectionSource.source.column);
   const refs = steps(t);
   const valid = (key: string) =>
     key.startsWith("type:")
@@ -182,40 +238,26 @@ export default function App() {
         }
       : t;
   const uses = t.semantics.filter((s) => s.value === key);
-  const opaque = [color(live, brand), color(live, "text-brand-primary")].every(
-    (v) => v?.length !== 9,
-  );
-  const ratio = contrast(
-    color(live, brand) || "#ffc404",
-    color(live, "text-brand-primary") || "#111",
-  );
+  const ratio = contrast(color(live, "text-brand-primary") ?? "", color(live, brand) ?? "");
+  const known = Number.isFinite(ratio);
   const [font, changeFont] = useState(false);
-  useDynamicGoogleFont(t.fontFamily);
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
-        e.preventDefault();
-        collapse(false);
-        view("library");
-        requestAnimationFrame(() => input.current?.focus());
-      }
       if (e.key === "Escape") tint(undefined);
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
   }, []);
   const activate = useCallback((id: string, category = 0) => {
+    if (!workspace) setImpactStart("");
     tint(undefined);
     select(id);
     view("inspector");
     compare(false);
     tab(category);
-    try {
-      sessionStorage.setItem(storage, id);
-    } catch {
-      /* storage disabled */
-    }
-  }, []);
+    navigate("Studio");
+    concentrate(false);
+  }, [select, view, tab, navigate, concentrate, workspace]);
   function pick(id: string) {
     if (!valid(id)) {
       warn("This scene uses a fallback. Add " + id + " to edit it.");
@@ -263,7 +305,7 @@ export default function App() {
       ) ||
       n in Object.prototype
     ) {
-      warn("Choose a unique name.");
+      warn(txt("Choose a unique name."));
       return;
     }
     const ok = edit((d) => {
@@ -304,7 +346,10 @@ export default function App() {
     if (
       edit((d) => {
         if (type) delete d.typography[type];
-        else if (bp) delete d.breakpoints[bp];
+        else if (bp) {
+          delete d.breakpoints[bp];
+          for (const token of Object.values(d.typography)) delete token.sizes?.[bp];
+        }
         else if (role) d.semantics = d.semantics.filter((x) => x.name !== key);
         else {
           for (const s of d.semantics)
@@ -322,10 +367,13 @@ export default function App() {
   const direct = !type && !role && !bp;
   return (
     <div
-      className={"studio " + (hide ? "collapsed" : "")}
+      className={"studio " + (hide ? "collapsed " : "") + (focus ? "focused" : "")}
+      data-page={page}
       data-panel={panel}
-      style={{ "--left": left + "px" } as CSSProperties}
+      style={{ "--left": left + "px", "--right": right + "px" } as CSSProperties}
     >
+      {local?.toolbar}
+      {local?.editor}
       <header>
         <h1>
           <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
@@ -341,61 +389,79 @@ export default function App() {
           <ChevronDown />
         </button>
         <button
-          title="Rename or reset document"
+          title={txt("Rename or reset document")}
           className="save"
           onClick={() => open("Document")}
         >
           <CloudCheck />
-          {saved ? "Saved locally" : "Not saved"}
+          {saved ? txt("Saved locally") : txt("Not saved")}
         </button>
         <div className="row end">
           <button
-            title="Undo"
-            aria-label="Undo"
+            title={txt("Undo")}
+            aria-label={txt("Undo")}
             disabled={!canUndo}
             onClick={undo}
           >
             <Undo2 />
           </button>
-          <button aria-label="Redo" disabled={!canRedo} onClick={redo}>
+          <button aria-label={txt("Redo")} disabled={!canRedo} onClick={redo}>
             <Redo2 />
           </button>
           <button
             className="import"
-            aria-label="Import"
+            aria-label={txt("Import")}
             onClick={() => open("Import")}
           >
             <Upload />
-            <span>Import</span>
+            <span>{txt("Import")}</span>
           </button>
           <button
             className="solid"
-            aria-label="Export"
+            aria-label={txt("Export")}
             onClick={() => open("Export")}
           >
             <Download />
-            <span>Export</span>
+            <span>{txt("Export")}</span>
           </button>
         </div>
       </header>
-      <nav className="mobile">
+      <Navigation palette={<CommandPalette tr={tr} tokens={entries.flat()} registry={workspace?.registry}
+        activity={workspace && local?.toolbar} navigate={navigate} pick={pick} choose={item => {
+          setSource(item);
+          if (item?.kind === "token") setImpactStart(item.name);
+          navigate(item?.kind === "token" ? "Graph" : "Components");
+        }} />} current={current} branches={branches}
+        switchTo={(b, fork) => switchTo(b, fork ? t : undefined)}
+        page={page} navigate={navigate} focus={focus} toggle={() => concentrate(!focus)}
+        language={language} changeLanguage={changeLanguage} tr={tr} />
+      {page === "Studio" && <nav className="mobile" aria-label={tr("Panels","Pannelli")}>
         {["library", "canvas", "inspector"].map((x, i) => (
           <button key={x} aria-pressed={panel === x} onClick={() => view(x)}>
-            {["Tokens", "Preview", "Inspector"][i]}
+            {txt(["Tokens", "Preview", "Inspector"][i])}
           </button>
         ))}
-        <button aria-label="Document settings" onClick={() => open("Document")}>
+        <button aria-label={txt("Document settings")} onClick={() => open("Document")}>
           <SlidersHorizontal />
         </button>
-      </nav>
+      </nav>}
+      {page === "Orbit" ? <Suspense fallback={<p>Loading Orbit…</p>}>
+        <Orbit theme={t} prefix={prefix} token={local?.token} />
+      </Suspense> : page !== "Studio" && page !== "Preview" ?
+        <ProjectView source={source && workspace?.root && (source.kind === "token" ? page === "Graph" : page === "Components")
+          ? <SourceSelection item={source} root={workspace.root} tr={tr} /> : undefined}
+          workspace={workspace} start={impactStart}
+          change={node => {setImpactStart(node); setSource(undefined);}}
+          page={page} selected={key} current={current} t={t} origin={origin}
+          pick={pick} tr={tr} /> :
       <div className="space" role="main">
-        <aside aria-label="Token library" className="library">
+        <aside aria-label={txt("Token library")} className="library">
           <div className="row heading">
-            Tokens
+            {txt("Tokens")}
             <button
               className="end"
-              title="Add token"
-              aria-label="Add token"
+              title={txt("Add token")}
+              aria-label={txt("Add token")}
               onClick={() => {
                 setName("");
                 open("Add");
@@ -407,14 +473,12 @@ export default function App() {
           <label className="search">
             <Search />
             <input
-              ref={input}
               type="search"
-              placeholder="Search tokens"
-              aria-label="Search tokens"
+              placeholder={txt("Search tokens")}
+              aria-label={txt("Search tokens")}
               value={query}
               onChange={(e) => search(e.target.value)}
             />
-            <kbd>⌘ K</kbd>
           </label>
           {groups.map((label, i) => {
             const Icon = icons[i];
@@ -429,24 +493,24 @@ export default function App() {
                 }}
               >
                 <Icon />
-                {label}
+                {txt(label)}
                 <small className="end">{entries[i].length}</small>
               </button>
             );
           })}
           <hr />
           <div className="row heading">
-            {query
+            {txt(query
               ? "Results"
               : [
                   "Color scales",
                   "Semantic roles",
                   "Text styles",
                   "Viewport sizes",
-                ][group]}
+                ][group])}
             <button
               className="end"
-              aria-label="View matrix"
+              aria-label={txt("View matrix")}
               onClick={() => {
                 grid(true);
                 view("canvas");
@@ -481,28 +545,21 @@ export default function App() {
                   {k.replace(/^(type|bp):/, "")}
                 </button>
               ))}
-          {!found.length && <p>No tokens found.</p>}
-          <input
-            aria-label="Library width"
-            className="resize"
-            type="range"
-            min="220"
-            max="330"
-            value={left}
-            onChange={(e) => size(+e.target.value)}
-          />
+          {!found.length && <p>{txt("No tokens found.")}</p>}
         </aside>
+        <Divider side="left" label={txt("Library width")} value={left} change={size} />
+        <Divider side="right" label={tr("Inspector width","Larghezza proprietà")} value={right} change={resize} />
         <section className="workspace">
           <div className="toolbar row">
             <button
               className="desktop"
-              aria-label="Toggle library"
+              aria-label={txt("Toggle library")}
               onClick={() => collapse(!hide)}
             >
               <PanelLeft />
             </button>
             <select
-              aria-label="Preview scene"
+              aria-label={txt("Preview scene")}
               value={matrix ? "Matrix" : scene}
               onChange={(e) => {
                 grid(e.target.value === "Matrix");
@@ -510,33 +567,33 @@ export default function App() {
               }}
             >
               {[...scenes, "Matrix"].map((x) => (
-                <option key={x}>{x}</option>
+                <option key={x} value={x}>{txt(x)}</option>
               ))}
             </select>
             <div className="row end">
               {!matrix && (
                 <>
                   <button
-                    aria-label="Mobile width"
-                    title="Mobile width"
+                    aria-label={txt("Mobile width")}
+                    title={txt("Mobile width")}
                     aria-pressed={narrow}
                     onClick={() => width(!narrow)}
                   >
                     {narrow ? <Smartphone /> : <Monitor />}
                   </button>
                   <button
-                    aria-label="Compare original"
-                    title="Compare original"
+                    aria-label={txt("Compare original")}
+                    title={txt("Compare original")}
                     aria-pressed={before}
                     onClick={() => compare(!before)}
                   >
                     <Columns2 />
-                    <span>Compare</span>
+                    <span>{txt("Compare")}</span>
                   </button>
                 </>
               )}
               <button
-                aria-label="Toggle matrix"
+                aria-label={txt("Toggle matrix")}
                 aria-pressed={matrix}
                 onClick={() => grid(!matrix)}
               >
@@ -546,7 +603,7 @@ export default function App() {
           </div>
           {matrix ? (
             <div className="matrix">
-              <h2>Color matrix</h2>
+              <h2>{txt("Color matrix")}</h2>
               {scales.map((s) => (
                 <section key={s}>
                   <h3>{s}</h3>
@@ -565,51 +622,52 @@ export default function App() {
               <div className="mode row">
                 <button aria-pressed={inspect} onClick={() => mode(true)}>
                   <MousePointer2 />
-                  Inspect
+                  {txt("Inspect")}
                 </button>
                 <button aria-pressed={!inspect} onClick={() => mode(false)}>
                   <Play />
-                  Interact
+                  {txt("Interact")}
                 </button>
               </div>
               <div className="stage" style={{ maxWidth: narrow ? 360 : 452 }}>
                 <div className="row caption">
                   <Maximize2 />
-                  {before ? "Original" : scene}{" "}
+                  {txt(before ? "Original" : scene)}{" "}
                   <span className="end">{before ? origin.name : t.name}</span>
                 </div>
-                <Suspense fallback={<p>Loading scene…</p>}>
+                <Suspense fallback={<p>{txt("Loading scene…")}</p>}>
                   <Scene
                     key={scene + inspect}
                     t={before ? origin : live}
                     inspect={inspect}
                     scene={scene}
+                    narrow={narrow}
                     pick={(id) => (before ? compare(false) : pick(id))}
                   />
                 </Suspense>
               </div>
               <div className="row status">
                 {before
-                  ? "Original snapshot · Compare to return"
+                  ? txt("Original snapshot · Compare to return")
                   : inspect
-                    ? "Select a button or title to inspect"
-                    : "Interactive demo · No data sent"}
+                    ? txt("Select a button or title to inspect")
+                    : txt("Interactive demo · No data sent")}
               </div>
             </div>
           )}
         </section>
-        <aside aria-label="Inspector" className="inspector">
+        <aside aria-label={txt("Inspector")} className="inspector">
           <div className="heading row">
             <button
               className="back"
-              aria-label="Back to library"
+              aria-label={txt("Back to library")}
               onClick={() => view("library")}
             >
               <ArrowLeft />
             </button>
-            Inspector
+            {txt("Inspector")}
             <button
-              aria-label="Delete selection"
+              aria-label={txt("Delete selection")}
               className="end"
               onClick={() => open("Remove")}
             >
@@ -625,12 +683,12 @@ export default function App() {
             <div>
               <small>
                 {type
-                  ? "Typography"
+                  ? txt("Typography")
                   : bp
-                    ? "Breakpoint"
+                    ? txt("Breakpoint")
                     : role
-                      ? "Semantic role"
-                      : "Color primitive"}
+                      ? txt("Semantic role")
+                      : txt("Color primitive")}
               </small>
               <h2>{type || bp || key}</h2>
             </div>
@@ -662,17 +720,20 @@ export default function App() {
               </div>
               <div className="hex row">
                 <Field
-                  label="HEX"
+                  label={txt("HEX")}
                   value={(draft || value).toUpperCase()}
                   save={setColor}
                 />
-                <CopyButton label="Copy hex" text={draft || value} />
+                <CopyButton label={txt("Copy hex")} text={draft || value} />
               </div>
+              <button className="palette-action" onClick={() => open("Edit palette")}>
+                <Palette />{txt("Edit palette")}
+              </button>
               <hr />
               <div className="row heading">
-                Used by <small>{uses.length}</small>
+                {txt("Used by")} <small>{uses.length}</small>
               </div>
-              {!uses.length && <p>No linked roles yet.</p>}
+              {!uses.length && <p>{txt("No linked roles yet.")}</p>}
               {uses.map((s) => (
                 <button
                   className="item"
@@ -689,7 +750,7 @@ export default function App() {
           {role && (
             <section className="stack">
               <Field
-                label="Role name"
+                label={txt("Role name")}
                 value={key}
                 save={(v) => {
                   const ok = edit((d) => {
@@ -700,7 +761,7 @@ export default function App() {
                 }}
               />
               <label className="field">
-                Source
+                {txt("Source")}
                 <select
                   value={role.value}
                   onChange={(e) =>
@@ -716,7 +777,7 @@ export default function App() {
                 </select>
               </label>
               <Field
-                label="Reference or HEX"
+                label={txt("Reference or HEX")}
                 value={role.value}
                 save={(v) =>
                   edit((d) => {
@@ -726,20 +787,20 @@ export default function App() {
               />
               {refs.includes(role.value) && (
                 <button className="solid" onClick={() => pick(role.value)}>
-                  Edit {role.value}
+                  {txt("Edit")} {role.value}
                   <ArrowUpRight />
                 </button>
               )}
               <p>
-                Remap this role here, or edit the source to change all linked
-                roles.
+                {tr("Remap this role here, or edit the source to change all linked roles.",
+                  "Modifica questo ruolo o cambia l’origine per aggiornare tutti i ruoli collegati.")}
               </p>
             </section>
           )}
           {type && (
             <section className="stack">
               <Field
-                label="Font family"
+                label={txt("Font family")}
                 value={t.fontFamily}
                 save={(v) =>
                   edit((d) => {
@@ -751,7 +812,8 @@ export default function App() {
                 (k) => (
                   <Field
                     key={k}
-                    label={k}
+                    numeric
+                    label={txt(k)}
                     value={String(t.typography[type][k])}
                     save={(v) =>
                       edit((d) => {
@@ -763,11 +825,33 @@ export default function App() {
                   />
                 ),
               )}
-              <button onClick={() => changeFont(!font)}>Change sample</button>
+              <details>
+                <summary><ChevronRight />{tr("Responsive sizes", "Dimensioni responsive")}</summary>
+                <div className="stack">
+                  <p>{tr("Minimum widths. Leave blank to inherit. Preview at 360 or 1280 px.",
+                    "Larghezze minime. Lascia vuoto per ereditare. Anteprima a 360 o 1280 px.")}</p>
+                  {Object.entries(t.breakpoints).map(([at, width]) => (
+                    <div key={at}>
+                      <small>{width}</small>
+                      <Field numeric label={tr("Size at ", "Dimensione a ") + at}
+                        value={t.typography[type].sizes?.[at] ?? ""}
+                        save={v => edit(d => {
+                          const token = d.typography[type];
+                          const sizes = { ...token.sizes };
+                          if (v) sizes[at] = v;
+                          else delete sizes[at];
+                          if (Object.keys(sizes).length) token.sizes = sizes;
+                          else delete token.sizes;
+                        })} />
+                    </div>
+                  ))}
+                </div>
+              </details>
+              <button onClick={() => changeFont(!font)}>{txt("Change sample")}</button>
               <div
                 style={{
-                  fontFamily: t.fontFamily,
-                  fontSize: t.typography[type].size,
+                  fontFamily: `"${t.fontFamily}", Inter, sans-serif`,
+                  fontSize: previewSize(t, type, narrow),
                   fontWeight: t.typography[type].weight,
                   lineHeight: t.typography[type].lineHeight,
                   letterSpacing: t.typography[type].letterSpacing,
@@ -776,15 +860,16 @@ export default function App() {
                 {font ? "0123456789" : "Aa Bb Cc"}
               </div>
               <p>
-                Scenes use title-large, caption, body and display-small. Other
-                styles appear here.
+                {tr("Scenes use title-large, caption, body and display-small. Other styles appear here.",
+                  "Le scene usano title-large, caption, body e display-small. Gli altri stili appaiono qui.")}
               </p>
             </section>
           )}
           {bp && (
             <section className="stack">
               <Field
-                label="Viewport threshold"
+                numeric
+                label={txt("Viewport threshold")}
                 value={t.breakpoints[bp]}
                 save={(v) =>
                   edit((d) => {
@@ -793,13 +878,13 @@ export default function App() {
                 }
               />
               <p>
-                Exported as --breakpoint-{bp}. Scene width is controlled
-                independently.
+                {tr("Exported as", "Esportato come")} --breakpoint-{bp}.
+                {tr(" Scene width is controlled independently.", " La larghezza della scena è indipendente.")}
               </p>
             </section>
           )}
           <hr />
-          <div className="heading row">Button contrast</div>
+          <div className="heading row">{tr("Theoretical button contrast", "Contrasto teorico pulsante")}</div>
           <div className="contrast row">
             <strong
               style={{
@@ -809,25 +894,48 @@ export default function App() {
             >
               Aa
             </strong>
-            <b>{opaque ? ratio.toFixed(2) + " : 1" : "Alpha"}</b>
+            <b>{known ? ratio.toFixed(3) + " : 1" : "—"}</b>
             <small className="end">
-              {!opaque ? "Review" : ratio >= 4.5 ? "✓ AA" : "Low"}
+              {!known ? txt("Review") : ratio >= 4.5 ? "✓ AA" : txt("Low")}
             </small>
           </div>
           {ratio < 4.5 && (
-            <p>Adjust text-brand-primary for stronger contrast.</p>
+            <p>{txt("Adjust text-brand-primary for stronger contrast.")}</p>
           )}
           <footer>
-            <CopyButton label="Copy CSS" text={() => generateExport(t)} />
+            <CopyButton label={txt("Copy CSS")} text={() => generateExport(t)} />
           </footer>
         </aside>
-      </div>
+      </div>}
       {modal && (
-        <Modal title={title} close={() => open("")}>
-          {modal === "Document" ? (
+        <Modal title={txt(title)} close={() => open("")}>
+          {modal === "Edit palette" ? (
+            <PaletteEditor scale={t.primitives[scale]} apply={values => {
+              if (edit(d => { d.primitives[scale] = values; })) {
+                warn("");
+                open("");
+              }
+            }} />
+          ) : modal === "Recover session" && backup !== null ? (
             <>
+              <p>{tr("Repair the saved theme and origin below or download the original data. Restoring replaces the current session.",
+                "Correggi tema e origine o scarica i dati originali. Il ripristino sostituisce la sessione corrente.")}</p>
+              <textarea aria-label={tr("Session JSON","JSON sessione")} ref={recovery} defaultValue={backup} />
+              <a download="alloy-session.json" href={"data:application/json," + encodeURIComponent(backup)}>
+                {tr("Download original","Scarica originale")}
+              </a>
+              <button className="solid" onClick={() => {
+                if (recover(recovery.current!.value)) open("");
+              }}>{tr("Restore session","Ripristina sessione")}</button>
+              {needsRecovery && <button onClick={() => {
+                if (recover()) open("");
+              }}>{tr("Keep backup and save current theme","Conserva il backup e salva il tema corrente")}</button>}
+            </>
+          ) : modal === "Document" ? (
+            <>
+              {backup !== null && <button onClick={() => open("Recover session")}>{txt("Recover session")}</button>}
               <Field
-                label="Document name"
+                label={txt("Document name")}
                 value={t.name}
                 save={(v) =>
                   edit((d) => {
@@ -837,8 +945,8 @@ export default function App() {
               />
               <p>
                 {saved
-                  ? "Saved in this browser"
-                  : "Save unavailable. Export Alloy JSON to keep your work."}
+                  ? txt("Saved in this browser")
+                  : txt("Save unavailable. Export Alloy JSON to keep your work.")}
               </p>
               <button
                 onClick={() => {
@@ -847,33 +955,33 @@ export default function App() {
                 }}
               >
                 <RotateCcw />
-                Reset to starting point
+                {txt("Reset to starting point")}
               </button>
             </>
           ) : modal === "Add" ? (
             <>
               <input
-                aria-label="Name"
-                placeholder="Name"
+                aria-label={txt("Name")}
+                placeholder={txt("Name")}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
               <button className="solid" onClick={add}>
-                Create
+                {txt("Create")}
               </button>
             </>
           ) : modal === "Remove" ? (
             <>
               <p>
-                Remove {direct ? "scale " + scale : key}?{" "}
-                {direct && "Linked roles will keep their current HEX values."}
+                {txt("Remove")} {direct ? tr("scale ", "scala ") + scale : key}?{" "}
+                {direct && txt("Linked roles will keep their current HEX values.")}
               </p>
               {direct &&
                 t.semantics
                   .filter((x) => x.value.startsWith(scale + "."))
                   .map((s) => <code key={s.name}>{s.name}</code>)}
               <button className="solid" onClick={remove}>
-                Confirm removal
+                {txt("Confirm removal")}
               </button>
             </>
           ) : (

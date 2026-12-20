@@ -1,0 +1,408 @@
+/// <reference lib="dom" />
+import { realpath } from 'node:fs/promises'
+import { join, sep } from 'node:path'
+import { createHash } from 'node:crypto'
+import { type CDPSession, type Browser, type BrowserContext, type ElementHandle, chromium, errors, type Page } from '@playwright/test'
+import type { Inspection } from '../../../src/studioProtocol.ts'
+
+import {accessibility, type AuditHistory} from './accessibility.ts'
+
+const viewport = {width:1280,height:720}
+
+export async function inspect(target: URL, selector: string) {
+  const browser = await chromium.launch()
+  try {
+    const page = await isolatedPage(browser,target,viewport)
+    try {
+      const response = await page.goto(target.href,{waitUntil:'domcontentloaded'})
+      if (!response?.ok()) throw Error()
+    } catch {
+      return {code:502,body:{error:'Cannot load the local page. Check the server and URL, then retry.'}}
+    }
+    try {
+      // The canvas can mount after DOMContentLoaded, alongside unrelated controls.
+      let useStoryCanvas = target.pathname.endsWith('/iframe.html') && target.searchParams.has('id')
+      const canvas = page.locator('#storybook-root')
+      const scope = useStoryCanvas ? canvas : page
+      try {
+        await scope.locator('css='+selector).first().waitFor({state:'attached'})
+      } catch (error) {
+        // Plain HTML fixtures can share the same URL shape. Only fall back
+        // after waiting for the canvas, never when a story has no match.
+        if (!useStoryCanvas || !(error instanceof errors.TimeoutError) || await canvas.count()) throw error
+        useStoryCanvas = false
+      }
+      return {code:200,body:await capture(page,selector,useStoryCanvas)}
+    } catch {
+      return {code:422,body:{error:'Cannot inspect this element. Check the CSS selector and story, then retry.'}}
+    }
+  } finally {
+    await browser.close()
+  }
+}
+
+async function capture(page: Page, selector: string, useStoryCanvas: boolean): Promise<Inspection> {
+  const session = await page.context().newCDPSession(page)
+  const sheets = new Map<string,{sourceURL:string,startLine:number}>()
+  session.on('CSS.styleSheetAdded',({header}) => sheets.set(header.styleSheetId,header))
+  await session.send('DOM.enable')
+  await session.send('CSS.enable')
+  const parents = new Map<number,number>()
+  session.on('DOM.setChildNodes',({parentId,nodes}) => {
+    for (const node of nodes) parents.set(node.nodeId,parentId)
+  })
+  const {root} = await session.send('DOM.getDocument',{depth:0})
+  const scope = useStoryCanvas
+    ? await session.send('DOM.querySelector',{nodeId:root.nodeId,selector:'#storybook-root'})
+    : root
+  const {nodeId} = await session.send('DOM.querySelector',{nodeId:scope.nodeId,selector})
+  const [{outerHTML}, {computedStyle}, matched, attributesResult] = await Promise.all([
+    session.send('DOM.getOuterHTML',{nodeId}),
+    session.send('CSS.getComputedStyleForNode',{nodeId}),
+    session.send('CSS.getMatchedStylesForNode',{nodeId}),
+    session.send('DOM.getAttributes',{nodeId}),
+  ])
+  const computed = Object.fromEntries(computedStyle.map(({name,value}) => [name,value]))
+  const attributes: Record<string,string> = Object.create(null)
+  const attrs = attributesResult.attributes
+  for (let i=0; i<attrs.length; i+=2) {
+    if (attrs[i].startsWith('data-')) attributes[attrs[i]] = attrs[i+1]
+  }
+  const levels = [matched,...matched.inherited ?? []].map(winningDeclarations)
+  const styles: Inspection['styles'] = []
+  const direct = (value:string) => /^var\(\s*(--[\w-]+)\s*\)$/i.exec(value.trim())?.[1]
+  const digests = new Map<string,Promise<string>>()
+  async function digest(sheetId?:string) {
+    if (!sheetId) return ''
+    if (!digests.has(sheetId)) {
+      digests.set(sheetId,session.send('CSS.getStyleSheetText',{styleSheetId:sheetId})
+        .then(({text}) => createHash('sha256').update(text).digest('hex')).catch(() => ''))
+    }
+    return digests.get(sheetId)!
+  }
+  const local = levels[0]
+  for (const [name,items] of local.authored) {
+    if (name.startsWith('--')) continue
+    const winner = local.winners.get(name)!
+    const inline = winner.rule === 'element.style' ? winner.property.value : undefined
+    const candidate = items.find(item => /var\(/i.test(item.property.value))
+    if (!candidate && !inline) continue
+    const {property,sheetId,rule} = candidate ?? winner
+    const sheet = rule === 'element.style' ? undefined : sheets.get(sheetId ?? '')
+    const range = property.range
+    const path: string[] = []
+    const sheetsUsed: (string | undefined)[] = []
+    let inlineToken: string | undefined
+    let overriddenTokenValue: string | undefined
+    let value = property.value
+    let level = 0
+    // An inherited alias resolves on its defining ancestor, before child overrides.
+    while (direct(value)) {
+      const token = direct(value)!
+      if (path.includes(token)) break
+      path.push(token)
+      while (level < levels.length && !levels[level].authored.has(token)) level++
+      const definitions = levels[level]?.authored.get(token)
+      const winningToken = levels[level]?.winners.get(token)
+      if (winningToken?.rule === 'element.style') {
+        inlineToken = token + ': ' + winningToken.property.value
+        const competing = definitions?.filter(item => item.rule !== 'element.style') ?? []
+        if (competing.length === 1) overriddenTokenValue = competing[0].property.value
+        // Without a local alternative, an unregistered custom property inherits
+        // from the closest ancestor that defines it. Keep ambiguous cases unknown.
+        else if (!competing.length &&
+            !matched.cssPropertyRegistrations?.some(item => item.propertyName === token) &&
+            !matched.cssPropertyRules?.some(item => item.propertyName.text === token)) {
+          const ancestor = levels.slice(level + 1).find(entry => entry.authored.has(token))
+          const inherited = ancestor?.authored.get(token)
+          if (inherited?.length === 1) overriddenTokenValue = inherited[0].property.value
+        }
+        break
+      }
+      if (definitions?.length !== 1) break
+      sheetsUsed.push(definitions[0].sheetId)
+      value = definitions[0].property.value
+    }
+    let computedMatch = false
+    const literal = /^(?:#[a-f0-9]{3,8}|(?:rgb|hsl)a?\([0-9.,% +/-]+\)|[a-z]+)$/i
+    if (path.length && items.length === 1 && !inline && !local.authored.has('all') &&
+        (name === 'color' || (name === 'background-color' && !local.authored.has('background'))) &&
+        literal.test(value.trim()) && !/^currentcolor$/i.test(value.trim()) && computed[path[0]]?.trim() === value.trim()) {
+      const resolved = await session.send('CSS.resolveValues',{nodeId,propertyName:name,values:[value]})
+        .catch(() => null)
+      computedMatch = !!computed[name] && resolved?.results[0] === computed[name]
+    }
+    const stylesheets = computedMatch ? await Promise.all(sheetsUsed.map(digest)) : []
+    styles.push({stylesheets,property:name,declaration:property.value,source:sheet?.sourceURL || page.url(),
+      line:sheet && range && sheet.startLine + range.startLine + 1,
+      column:sheet && range && range.startColumn + 1,path,inline,inlineToken,overriddenTokenValue,computedMatch})
+  }
+  const tokens: Inspection['tokens'] = []
+  // Follow common inherited design properties and explicit inheritance.
+  const inherited = new Set([
+    'color','cursor','fill','stroke','font','font-family','font-size','font-weight','font-style',
+    'line-height','letter-spacing','word-spacing','text-align','text-transform','text-shadow','visibility',
+  ])
+  const settled = new Set<string>()
+  const backgrounds: string[] = []
+  let uncertain = false
+  let opaque = false
+  let current = nodeId
+  for (const [depth,entry] of levels.entries()) {
+    if (depth) {
+      const parent = parents.get(current)
+      if (!parent) break
+      current = parent
+    }
+    const declarations = entry.winners
+    const values = depth ? Object.fromEntries(
+      (await session.send('CSS.getComputedStyleForNode',{nodeId:current})).computedStyle.map(({name,value}) => [name,value])
+    ) : computed
+    // Opacity and filters on ancestors affect even an opaque child.
+    if (values.opacity !== '1' || values.filter !== 'none' || values['mix-blend-mode'] !== 'normal'
+      || values.visibility !== 'visible' || values.display === 'none') uncertain = true
+    if (!opaque) {
+      if (values['background-image'] !== 'none' || values['box-shadow']?.includes('inset')) uncertain = true
+      const background = values['background-color']
+      backgrounds.push(background)
+      opaque = background?.startsWith('rgb(')
+    }
+    for (const {property,rule,sheetId} of declarations.values()) {
+      const {name,value} = property
+      if (settled.has(name) || (depth && !inherited.has(name))) continue
+      if (value === 'inherit') {
+        inherited.add(name)
+        continue
+      }
+      settled.add(name)
+      if (!/var\(/i.test(value) || !property.range) continue
+      const sheet = sheets.get(sheetId ?? '')
+      for (const token of references(value,values)) {
+        tokens.push({name:token,value:values[token],property:name,declaration:value,
+          rule,source:sheet?.sourceURL || page.url(),inheritedFrom:depth || undefined,
+          line:sheet && sheet.startLine + property.range.startLine + 1})
+      }
+    }
+  }
+  return {url:page.url(),selector,capturedAt:new Date().toISOString(),viewport,dom:outerHTML,computed,tokens,styles,attributes,
+    backgrounds:uncertain ? undefined : backgrounds}
+
+  function winningDeclarations(entry: typeof matched) {
+    type Style = NonNullable<typeof matched.inlineStyle>
+    type Declaration = {property:Style['cssProperties'][number],rule:string,sheetId?:string}
+    const winners = new Map<string,Declaration>()
+    const authored = new Map<string,Declaration[]>()
+    function collect(style: Style, rule: string) {
+      for (const property of style.cssProperties) {
+        if (style.range && !property.range) continue
+        if (property.disabled || property.parsedOk === false) continue
+        const declaration = {property,rule,sheetId:style.styleSheetId}
+        if (property.range) {
+          const items = authored.get(property.name) ?? []
+          items.push(declaration)
+          authored.set(property.name,items)
+        }
+        if (!property.important && winners.get(property.name)?.property.important) continue
+        winners.set(property.name,declaration)
+      }
+    }
+    // Chromium supplies matches in cascade order, followed here by inline styles.
+    for (const {rule} of entry.matchedCSSRules ?? []) collect(rule.style,rule.selectorList.text)
+    if (entry.inlineStyle) collect(entry.inlineStyle,'element.style')
+    return {winners,authored}
+  }
+}
+
+function* references(declaration: string, values: Record<string,string>) {
+  const value = declaration.replace(/\/\*.*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/gs,' ')
+  const calls = /(?<![\w-])var\(\s*(--[^\s,)]+)/gi
+  let match
+  while ((match = calls.exec(value))) {
+    const name = match[1]
+    yield name
+    // A defined custom property skips its entire fallback, including nested calls.
+    if (!Object.hasOwn(values,name)) continue
+    let depth = 1
+    while (depth && calls.lastIndex < value.length) {
+      const char = value[calls.lastIndex++]
+      if (char === '(') depth++
+      if (char === ')') depth--
+    }
+  }
+}
+
+async function isolatedPage(browser: Browser, target: URL, size: typeof viewport, colorScheme?: "light" | "dark") {
+  const context = await browser.newContext({viewport: size, colorScheme,serviceWorkers:'block',acceptDownloads:false})
+  await restrictToOrigin(context,target)
+  const page = await context.newPage()
+  page.setDefaultTimeout(8000)
+  return page
+}
+
+export async function restrictToOrigin(context: BrowserContext, target: URL, data: Record<string,unknown> = {}, root?:string) {
+  await context.routeWebSocket('**/*', socket => socket.close())
+  await context.route('**/*', async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (url.origin !== target.origin) return route.abort()
+    const path = url.pathname + url.search
+    if (['fetch','xhr'].includes(request.resourceType()) && Object.hasOwn(data,path)) {
+      return route.fulfill({contentType:'application/json',body:JSON.stringify(data[path])})
+    }
+    // Chromium can follow a redirect without another route callback.
+    try {
+      if (root) {
+        const pathname = decodeURIComponent(url.pathname)
+        const file = await realpath(join(root,pathname,pathname.endsWith('/') ? 'index.html' : ''))
+        if (!file.startsWith(root+sep) || file.slice(root.length).split(sep).includes('.git')) return route.abort()
+        return await route.fulfill({path:file})
+      }
+      const response = await route.fetch({maxRedirects:0,timeout:6000})
+      if (response.status() >= 300 && response.status() < 400) return route.abort()
+      await route.fulfill({response})
+    } catch {
+      await route.abort()
+    }
+  })
+}
+
+// A capability lives only while its frame is mounted. Expire abandoned tabs.
+type Session = {simulation?:CDPSession, history:AuditHistory, token?:string, browser:Browser, page:Page, timer:NodeJS.Timeout, busy:boolean, draft?:ElementHandle<Node>, opener?:ElementHandle<Element>}
+const sessions = new Map<string,Session>()
+let opening = 0
+
+async function closeFrame(id:string) {
+  const session = sessions.get(id)
+  if (!session) return
+  sessions.delete(id)
+  clearTimeout(session.timer)
+  await session.browser.close()
+}
+
+export async function orbit(request:import('../../../src/studioProtocol.ts').OrbitAction, target?:URL) {
+  const failure = (code:number,error:string) => ({code,body:{error}})
+  const id = request.action === 'open' ? crypto.randomUUID() : request.id
+  if (request.action === 'close') {
+    await closeFrame(id)
+    return {code:200,body:{}}
+  }
+  if (request.action === 'open') {
+    if (!target || ![360,768,1280].includes(request.width) || !['light','dark'].includes(request.theme))
+      return failure(400,'Invalid frame settings.')
+    if (opening + sessions.size >= 6) return failure(429,'Close a local preview first.')
+    opening++
+    let browser:Browser|undefined
+    try {
+      browser = await chromium.launch()
+      const page = await isolatedPage(browser,target,{width:request.width,height:640},request.theme)
+      const response = await page.goto(target.href,{waitUntil:'load'})
+      if (!response?.ok()) throw Error()
+      if (target.pathname.endsWith('/iframe.html') && target.searchParams.has('id'))
+        await page.locator('#storybook-root > *').first().waitFor({state:'attached'})
+      sessions.set(id,{history:{},browser,page,busy:false,timer:setTimeout(() => closeFrame(id),300000)})
+    } catch {
+      await browser?.close()
+      return failure(502,'Check the local URL and Playwright Chromium installation.')
+    } finally {
+      opening--
+    }
+  }
+  const session = sessions.get(id)
+  if (!session) return failure(410,'Preview expired. Authorize again.')
+  if (session.busy) return failure(409,'Wait for the current update.')
+  session.busy = true
+  session.timer.refresh()
+  const {page} = session
+  const dialogs = page.locator('dialog[open]:visible, [role=dialog]:visible, [role=alertdialog]:visible')
+  try {
+    let detail, report
+    switch (request.action) {
+      case 'open': case 'refresh': break
+      case 'simulate': {
+        const {mode} = request
+        if (!['none','forced','reduced','protanopia','deuteranopia','tritanopia'].includes(mode))
+          return failure(400,'Unknown simulation.')
+        await session.simulation?.detach()
+        session.simulation = undefined
+        await page.emulateMedia({
+          forcedColors:mode === 'forced' ? 'active' : 'none',
+          reducedMotion:mode === 'reduced' ? 'reduce' : 'no-preference',
+        })
+        if (mode !== 'none') {
+          session.simulation = await page.context().newCDPSession(page)
+          if (mode !== 'forced' && mode !== 'reduced')
+            await session.simulation.send('Emulation.setEmulatedVisionDeficiency',{type:mode})
+        }
+        break
+      }
+      case 'accessibility':
+        if (session.simulation) return failure(400,'Reset the simulation before comparing checks.')
+        report = await accessibility(page,session.history,
+        session.draft && session.token ? {name:session.token,style:session.draft} : undefined); break
+      case 'escape': {
+        if (!await dialogs.count()) {
+          detail = 'No visible dialog to check.'
+          break
+        }
+        await page.keyboard.press('Escape')
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        if (await dialogs.count()) detail = 'Human review · Dialog still visible after Escape.'
+        else if (!session.opener) detail = 'Human review · Dialog closed without a recorded opener.'
+        else {
+          const restored = await session.opener.evaluate(el => document.activeElement === el)
+          detail = restored ? 'Focus returned to the opener.' : 'Human review · Focus did not return to the opener.'
+          await session.opener.dispose()
+          session.opener = undefined
+        }
+        break
+      }
+      case 'click': case 'inspect': {
+        const {x,y} = request
+        if (!Number.isFinite(x) || !Number.isFinite(y) || x<0 || y<0 || x>=page.viewportSize()!.width || y>=640)
+          return failure(400,'Invalid point.')
+        if (request.action === 'click') {
+          if (!await dialogs.count()) {
+            await session.opener?.dispose()
+            const handle = await page.evaluateHandle(({x,y}) =>
+              document.elementFromPoint(x,y)?.closest('button,a,input,select,textarea,[tabindex],[role=button]') ?? null,{x,y})
+            session.opener = handle.asElement() ?? undefined
+          }
+          await page.mouse.click(x,y)
+        } else detail = await page.evaluate(({x,y}) => {
+          const element = document.elementFromPoint(x,y)
+          if (!element) return 'No element'
+          const css = getComputedStyle(element)
+          return [element.localName,element.textContent?.trim().slice(0,80),css.color,css.backgroundColor,css.fontSize].join(' · ')
+        },{x,y})
+        break
+      }
+      case 'draft': {
+        const {name,value} = request
+        if (typeof name !== 'string' || typeof value !== 'string' || !/^--[\w-]+$/.test(name) ||
+          (value !== '' && !/^#[\da-f]{6}$/i.test(value))) return failure(400,'Use a CSS variable and hex color.')
+        if (session.draft) {
+          await session.draft.evaluate(style => style.parentNode?.removeChild(style))
+          await session.draft.dispose()
+          session.draft = undefined
+        }
+        session.token = value ? name : undefined
+        if (value) {
+          const before = await page.evaluate(key => getComputedStyle(document.documentElement).getPropertyValue(key).trim(),name)
+          detail = name+' · '+(before || 'unset')+' → '+value
+          session.draft = await page.addStyleTag({content:':root { '+name+': '+value+' !important }'})
+          if (!await session.draft.evaluate(style => style instanceof HTMLStyleElement && Boolean(style.sheet)))
+            throw Error('Page blocked the draft style.')
+        }
+        break
+      }
+      default: return failure(400,'Unknown preview action.')
+    }
+    const image = (await page.screenshot({animations:'disabled'})).toString('base64')
+    return {code:200,body:{id,image,detail,report}}
+  } catch {
+    await closeFrame(id)
+    return failure(502,'Preview stopped. Authorize again.')
+  } finally {
+    session.busy = false
+  }
+}

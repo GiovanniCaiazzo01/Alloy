@@ -1,0 +1,1071 @@
+import { createServer } from 'node:http'
+import assert from 'node:assert/strict'
+import { spawn, execFileSync } from 'node:child_process'
+import { watch, readFileSync, mkdtempSync, renameSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
+import { resolve, join } from 'node:path'
+import { createInterface } from 'node:readline'
+import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { chromium } from '@playwright/test'
+
+execFileSync('npm',['run','portable'])
+const artifacts = execFileSync('cargo',[
+  'build','--frozen','--bin','alloy-studio','--features','studio',
+  '--target-dir','target/studio-tests','--message-format=json',
+],{encoding:'utf8'}).trim().split('\n').map(line => JSON.parse(line))
+const cli = artifacts.find(item => item.target.name === 'alloy-studio' && item.executable).executable
+
+async function studioPage(t) {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  return browser.newPage()
+}
+
+async function listen(t,server) {
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve))
+  t.after(() => server.close())
+  return 'http://127.0.0.1:'+server.address().port
+}
+
+async function launch(t, explicit = true, env = process.env) {
+  const root = mkdtempSync(resolve('target/studio-'))
+  const write = (file, data) => writeFileSync(join(root,file), data)
+  write('theme.css', ':root { --ink: blue }')
+  const child = spawn(cli, explicit ? ['studio',root] : [], {
+    env, cwd: explicit ? process.cwd() : root, stdio: ['ignore','pipe','inherit'],
+  })
+  t.after(() => {
+    child.kill()
+    rmSync(root,{recursive:true,force:true})
+  })
+  const {value} = await createInterface({input:child.stdout})[Symbol.asyncIterator]().next()
+  const url = new URL(value)
+  assert.equal(url.hostname,'127.0.0.1')
+  const token = url.hash.slice(1)
+  assert.match(token,/^[a-f0-9]{64}$/)
+  const headers = {authorization:'Bearer '+token}
+  const request = (body, extra = {}) => fetch(url.origin+'/api', {
+    headers:{...headers,...extra}, method:body ? 'POST':'GET', body:body ? JSON.stringify(body) : undefined,
+  })
+  return {url,token,request,root,write}
+}
+
+test('default launch serves offline Studio and protects the selected workspace', {timeout:15000}, async t => {
+  const {url, request,root} = await launch(t,false)
+  assert.match(await (await fetch(url)).text(), /Alloy · Token Studio/)
+  assert.equal((await request(null,{authorization:''})).status,401)
+  assert.equal((await request(null,{origin:'https://example.invalid'})).status,403)
+  symlinkSync('..', join(root,'escape'))
+  for (const path of ['..','escape',resolve('.')]) {
+    assert.equal((await request({type:'index',path})).status,403)
+  }
+  assert.equal((await request()).status,200)
+  assert.equal((await request({type:'index'})).status,200)
+  assert.equal((await (await request({type:'cancel'})).json()).status,'cancelled')
+})
+
+test('HTTP and WebSocket share cancellation, stale graphs and recovery', {timeout:20000}, async t => {
+  const {request,url,token,write,root} = await launch(t)
+  write('Button.tsx', "export function Button({tone}: {tone: 'quiet' | 'loud'}) { return <button>{tone}</button> }")
+  const page = await studioPage(t)
+  await page.goto(url.origin)
+  await page.evaluate(async token => {
+    const connect = key => new WebSocket('ws://'+location.host+'/events',key)
+    await new Promise((resolve,reject) => {
+      const bad = connect('wrong')
+      bad.onopen = reject
+      bad.onerror = resolve
+    })
+    window.events = []
+    window.socket = connect(token)
+    window.socket.onmessage = e => window.events.push(JSON.parse(e.data))
+  },token)
+  const next = async status => {
+    await page.waitForFunction(() => window.events.length, null,{timeout:4000})
+    const event = await page.evaluate(() => window.events.shift())
+    assert.equal(event.status,status)
+    return event
+  }
+  const send = type => page.evaluate(type => window.socket.send(JSON.stringify({type})),type)
+  await next('idle')
+  await page.evaluate(() => window.socket.send(JSON.stringify({type:'index',path:'../other'})))
+  assert.match((await next('error')).error,/Outside/)
+  assert.equal((await (await request()).json()).status,'idle')
+  assert.equal((await (await request({type:'index'})).json()).status,'indexing')
+  await send('cancel')
+  await next('indexing')
+  await next('cancelled')
+  assert.equal((await (await request()).json()).status,'cancelled')
+  await send('index')
+  await next('indexing')
+  const partial = await next('linking')
+  assert.equal(partial.root,root)
+  const [button,ink] = partial.registry
+  assert.equal(button.name,'Button')
+  assert.deepEqual(button.variants,{tone:['loud','quiet']})
+  assert.equal(button.source.column,17)
+  assert.equal(ink.name,'--ink')
+  assert.deepEqual(ink.source,{file:'theme.css',line:1,column:9})
+  const ready = await next('ready')
+  assert.deepEqual(ready.registry,partial.registry)
+  assert.ok(ready.snapshot.nodes.includes('--ink'))
+  write('package.json','{')
+  const start = await (await request({type:'index'})).json()
+  assert.equal(start.stale,true)
+  await next('indexing')
+  const failed = await next('error')
+  assert.ok(failed.error)
+  assert.equal(failed.stale,true)
+  assert.deepEqual(failed.snapshot,ready.snapshot)
+  assert.deepEqual(await (await request()).json(),failed)
+  write('package.json','{}')
+  await send('index')
+  await next('indexing')
+  await next('linking')
+  assert.equal((await next('ready')).stale,false)
+})
+
+test('embedded editor opens the chosen workspace and retries failed indexing offline', {timeout:15000}, async t => {
+  const {url,root,write} = await launch(t)
+  write('package.json','{')
+  const page = await studioPage(t)
+  page.setDefaultTimeout(4000)
+  const external = []
+  await page.route('**/*', route => {
+    const target = new URL(route.request().url())
+    if (target.origin === url.origin) return route.continue()
+    external.push(target.origin)
+    return route.abort()
+  })
+  await page.goto(url.href)
+  await page.getByRole('heading',{name:'Alloy',exact:true}).waitFor()
+  await page.getByRole('region',{name:'Local workspace'}).getByText(root.split('/').pop(), {exact:true}).waitFor()
+  await page.getByText(/Indexing failed/).waitFor()
+  write('package.json','{}')
+  await page.getByRole('button',{name:'Retry indexing'}).click()
+  await page.getByText(/1 node\b/).waitFor()
+  await page.getByRole('button',{name:'Open project · '+root.split('/').pop()}).waitFor()
+  await page.getByRole('button',{name:'Graph',exact:true}).click()
+  await page.getByText('--ink',{exact:true}).waitFor()
+  assert.equal(page.url(),url.origin+'/')
+  assert.deepEqual(external,[])
+})
+
+test('replacing the selected directory cannot silently authorize another workspace', {timeout:10000}, async t => {
+  const {root,request} = await launch(t)
+  const original = root + '-original'
+  renameSync(root,original)
+  t.after(() => rmSync(original,{recursive:true,force:true}))
+  mkdirSync(root)
+  writeFileSync(join(root,'other.css'),':root { --other: red }')
+  const event = await (await request({type:'index'})).json()
+  assert.equal(event.status,'error')
+  assert.equal(event.snapshot,undefined)
+})
+
+test('embedded palette opens indexed definitions at their source coordinates', {timeout:15000}, async t => {
+  const {url,root,write} = await launch(t)
+  write('Icon.tsx', "export function Icon({size}: {size: 'tiny' | 'large'}) { return <i>{size}</i> }")
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(4000)
+  await page.route('https://**', route => route.abort())
+  await page.goto(url.href)
+  await page.getByText(/nodes indexed/).waitFor()
+  for (const [query,location] of [['tiny','Icon.tsx:1:17'],['--ink','theme.css:1:9']]) {
+    await page.keyboard.press('Control+k')
+    const search = page.getByRole('combobox',{name:/Search commands/})
+    await search.fill(query)
+    await search.press('Enter')
+    const link = page.getByRole('link',{name:'Open in VS Code'})
+    assert.equal(await link.getAttribute('href'),'vscode://file'+encodeURI(root)+'/'+location)
+  }
+})
+
+async function stories(t) {
+  const requests = []
+  const server = createServer((req,res) => {
+    requests.push(req.url)
+    if (req.url.startsWith('/fixture.html')) return res.end(readFileSync(new URL('./inspection.html',import.meta.url)))
+    const story = new URL(req.url,'http://localhost').searchParams.get('id')
+    res.setHeader('Content-Type','text/html')
+    res.end(`<style>:root{--accent:#123456;--unused:#123456}
+      button{color:var(--accent);--example:"var(--unused)";padding:0 /* var(--unused) */}</style>
+      <div hidden><button>Set string</button></div>
+      ${story === 'button--cancel' ? '' : '<div id="storybook-root"></div>'}
+      <script>const previous = localStorage.getItem('story')
+        localStorage.setItem('story','${story === 'button--save' ? 'Save':'Cancel'}')
+        setTimeout(() => {
+          if (!document.getElementById('storybook-root')) {
+            document.body.appendChild(document.createElement('div')).id = 'storybook-root'
+          }
+          document.getElementById('storybook-root').innerHTML = '<button>' + (previous || localStorage.story) + '</button>'
+        }, 80)</script>`)
+  })
+  const origin = await listen(t,server)
+  return {requests,server,origin}
+}
+
+test('inspection needs fresh consent and a local target even with Studio credentials', async t => {
+  const {request,url} = await launch(t)
+  const {origin,requests} = await stories(t)
+  const inspect = {type:'inspect',url:origin,selector:'button'}
+  const bytes = Buffer.byteLength(JSON.stringify(inspect))
+  const boundary = {...inspect,selector:inspect.selector+'入'+' '.repeat(1024-bytes-3)}
+  assert.equal((await request(boundary)).status,403)
+  assert.equal((await request({...boundary,selector:boundary.selector+'x'})).status,413)
+  for (const authorized of [undefined,false,'true']) {
+    assert.equal((await request({...inspect,authorized})).status,403)
+  }
+  for (const target of [url.origin,'file:///index.html','https://example.invalid','http://localhost@example.invalid']) {
+    assert.equal((await request({...inspect,url:target,authorized:true})).status,403)
+  }
+  assert.deepEqual(requests,[])
+})
+
+test('two isolated stories expose rendered button and matching token evidence', async t => {
+  const {request} = await launch(t)
+  const {origin} = await stories(t)
+  for (const label of ['Save','Cancel']) {
+    const url = origin+'/iframe.html?id=button--'+label.toLowerCase()+'&viewMode=story'
+    const response = await request({type:'inspect',authorized:true,url,selector:'button'})
+    assert.equal(response.status,200)
+    const capture = await response.json()
+    assert.equal(capture.url,url)
+    assert.equal(capture.selector,'button')
+    assert.ok(Date.parse(capture.capturedAt))
+    assert.deepEqual(capture.viewport,{width:1280,height:720})
+    assert.equal(capture.dom,`<button>${label}</button>`)
+    assert.equal(capture.computed.color,'rgb(18, 52, 86)')
+    assert.deepEqual(capture.tokens,[{name:'--accent',value:'#123456',property:'color',
+      declaration:'var(--accent)',rule:'button',source:url,line:2}])
+  }
+})
+
+test('an iframe fixture without a Storybook canvas still supports inspection', async t => {
+  const {request} = await launch(t)
+  const origin = await listen(t,createServer((_req,res) => {
+    res.setHeader('Content-Type','text/html')
+    res.end('<div id="root"><button>Legacy</button></div>')
+  }))
+  const url = origin+'/iframe.html?id=legacy'
+  const response = await request({type:'inspect',authorized:true,url,selector:'button'})
+  assert.equal(response.status,200)
+  assert.equal((await response.json()).dom,'<button>Legacy</button>')
+})
+
+test('missing Chromium explains recovery while static indexing stays available', async t => {
+  const {request} = await launch(t,true,{...process.env,PLAYWRIGHT_BROWSERS_PATH:resolve('target/no-browsers')})
+  const {origin,requests} = await stories(t)
+  const response = await request({type:'inspect',authorized:true,url:origin,selector:'button'})
+  assert.equal(response.status,503)
+  assert.match((await response.json()).error,/Playwright.*Chromium/)
+  assert.equal((await (await request({type:'index'})).json()).status,'indexing')
+  let state
+  const deadline = Date.now()+5000
+  do {
+    await delay(50)
+    state = await (await request()).json()
+  } while (['indexing','linking'].includes(state.status) && Date.now() < deadline)
+  assert.equal(state.status,'ready')
+  assert.ok(state.snapshot.nodes.includes('--ink'))
+  assert.ok(state.registry.some(item => item.name === '--ink'))
+  assert.deepEqual(requests,[])
+})
+
+test('Studio preserves edits and previous evidence when a local server stops', {timeout:30000}, async t => {
+  const {url} = await launch(t)
+  const {origin,server,requests} = await stories(t)
+  const page = await studioPage(t)
+  page.setDefaultTimeout(5000)
+  await page.goto(url.href)
+  const button = name => page.getByRole('button',{name,exact:true})
+  await button('Login').click()
+  await button('Edit primary.500').click()
+  const hex = page.getByLabel('HEX',{exact:true})
+  await hex.fill('#6754ee')
+  await hex.press('Enter')
+  await button('Inspect local page').click()
+  await page.getByLabel('Page or story URL').fill(origin+'/iframe.html?id=button--save')
+  await page.getByLabel('CSS selector').fill('button')
+  assert.deepEqual(requests,[])
+  const run = button('Authorize and inspect')
+  await run.click()
+  await page.getByText('<button>Save</button>',{exact:true}).waitFor()
+  await page.getByText('--accent',{exact:true}).waitFor()
+  await new Promise(resolve => server.close(resolve))
+  await run.click()
+  await page.getByText(/Cannot load the local page/).waitFor()
+  await page.getByText('<button>Save</button>',{exact:true}).waitFor()
+  await page.keyboard.press('Escape')
+  assert.equal(await button('Login').evaluate(el => getComputedStyle(el).backgroundColor),'rgb(103, 84, 238)')
+})
+
+test('inspection evidence remains readable across fixture sizes', {timeout:45000}, async t => {
+  const {url} = await launch(t)
+  const {origin} = await stories(t)
+  const page = await studioPage(t)
+  await page.goto(url.href)
+  await page.getByRole('button',{name:'Inspect local page'}).click()
+  const dialog = page.getByRole('dialog')
+  for (const [data,count] of Object.entries({demo:2,worst:2,empty:0,one:1,huge:1000})) {
+    const target = origin+'/fixture.html?data='+data
+    await page.getByLabel('Page or story URL').fill(target)
+    await page.getByRole('button',{name:'Authorize and inspect'}).click()
+    await dialog.getByText(target,{exact:false}).first().waitFor({timeout:8000})
+    assert.equal(await dialog.locator('strong').count(),count)
+    if (!count) await dialog.getByText('No token references found.').waitFor()
+    for (const width of [1280,320,1920]) {
+      await page.setViewportSize({width,height:900})
+      await page.evaluate(narrow => {
+        document.documentElement.style.fontSize = narrow ? '200%' : ''
+        document.querySelector('.studio').dataset.studioTheme = narrow ? 'dark' : 'light'
+      },width === 320)
+      if (['demo','worst'].includes(data)) {
+        await page.screenshot({path:`target/inspect-${width}-${data}.png`})
+      }
+      assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth),data+' at '+width)
+    }
+  }
+})
+
+test('inspection rejects redirects and blocks requests to other local servers', async t => {
+  const {request} = await launch(t)
+  const other = await stories(t)
+  const server = createServer((req,res) => {
+    if (req.url === '/redirect') return res.writeHead(302,{Location:other.origin}).end()
+    if (req.url === '/app.js') return res.end("document.body.innerHTML='<button>Ready</button>'")
+    res.setHeader('Content-Type','text/html')
+    res.end(`<body><script src="${other.origin}/external.js"></script><script src="/app.js"></script>`)
+  })
+  const origin = await listen(t,server)
+  const inspect = path => request({type:'inspect',authorized:true,selector:'button',
+    url:origin+path})
+  assert.equal((await inspect('/redirect')).status,502)
+  assert.equal((await (await inspect('/')).json()).dom,'<button>Ready</button>')
+  assert.deepEqual(other.requests,[])
+})
+
+test('inspection follows inherited color and excludes overridden and unused fallback tokens', async t => {
+  const {request} = await launch(t)
+  const server = createServer((req,res) => {
+    res.setHeader('Content-Type','text/html')
+    res.end(`<style>
+      main { margin:var(--space); --space:10px; --accent: red; --fallback: green; color: var(--accent, var(--fallback)) }
+      button { --accent: blue; color: var(--unused); background: var(--fallback) }
+      button { color: inherit; background: white }
+    </style><main><button>Save</button></main>`)
+  })
+  const url = await listen(t,server)
+  const response = await request({type:'inspect',authorized:true,url,selector:'button'})
+  const result = await response.json()
+  assert.equal(result.computed.color,'rgb(255, 0, 0)')
+  assert.deepEqual(result.tokens,[{name:'--accent',value:'red',property:'color',
+    declaration:'var(--accent, var(--fallback))',rule:'main',source:url+'/',line:2,inheritedFrom:1}])
+})
+
+test('Studio traces a CSS token to the UTF-16 column of its alias reference', {timeout:15000}, async t => {
+  const {url,root,write} = await launch(t)
+  const alias = '  --action: /* 🎨 */ var(--ink);'
+  write('theme.css', [':root { --ink: blue;',alias,'}'].join('\n'))
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(4000)
+  await page.route('https://**', route => route.abort())
+  await page.goto(url.href)
+  await page.getByText(/nodes indexed/).waitFor()
+  await page.keyboard.press('Control+k')
+  const search = page.getByRole('combobox',{name:/Search commands/})
+  await search.fill('--ink')
+  await search.press('Enter')
+  const evidence = page.getByRole('region',{name:'Path evidence'})
+  assert.match(await evidence.innerText(),/--ink → --action/)
+  const href = 'vscode://file'+encodeURI(root)+'/theme.css:2:'+(alias.indexOf('var')+1)
+  assert.equal(await evidence.getByRole('link').getAttribute('href'), href)
+})
+
+test('Orbit isolates local frames, clicks, inspects and discards CSS without writing source', {timeout:45000}, async t => {
+  const {url,request,root,write} = await launch(t)
+  const source = `<style>:root{--accent:#123456}button{background:var(--accent);width:200px;height:80px}
+    @media(prefers-color-scheme:dark){body{background:black}}</style>
+    <button onclick="this.textContent='Saved'">Save</button>`
+  write('demo.html',source)
+  const target = await listen(t,createServer((req,res) => {
+    res.setHeader('content-type','text/html')
+    res.end(readFileSync(join(root,'demo.html')))
+  }))
+  const open = {type:'orbit',action:'open',url:target,width:360,theme:'light'}
+  assert.equal((await request(open)).status,403)
+  assert.equal((await request({...open,authorized:true,url:'https://example.invalid'})).status,403)
+  const page = await studioPage(t)
+  await page.goto(url.href)
+  await page.getByRole('button',{name:'Orbit',exact:true}).click()
+  const frames = page.locator('.orbitFrame')
+  for (const index of [0,1]) {
+    await page.getByLabel('Frame list').selectOption(String(index))
+    await page.getByLabel('Frame scene').selectOption('Local page')
+    const frame = frames.nth(index)
+    await frame.getByLabel('Local page or story URL').fill(target)
+    await frame.getByText('Authorize preview').click()
+    await frame.getByText('Preview rebuilt').waitFor()
+  }
+  const first = frames.first()
+  const image = first.locator('img')
+  assert.notEqual(await image.getAttribute('src'),await frames.last().locator('img').getAttribute('src'))
+  await page.getByRole('button',{name:'Interact',exact:true}).click()
+  await image.click({position:{x:50,y:40}})
+  await first.getByText('Preview rebuilt').waitFor()
+  await page.getByRole('button',{name:'Inspect',exact:true}).click()
+  const inspect = async (frame,text) => {
+    await frame.locator('img').click({position:{x:50,y:40}})
+    await frame.getByRole('status').filter({hasText:text}).waitFor()
+  }
+  await inspect(first,'Saved ·')
+  await inspect(frames.last(),'Save ·')
+  await first.getByLabel('CSS variable').fill('--accent')
+  await first.getByText('Apply CSS draft').click()
+  await first.getByText('--accent #028470').waitFor()
+  await inspect(first,'rgb(2, 132, 112)')
+  assert.equal(readFileSync(join(root,'demo.html'),'utf8'),source)
+  await first.getByText('Discard CSS draft').click()
+  await first.getByText('Preview rebuilt').waitFor()
+  await inspect(first,'rgb(18, 52, 86)')
+  assert.equal(readFileSync(join(root,'demo.html'),'utf8'),source)
+  for (const frame of [first,frames.last()]) await frame.getByText('Stop',{exact:true}).click()
+})
+
+test('reviewed CSS edits refuse stale revisions, rebase and undo both files byte-for-byte', {timeout:30000}, async t => {
+  const {url,root,write} = await launch(t)
+  const theme = '/* café */\r\n:root { --ink : /* keep */ blue /* note */ ; }\r\n'
+  const other = ':root{--space:  2px;}'
+  write('theme.css',theme)
+  write('other.css',other)
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  await page.route('https://**', route => route.abort())
+  let dropServerMessages = false
+  const delayedApply = Promise.withResolvers()
+  await page.addInitScript(() => {
+    window.WebSocket = class extends WebSocket {
+      constructor(...args) {
+        super(...args)
+        this.addEventListener('message', event => {
+          if (JSON.parse(event.data).registry?.some(item => item.range?.value === 'red'))
+            window.receivedApply = true
+        })
+      }
+    }
+  })
+  await page.routeWebSocket('**/events', socket => {
+    const server = socket.connectToServer()
+    server.onMessage(message => {
+      if (!dropServerMessages) socket.send(message)
+      else if (JSON.parse(message).registry?.some(item => item.range?.value === 'red'))
+        delayedApply.resolve(() => socket.send(message))
+    })
+  })
+  await page.goto(url.href)
+  const click = name => page.getByRole('button',{name,exact:true}).click()
+  const ink = page.getByLabel('--ink in theme.css')
+  await click('Edit source')
+  await ink.fill('red')
+  await click('Close')
+  await click('Reindex')
+  await click('Edit source')
+  assert.equal(await ink.inputValue(),'red')
+  await click('Discard draft')
+  assert.equal(await ink.inputValue(),'blue')
+  await ink.fill('red')
+  await page.getByLabel('--space in other.css').fill('4px')
+  await click('Preview changes')
+  await page.getByText('- blue',{exact:true}).waitFor()
+  await page.getByText('+ red',{exact:true}).waitFor()
+  const external = '/* new */\r\n' + theme
+  write('theme.css',external)
+  const read = file => readFileSync(join(root,file),'utf8')
+  const assertFileBytes = (file,expected) => assert.deepEqual(readFileSync(join(root,file)),Buffer.from(expected))
+  await click('Apply reviewed changes')
+  await page.getByText(/Source changed/).waitFor()
+  assert.equal(read('other.css'),other)
+  assert.equal(read('theme.css'),external)
+  await click('Rebase draft')
+  await page.getByText('+ red',{exact:true}).waitFor()
+  dropServerMessages = true
+  await click('Apply reviewed changes')
+  await page.getByText('Changes verified').waitFor()
+  await click('Load indexed values')
+  assert.equal(await ink.inputValue(),'red')
+  assertFileBytes('theme.css',external.replace('blue','red'))
+  assertFileBytes('other.css',':root{--space:  4px;}')
+  await click('Undo source changes')
+  await page.getByText('Undo verified').waitFor()
+  assertFileBytes('theme.css',external)
+  assertFileBytes('other.css',other)
+
+  const deliverApply = await delayedApply.promise
+  deliverApply()
+  await page.waitForFunction(() => window.receivedApply)
+  await click('Load indexed values')
+  assert.equal(await ink.inputValue(),'blue')
+  dropServerMessages = false
+  await ink.fill('red')
+  await page.getByLabel('--space in other.css').fill('4px')
+  await click('Rebase draft')
+  await page.getByText('+ red',{exact:true}).waitFor()
+  await ink.fill('purple')
+  await click('Preview changes')
+  await page.getByText('+ purple',{exact:true}).waitFor()
+  await click('Apply reviewed changes')
+  await page.getByText('Changes verified').waitFor()
+  assert.equal(read('theme.css'),external.replace('blue','purple'))
+  assert.equal(read('other.css'),':root{--space:  4px;}')
+  await click('Undo source changes')
+  await page.getByText('Undo verified').waitFor()
+  assert.equal(read('theme.css'),external)
+  assert.equal(read('other.css'),other)
+
+  await click('Load indexed values')
+  await ink.fill('red')
+  const conflicting = external.replace('blue','orange')
+  dropServerMessages = true
+  write('theme.css',conflicting)
+  await click('Rebase draft')
+  await page.getByText(/Conflicting or missing declaration/).waitFor()
+  assert.equal(await ink.inputValue(),'red')
+  await click('Discard draft')
+  assert.equal(await ink.inputValue(),'orange')
+  assert.equal(read('theme.css'),conflicting)
+
+  await ink.fill('purple')
+  write('other.css',':root{--space:  8px;}')
+  await click('Rebase draft')
+  await page.getByText('+ purple',{exact:true}).waitFor()
+  await click('Discard draft')
+  assert.equal(await page.getByLabel('--space in other.css').inputValue(),'8px')
+})
+
+async function patchClient({url,token,request},value) {
+  await request({type:'index'})
+  let state
+  do {
+    await new Promise(resolve => setTimeout(resolve,30))
+    state = await (await request()).json()
+  } while (state.status !== 'ready' && state.status !== 'error')
+  assert.equal(state.status,'ready')
+  const edits = state.registry.map(({name,context,range,source}) => ({
+    name,context,file:source.file,revision:range.revision,before:range.value,
+    after:value(name),
+  }))
+  const post = async (body,status) => {
+    const response = await fetch(url.origin+'/patch',{method:'POST',
+      headers:{authorization:'Bearer '+token},body:JSON.stringify(body)})
+    assert.equal(response.status,status)
+    return response.json()
+  }
+  return {edits,post}
+}
+test('source batches reject conflicts and roll back every file on new graph errors', {timeout:15000}, async t => {
+  const {root,write,url,token,request} = await launch(t)
+  write('spacing.css',':root{--gap: 1px; --pad: 2px}')
+  const {edits,post} = await patchClient({url,token,request},name => name === '--ink' ? 'var(--missing)' : '5px')
+  await post({type:'preview',edits:[...edits,edits[0]]},409)
+  await post({type:'preview',edits:[...edits,{...edits[0],file:'../outside.css'}]},409)
+  const {id} = await post({type:'preview',edits},200)
+  await post({type:'apply',id:'invalid'},409)
+  const failed = await post({type:'apply',id},409)
+  assert.match(failed.error,/verification failed/)
+  const read = file => readFileSync(join(root,file),'utf8')
+  assert.equal(read('theme.css'),':root { --ink: blue }')
+  assert.equal(read('spacing.css'),':root{--gap: 1px; --pad: 2px}')
+  write('theme.css',':root { --ink: orange }')
+  await post({type:'rebase',edits},409)
+  assert.equal(read('theme.css'),':root { --ink: orange }')
+})
+
+test('a review cannot be partially applied or undone over an external edit', {timeout:15000}, async t => {
+  const {root,write,url,token,request} = await launch(t)
+  write('other.css',':root{--accent: green}')
+  const {edits,post} = await patchClient({url,token,request},() => 'red')
+  const {id} = await post({type:'preview',edits},200)
+  await post({type:'apply',id,edits:edits.slice(1)},409)
+  const read = file => readFileSync(join(root,file),'utf8')
+  assert.equal(read('other.css'),':root{--accent: green}')
+  const undo = await post({type:'apply',id},200)
+  write('theme.css',':root { --ink: purple }')
+  await post({type:'undo',id:undo.id},409)
+  assert.equal(read('theme.css'),':root { --ink: purple }')
+  assert.equal(read('other.css'),':root{--accent: red}')
+})
+
+test('undo restores the original diagnostics after repairing a token', async t => {
+  const local = await launch(t)
+  const original = ':root { --ink: var(--missing) }'
+  local.write('theme.css',original)
+  const {edits,post} = await patchClient(local,() => 'blue')
+  const review = await post({type:'preview',edits},200)
+  const undo = await post({type:'apply',id:review.id},200)
+  await post({type:'undo',id:undo.id},200)
+  assert.equal(readFileSync(join(local.root,'theme.css'),'utf8'),original)
+})
+
+test('rollback preserves a concurrent save during project verification', async t => {
+  const local = await launch(t)
+  local.write('other.css',':root{--accent: green}')
+  const {edits,post} = await patchClient(local,() => 'red')
+  const review = await post({type:'preview',edits},200)
+  const theme = join(local.root,'theme.css')
+  const external = ':root { --ink: purple }'
+  const watcher = watch(theme,() => {
+    watcher.close()
+    local.write('theme.css',external)
+  })
+  t.after(() => watcher.close())
+  await post({type:'apply',id:review.id},409)
+  assert.equal(readFileSync(theme,'utf8'),external)
+  assert.equal(readFileSync(join(local.root,'other.css'),'utf8'),':root{--accent: green}')
+})
+
+test('existing unresolved references cannot hide a new broken alias', async t => {
+  const local = await launch(t)
+  const original = ':root { --ink: blue; --other: var(--missing) }'
+  local.write('theme.css',original)
+  const {edits,post} = await patchClient(local,() => 'var(--missing)')
+  const review = await post({type:'preview',edits:edits.filter(edit => edit.name === '--ink')},200)
+  await post({type:'apply',id:review.id},409)
+  assert.equal(readFileSync(join(local.root,'theme.css'),'utf8'),original)
+})
+
+test('undo preserves unrelated external edits and their diagnostics', async t => {
+  const local = await launch(t)
+  const {edits,post} = await patchClient(local,() => 'red')
+  const review = await post({type:'preview',edits},200)
+  const undo = await post({type:'apply',id:review.id},200)
+  const external = ':root { --other: var(--unresolved) }'
+  local.write('other.css',external)
+  await post({type:'undo',id:undo.id},200)
+  assert.equal(readFileSync(join(local.root,'theme.css'),'utf8'),':root { --ink: blue }')
+  assert.equal(readFileSync(join(local.root,'other.css'),'utf8'),external)
+})
+
+test('Audit distinguishes theoretical button colors and WCAG levels', async t => {
+  const {url} = await launch(t)
+  const page = await studioPage(t)
+  await page.goto(url.href)
+  await page.getByRole('button',{name:'Audit',exact:true}).click()
+  const audit = page.getByRole('region',{name:'Theoretical pair'})
+  await audit.waitFor({timeout:3000})
+  const level = audit.getByLabel('WCAG 2.2')
+  assert.equal(await level.inputValue(),'AA')
+  assert.match(await audit.innerText(),/minimum 4.5:1/)
+  await level.selectOption('AAA')
+  assert.match(await audit.innerText(),/minimum 7:1/)
+  await level.selectOption('A')
+  assert.match(await audit.innerText(),/No minimum/)
+})
+
+test('rendered contrast rechecks light and dark suggestions and flags uncertain paint', async t => {
+  const {url} = await launch(t)
+  const origin = await listen(t,createServer((req,res) => {
+    res.setHeader('content-type','text/html')
+    res.end(`<!doctype html><body style="background:${req.url === '/dark' ? 'black':'white'}">
+      <button style="font:400 16px sans-serif;background:transparent;color:#777">Label</button>
+      <span style="font:bold 19px sans-serif;background:#fff8;color:#0008">Large</span>
+      <p style="background:linear-gradient(white,black)">Gradient</p>`)
+  }))
+  const page = await studioPage(t)
+  await page.goto(url.href)
+  await page.getByRole('button',{name:'Inspect local page'}).click()
+  const panel = page.getByRole('region',{name:'Rendered state'})
+  async function inspect(path,selector) {
+    await page.getByLabel('Page or story URL').fill(origin+path)
+    await page.getByLabel('CSS selector').fill(selector)
+    await page.getByRole('button',{name:'Authorize and inspect'}).click()
+    await page.getByText(origin+path,{exact:false}).first().waitFor({timeout:8000})
+    await panel.waitFor({timeout:2000})
+  }
+  await inspect('/light','button')
+  assert.match(await panel.innerText(),/4.478:1 · Fail/)
+  assert.match(await panel.innerText(),/#767676 · 4.542:1/)
+  for (const name of ['Red','Green','Blue']) await panel.getByLabel(name).check()
+  assert.match(await panel.innerText(),/No feasible/)
+  for (const name of ['Red','Green','Blue']) await panel.getByLabel(name).uncheck()
+  await inspect('/dark','button')
+  await panel.getByLabel('WCAG 2.2').selectOption('AAA')
+  assert.match(await panel.innerText(),/#959595 · 7.011:1/)
+  await inspect('/large','span')
+  await panel.getByLabel('WCAG 2.2').selectOption('AA')
+  assert.match(await panel.innerText(),/4.478:1 · Pass · minimum 3:1/)
+  await inspect('/gradient','p')
+  assert.match(await panel.innerText(),/Unknown contrast/)
+  assert.doesNotMatch(await panel.innerText(),/Pass|Suggested/)
+})
+
+test('Orbit overlays observed Tab stops and exposes semantics and axe findings', {timeout:30000}, async t => {
+  const {url} = await launch(t)
+  const target = await listen(t,createServer((req,res) => {
+    res.setHeader('content-type','text/html')
+    res.end(`<!doctype html><html lang="en"><title>Options</title>
+      <button aria-pressed="false" aria-labelledby="label" aria-controls="panel"></button>
+      <span id="label">Options</span><div id="panel"></div>
+      <button tabindex="1" style="margin:30px;width:18px;height:18px"></button>
+      <input disabled aria-label="Account">`)
+  }))
+  const page = await studioPage(t)
+  await page.goto(url.href)
+  await page.getByRole('button',{name:'Orbit',exact:true}).click()
+  await page.getByLabel('Frame scene').selectOption('Local page')
+  const frame = page.locator('.orbitFrame').first()
+  await frame.getByLabel('Local page or story URL').fill(target)
+  await frame.getByText('Authorize preview').click()
+  await frame.getByText('Preview rebuilt').waitFor()
+  await frame.getByText('Check accessibility',{exact:true}).click({timeout:2000})
+  const report = frame.getByRole('region',{name:'Accessibility findings'})
+  await report.waitFor({timeout:8000})
+  await frame.getByText('View findings').click()
+  assert.ok(await report.evaluate(el => document.activeElement === el))
+  await report.locator('summary').click()
+  const findings = await report.innerText()
+  assert.match(findings,/1\. button · Unnamed/)
+  assert.match(findings,/2\. button · Options/)
+  for (const text of ['pressed=false','aria-controls=panel','aria-labelledby=label','Account','disabled=true','button-name','Human review'])
+    assert.ok(findings.includes(text), findings)
+  assert.doesNotMatch(findings,/target-size/)
+  const markers = frame.locator('.orbitMarker')
+  assert.deepEqual(await markers.allTextContents(),['1','2'])
+  const first = await markers.first().boundingBox()
+  const second = await markers.last().boundingBox()
+  assert.ok(first.x > second.x)
+  assert.ok(first.y < second.y + 40)
+  await frame.getByText('Check accessibility',{exact:true}).click()
+  await frame.getByText('Preview rebuilt').waitFor()
+  assert.deepEqual(await markers.allTextContents(),['1','2'])
+})
+
+async function localPreview(t,html) {
+  const {request} = await launch(t)
+  const url = await listen(t,createServer((req,res) => {
+    res.setHeader('content-type','text/html; charset=utf-8')
+    res.end('<!doctype html><html lang="en"><title>Fixture</title>'+html)
+  }))
+  const act = async body => {
+    const response = await request({type:'orbit',...body})
+    assert.equal(response.status,200)
+    return response.json()
+  }
+  const {id} = await act({action:'open',authorized:true,url,width:768,theme:'light'})
+  t.after(() => act({action:'close',id}).catch(() => {}))
+  return (action,options) => act({id,action,...options})
+}
+
+test('Orbit flags trapped and obscured focus and checks dialog restoration', async t => {
+  const run = await localPreview(t,`
+    <button onclick="document.querySelector('dialog').showModal()">Open</button>
+    <button id="other">Other</button>
+    <dialog onclose="document.querySelector('#other').focus()">
+      <button onkeydown="if(event.key==='Tab')event.preventDefault()">Close</button>
+      <div style="position:absolute;inset:0;background:white"></div>
+    </dialog>`)
+  await run('click',{x:18,y:16})
+  const {report} = await run('accessibility')
+  assert.match(report.findings.join(' '),/Focus cycle/)
+  assert.match(report.findings.join(' '),/obscured/)
+  assert.match((await run('escape')).detail,/Focus did not return to the opener/)
+})
+
+test('Orbit measures narrow, zoom, long text and RTL reflow and restores the frame', async t => {
+  const run = await localPreview(t,`<style>
+    span { display:block; white-space:nowrap; overflow:hidden; width:100px }
+    @media(max-width:400px) { main {width:500px} }
+    [dir=rtl] #rtl {width:20px}
+  </style><main><span id="translation">Kontoeinstellungen bearbeiten</span>
+    <span id="long">Preferences</span><span id="rtl">Settings</span>
+    <button style="width:12px;height:12px;padding:0">A</button><button style="width:12px;height:12px;padding:0">B</button>
+    </main>`)
+  const before = await run('refresh')
+  const {report} = await run('accessibility')
+  assert.ok(report.impact.some(row => row.rule === 'Reflow' && row.status === 'Manual review' && row.target === 'RTL'))
+  assert.match(report.findings.join(' '),/Review · target-size/)
+  assert.match(report.reflow.join('\n'),/320px.*horizontal overflow.*Kontoeinstellungen/)
+  assert.match(report.reflow.join('\n'),/200%.*384px.*horizontal overflow/)
+  assert.match(report.reflow.join('\n'),/Long text.*Preferences Preferences/)
+  assert.match(report.reflow.join('\n'),/RTL.*Settings/)
+  assert.equal((await run('refresh')).image,before.image)
+})
+
+test('Orbit distinguishes restored focus from an empty keyboard path', async t => {
+  const run = await localPreview(t,`<button onclick="document.querySelector('dialog').showModal()">Open</button>
+    <dialog><button>Dismiss</button></dialog>`)
+  await run('click',{x:18,y:16})
+  assert.equal((await run('escape')).detail,'Focus returned to the opener.')
+  const empty = await localPreview(t,'<main>Jo</main>')
+  assert.deepEqual((await empty('accessibility')).report.stops,[])
+})
+
+async function tracedButton(t) {
+  const studio = await launch(t)
+  const css = ':root { --ink: #123456; --action: var(--ink); }\nbutton { color: var(--action); }'
+  studio.write('theme.css',css)
+  studio.write('Button.tsx', "export function Button({tone}: {tone: 'quiet' | 'loud'}) { return <button>{tone}</button> }")
+  const origin = await listen(t,createServer((req,res) => {
+    if (req.url === '/theme.css') {
+      res.setHeader('Content-Type','text/css')
+      return res.end(css)
+    }
+    res.setHeader('Content-Type','text/html')
+    res.end(`<link rel="stylesheet" href="/theme.css">
+      <button data-component="Button" data-tone="quiet" ${req.url === '/override' ? 'style="color:#123456"' : ''}>Save</button>`)
+  }))
+  return {...studio,origin}
+}
+
+test('inspection distinguishes an alias from a same-color inline override', async t => {
+  const {request,origin} = await tracedButton(t)
+  for (const path of ['/','/override']) {
+    const response = await request({type:'inspect',authorized:true,url:origin+path,selector:'button'})
+    assert.equal(response.status,200)
+    const capture = await response.json()
+    assert.equal(capture.computed.color,'rgb(18, 52, 86)')
+    const trace = capture.styles.find(style => style.property === 'color')
+    assert.equal(trace.computedMatch,path === '/')
+    assert.equal(trace.source,origin+'/theme.css')
+    assert.equal(trace.line,2)
+    if (path === '/') assert.deepEqual(trace.path,['--action','--ink'])
+    else assert.equal(trace.inline,'#123456')
+  }
+})
+
+test('Studio compares observed paths with the index and keeps the selected token open', async t => {
+  const {url,root,origin,write} = await tracedButton(t)
+  const page = await studioPage(t)
+  page.setDefaultTimeout(5000)
+  await page.goto(url.href)
+  await page.getByText(/nodes indexed/).waitFor()
+  const open = page.getByRole('button',{name:'Inspect local page'})
+  await open.click()
+  const dialog = page.getByRole('dialog')
+  const inspect = async path => {
+    await dialog.getByLabel('Page or story URL').fill(origin+path)
+    await dialog.getByRole('button',{name:'Authorize and inspect'}).click()
+    await dialog.getByRole('region',{name:'Last successful inspection'}).getByText(origin+path,{exact:true}).waitFor()
+  }
+  await inspect('/')
+  assert.match(await dialog.innerText(),/Verified.*color.*rgb\(18, 52, 86\)/)
+  assert.match(await dialog.innerText(),/Button · tone: quiet/)
+  await dialog.getByText('Open token --action').click()
+  const token = dialog.getByRole('region',{name:'Selected source'})
+  assert.equal(await token.getByRole('link').getAttribute('href'),'vscode://file'+encodeURI(root)+'/theme.css:1:25')
+  assert.match(await dialog.innerText(),/--ink → --action.*theme.css.*34–44/)
+  for (const width of [1440,1024,820,768,390,320]) {
+    await page.setViewportSize({width,height:900})
+    await page.evaluate(narrow => {
+      document.documentElement.style.fontSize = narrow ? '200%' : ''
+      document.querySelector('.studio').dataset.studioTheme = narrow ? 'dark' : 'light'
+    },width === 320)
+    await token.scrollIntoViewIfNeeded()
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth),'token at '+width)
+    await dialog.screenshot({path:'target/trace-'+width+'.png'})
+  }
+  await page.keyboard.press('Escape')
+  await open.click()
+  await token.waitFor()
+  await inspect('/override')
+  assert.match(await dialog.innerText(),/Unknown provenance.*color/)
+  assert.match(await dialog.innerText(),/Inline.*#123456.*overrides.*var\(--action\)/)
+  assert.doesNotMatch(await dialog.innerText(),/Verified/)
+  await page.keyboard.press('Escape')
+  write('theme.css',':root { --other: #123456; --action: var(--other); }')
+  await page.getByRole('button',{name:'Reindex'}).click()
+  await page.getByText(/nodes indexed/).waitFor()
+  await open.click()
+  await inspect('/')
+  assert.match(await dialog.innerText(),/Unknown provenance.*color/)
+  assert.match(await dialog.innerText(),/Indexed.*--other.*observed.*--ink/)
+})
+
+test('matching token names cannot verify a different stylesheet', async t => {
+  const {url,origin,write} = await tracedButton(t)
+  write('theme.css',':root { --ink: #abcdef; --action: var(--ink); }\nbutton { color: var(--action); }')
+  const page = await studioPage(t)
+  page.setDefaultTimeout(5000)
+  await page.goto(url.href)
+  await page.getByText(/nodes indexed/).waitFor()
+  await page.getByRole('button',{name:'Inspect local page'}).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Page or story URL').fill(origin)
+  await dialog.getByRole('button',{name:'Authorize and inspect'}).click()
+  await dialog.getByText('Last successful inspection').waitFor()
+  assert.match(await dialog.innerText(),/Unknown provenance.*color/)
+  assert.match(await dialog.innerText(),/stylesheet.*differs/)
+})
+
+test('Studio checks a background alias and flags an inline custom property', async t => {
+  const {url,write} = await launch(t)
+  const css = ':root { --ink: rgb(18, 52, 86); --action: var(--ink); } button { background-color: var(--action); }'
+  write('theme.css',css)
+  const origin = await listen(t,createServer((_req,res) => {
+    res.setHeader('Content-Type','text/html')
+    res.end(`<style>${css}</style><style>.retry { --action: var(--ink); }</style>
+      <button>Save</button><button class="retry" style="--action: #123456">Retry</button>
+      <button style="--action: red">Delete</button>`)
+  }))
+  const page = await studioPage(t)
+  page.setDefaultTimeout(5000)
+  await page.goto(url.href)
+  await page.getByText(/nodes indexed/).waitFor()
+  await page.getByRole('button',{name:'Inspect local page'}).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Page or story URL').fill(origin)
+  const inspect = dialog.getByRole('button',{name:'Authorize and inspect'})
+  await inspect.click()
+  await dialog.getByText('<button>Save</button>').waitFor()
+  assert.match(await dialog.innerText(),/Verified.*background-color.*rgb\(18, 52, 86\)/)
+  await dialog.getByLabel('CSS selector').fill('button:last-of-type')
+  await inspect.click()
+  await dialog.getByText(/<button.*Delete/).waitFor()
+  assert.match(await dialog.innerText(),/Unknown provenance.*background-color.*rgb\(255, 0, 0\)/)
+  assert.match(await dialog.innerText(),/Inline.*--action.*red.*overrides.*var\(--ink\)/)
+  await dialog.getByLabel('CSS selector').fill('button.retry')
+  await inspect.click()
+  await dialog.getByText(/<button.*Retry/).waitFor()
+  assert.match(await dialog.innerText(),/Unknown provenance.*background-color.*rgb\(18, 52, 86\)/)
+  assert.match(await dialog.innerText(),/Inline.*--action.*#123456.*overrides.*var\(--ink\)/)
+  assert.doesNotMatch(await dialog.innerText(),/Verified/)
+})
+
+test('Orbit verifies a reviewed token draft across components and retains missing checks', async t => {
+  const run = await localPreview(t,`
+    <style>:root{--ink:#aaaaaa}body{background:white;color:var(--ink)}</style>
+    <p data-component="Receipt">Receipt</p><p data-component="Banner">Banner</p>
+    <button id="empty" style="width:60px;height:60px"></button>
+    <p data-component="Badge" style="background:black">Badge</p>
+    <p data-component="Independent" style="color:#999">Independent</p>
+    <p id="removed">Removed</p><script>document.addEventListener('keydown',()=>document.querySelector('#removed')?.remove())</script>`)
+  const baseline = (await run('accessibility')).report.impact
+  assert.ok(baseline.some(row => row.component === 'Receipt' && row.rule === 'color-contrast'))
+  const draft = await run('draft',{name:'--ink',value:'#111111'})
+  assert.match(draft.detail,/--ink.*#aaaaaa.*#111111/)
+  const rows = (await run('accessibility')).report.impact
+  assert.deepEqual(rows.filter(row => row.status === 'Verified fixes').map(row => row.component).sort(),['Banner','Receipt'])
+  assert.ok(rows.some(row => row.component === 'Badge' && row.change === 'New' && row.token === '--ink'))
+  assert.ok(rows.some(row => row.component === 'Independent' && row.rule === 'color-contrast' && !row.token))
+  assert.ok(rows.some(row => row.rule === 'button-name' && row.change === 'Existing' && !row.token))
+  assert.ok(rows.some(row => row.target === '#removed' && row.status === 'Manual review' && row.coverage === 'Missing'))
+})
+
+test('Orbit previews media preferences and color vision and restores the frame', async t => {
+  const run = await localPreview(t,`<style>body{background:#ff5511}
+    @media (prefers-reduced-motion:reduce){body{background:#123456}}
+    @media (forced-colors:active){body{forced-color-adjust:none;background:#456789}}</style>Preview`)
+  const original = (await run('refresh')).image
+  const images = new Set([original])
+  for (const mode of ['forced','reduced','protanopia','deuteranopia','tritanopia']) {
+    images.add((await run('simulate',{mode})).image)
+    if (mode === 'forced' || mode === 'reduced')
+      assert.match((await run('inspect',{x:10,y:12})).detail, mode === 'forced' ? /69, 103, 137/ : /18, 52, 86/)
+  }
+  assert.equal(images.size,6)
+  assert.ok((await run('simulate',{mode:'none'})).image === original)
+})
+
+test('Orbit groups draft impact and keeps simulation limitations visible', {timeout:30000}, async t => {
+  const {url} = await launch(t)
+  const long = 'InternationalSubscriptionRenewalConfirmationBanner'
+  const target = await listen(t,createServer((req,res) => {
+    res.setHeader('content-type','text/html; charset=utf-8')
+    res.end(`<!doctype html><html lang="en"><title>Orders</title>
+      <style>:root{--ink:#aaaaaa}body{color:var(--ink);background:white}</style>
+      <main><p data-component="${long}">Renewal</p><p data-component="注文">注文</p></main>`)
+  }))
+  const page = await studioPage(t)
+  page.setDefaultTimeout(5000)
+  await page.goto(url.href)
+  await page.getByRole('button',{name:'Orbit',exact:true}).click()
+  await page.getByLabel('Frame scene').selectOption('Local page')
+  const frame = page.locator('.orbitFrame').first()
+  await frame.getByLabel('Local page or story URL').fill(target)
+  await frame.getByText('Authorize preview').click()
+  const check = frame.getByText('Check accessibility',{exact:true})
+  await check.click()
+  const impact = frame.getByRole('region',{name:'Accessibility impact'})
+  await impact.getByText('Suggested changes',{exact:true}).waitFor()
+  await frame.getByLabel('CSS variable').fill('--ink')
+  await frame.getByLabel('CSS color').fill('#111111')
+  await frame.getByText('Apply CSS draft').click()
+  await frame.getByText(/--ink · #aaaaaa → #111111/).first().waitFor()
+  await check.click()
+  await impact.getByText('Passed on rerun',{exact:false}).first().waitFor()
+  for (const [key,label] of Object.entries({component:long,token:'--ink',severity:'serious',coverage:'Checked',change:'Existing'})) {
+    await impact.getByLabel('Group by').selectOption(key)
+    assert.ok((await impact.innerText()).includes(label))
+  }
+  await page.setViewportSize({width:320,height:844})
+  await frame.evaluate(el => {el.dir='rtl'; document.documentElement.style.fontSize='200%'})
+  assert.ok(await impact.evaluate(el => el.scrollWidth <= el.clientWidth))
+  const preview = frame.getByLabel('Preview simulation')
+  await preview.selectOption('forced')
+  await frame.getByText(/system palettes/).waitFor()
+  assert.ok(await check.isDisabled())
+  await preview.selectOption('none')
+  await check.click()
+  await impact.getByText(/Passed on rerun/).first().waitFor()
+})
+
+test('keyboard source journey traces, previews, verifies and undoes after reopening', {timeout:30000}, async t => {
+  const {url,root,write} = await launch(t)
+  const css = ':root { --ink: blue; --label: var(--ink); }'
+  write('theme.css',css)
+  const read = () => readFileSync(join(root,'theme.css'),'utf8')
+  const page = await studioPage(t)
+  await page.route('https://**', route => route.abort())
+  page.setDefaultTimeout(5000)
+  const button = name => page.getByRole('button',{name,exact:true})
+  const press = key => page.keyboard.press(key)
+  async function tabTo(target, key = 'Tab') {
+    await target.waitFor()
+    for (let i=0; i<40; i++) {
+      if (await target.evaluate(el => el.matches(':focus-visible'))) {
+        assert.notEqual(await target.evaluate(el => getComputedStyle(el).outlineStyle),'none')
+        return
+      }
+      await press(key)
+    }
+    assert.fail('Cannot reach ' + target)
+  }
+  await page.goto(url.href)
+  await page.getByText(/nodes indexed/).waitFor()
+  await press('Control+k')
+  await page.getByRole('combobox',{name:/Search commands/}).waitFor()
+  await page.keyboard.type('--ink')
+  await press('Enter')
+  await page.getByRole('region',{name:'Selected source'}).getByText(/theme.css/).waitFor()
+  await tabTo(button('List'))
+  await press('Enter')
+  await page.getByRole('button',{name:/--label/}).first().waitFor()
+  await tabTo(button('Edit source'),'Shift+Tab')
+  await press('Enter')
+  await tabTo(page.getByLabel('--ink in theme.css'))
+  await press('Control+a')
+  await page.keyboard.type('red')
+  await tabTo(button('Preview changes'))
+  await press('Enter')
+  await page.getByText('+ red',{exact:true}).waitFor()
+  assert.equal(read(),css)
+  await tabTo(button('Apply reviewed changes'))
+  await press('Enter')
+  await page.getByText('Changes verified').waitFor()
+  assert.equal(read(),css.replace('blue','red'))
+  await press('Escape')
+  await page.goto('about:blank')
+  await page.goto(url.href)
+  await tabTo(button('Edit source'))
+  await press('Enter')
+  assert.equal(await page.getByLabel('--ink in theme.css').inputValue(),'red')
+  await tabTo(button('Undo source changes'))
+  await press('Enter')
+  await page.getByText('Undo verified').waitFor()
+  assert.equal(read(),css)
+})

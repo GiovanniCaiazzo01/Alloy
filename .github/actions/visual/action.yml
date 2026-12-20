@@ -1,0 +1,29 @@
+name: Alloy visual comparison
+description: Compare two local commits and summarize the result without uploading images
+inputs:
+  base:
+    description: Local base revision
+    required: true
+  head:
+    description: Local candidate revision
+    required: true
+  fixture:
+    description: Trusted visual settings file
+    required: true
+  allow-project-code:
+    description: Explicitly authorize execution of both revisions
+    default: 'false'
+  fail-on:
+    description: Use change to fail on differences and errors, or error for errors only
+    default: change
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        BASE_REF: ${{ inputs.base }}
+        HEAD_REF: ${{ inputs.head }}
+        FIXTURE: ${{ inputs.fixture }}
+        ALLOW_PROJECT_CODE: ${{ inputs.allow-project-code }}
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: bash "$GITHUB_ACTION_PATH/compare.sh"

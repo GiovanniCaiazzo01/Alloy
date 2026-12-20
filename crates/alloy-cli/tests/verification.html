@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<title>Members</title>
+<main><h1>Members</h1></main>
+<nav aria-label="Test data"></nav>
+<style>
+  nav { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%);
+    display: flex; padding: 3px; border-radius: 2rem; background: #ddd }
+  a { font: 12px system-ui; padding: 4px; white-space: nowrap; color: black; text-decoration: none }
+  [aria-current] { background: white; border-radius: 1rem }
+</style>
+<script>
+  const samples = {
+    'Demo data':['Jo','Sam'],
+    'Worst case':['bartholomew.fitzgerald@northwind-industries-holdings.example.com','李明 🌱','Aleksandra Wiśniewska-Kowalczyk','A'],
+    Empty:[],
+    One:['Jo'],
+    '1,000 rows':Array.from({length:1000},(_,i) => 'Member '+(i+1)),
+  }
+  const selected = new URLSearchParams(location.search).get('data') ?? 'Demo data'
+  for (const label of Object.keys(samples)) {
+    const link = document.createElement('a')
+    link.href = '?data='+encodeURIComponent(label)
+    link.textContent = label
+    if (label === selected) link.setAttribute('aria-current','page')
+    document.querySelector('nav').append(link)
+  }
+  for (const name of samples[selected]) {
+    const row = document.createElement('p')
+    row.textContent = name
+    document.querySelector('main').append(row)
+  }
+</script>
+</html>

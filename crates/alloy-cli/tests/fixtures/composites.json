@@ -1,0 +1,19 @@
+{
+  "colors": {
+    "red": {"$type":"color","$value":{"colorSpace":"srgb","components":[1,0,0]}},
+    "clear": {"$type":"color","$value":{"colorSpace":"srgb","components":[0,0,0],"alpha":0}}
+  },
+  "unit": {"$type":"dimension","$value":{"value":1,"unit":"px"}},
+  "rule": {"$type":"border","$value":{"width":"{unit}","style":"solid","color":"{colors.red}"}},
+  "lift": {"$type":"shadow","$value":[
+    {"offsetX":"{unit}","offsetY":"{unit}","blur":"{unit}","spread":"{unit}","color":"{colors.red}","inset":true},
+    {"offsetX":"{unit}","offsetY":"{unit}","blur":"{unit}","spread":"{unit}","color":"{colors.clear}"}
+  ]},
+  "wash": {"$type":"gradient","$value":[{"color":"{colors.red}","position":0},{"color":"{colors.clear}","position":1}]},
+  "family": {"$type":"fontFamily","$value":["Noto Sans 日本語","sans-serif"]},
+  "size": {"$type":"dimension","$value":{"value":18,"unit":"px"}},
+  "typography": {
+    "body": {"$type":"typography","$value":{"fontFamily":"{family}","fontSize":"{size}","lineHeight":1.5,"fontWeight":500,"letterSpacing":{"value":0,"unit":"px"}}},
+    "label": {"$value":"{typography.body}"}
+  }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "alloy-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+default-run = "alloy"
+
+[[bin]]
+name = "alloy"
+path = "src/main.rs"
+
+[dependencies]
+alloy-engine = { path = "../alloy-engine" }
+
+[features]
+studio = []

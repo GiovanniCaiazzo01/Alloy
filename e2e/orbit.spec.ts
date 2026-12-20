@@ -1,0 +1,118 @@
+import { test, expect } from "@playwright/test";
+
+test("Orbit compares interactive themes and keeps drafts out of saved frames", async ({page}) => {
+  await page.goto("./");
+  const button = (name:string) => page.getByRole("button",{name,exact:true});
+  await button("Orbit").click();
+  const frames = page.locator(".orbitFrame");
+  const cards = frames.locator(".sample");
+  await expect(cards).toHaveCount(2);
+  const background = (index:number) => cards.nth(index).evaluate(el => getComputedStyle(el).backgroundColor);
+  expect(await background(0)).not.toBe(await background(1));
+  const actions = cards.locator(".cta");
+  const original = await actions.first().evaluate(el => getComputedStyle(el).backgroundColor);
+  await button("Interact").click();
+  await actions.first().click();
+  await expect(actions.first()).toHaveText("Done");
+  await expect(actions.last()).toHaveText("View report");
+  await button("Inspect").click();
+  await expect(actions.first()).toHaveText("Done");
+  await actions.last().click();
+  await expect(page.locator(".orbitTools [role=status]")).toContainText("background-brand-primary");
+  await button("Interact").click();
+  await expect(actions.last()).toHaveText("View report");
+  await button("Apply draft").click();
+  await expect(page.getByText("Previews rebuilt")).toBeVisible();
+  for (const action of await actions.all()) await expect(action).toHaveCSS("background-color","rgb(2, 132, 112)");
+  await button("Discard").click();
+  await expect(actions.first()).toHaveCSS("background-color",original);
+  await button("Design").click();
+  const handle = frames.first().locator("[data-handle]");
+  await handle.press("ArrowRight");
+  await expect(frames.first()).toHaveCSS("left","32px");
+  const box = (await handle.boundingBox())!;
+  await page.mouse.move(box.x+40,box.y+20);
+  await page.mouse.down();
+  await page.mouse.move(box.x+70,box.y+90);
+  await page.mouse.up();
+  await expect(frames.first()).toHaveCSS("top","94px");
+  await button("Align row").click();
+  await expect(frames.first()).toHaveCSS("top","24px");
+  await expect(frames.last()).toHaveCSS("left","416px");
+  await button("Zoom out").click();
+  await page.getByLabel("Component state").selectOption("Done");
+  await page.getByLabel("Frame viewport").selectOption("768");
+  await button("Align row").click();
+  await button("Apply draft").click();
+  await button("Save layout").click();
+  await expect(page.getByText("Layout saved")).toBeVisible();
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("#028470");
+  await page.reload();
+  await expect(page.locator(".orbitWorld")).toHaveCSS("zoom","0.75");
+  await expect(frames.last()).toHaveCSS("left","824px");
+  await expect(actions.first()).toHaveText("Done");
+  await expect(actions.first()).toHaveCSS("background-color",original);
+  await page.getByLabel("Frame scene").selectOption("Command");
+  await button("Inspect").click();
+  const search = frames.first().getByRole("textbox");
+  await expect(search).not.toBeEditable();
+  await frames.first().getByText("New document").click();
+  await expect(search).toHaveValue("");
+  await button("Interact").click();
+  await frames.first().getByText("New document").click();
+  await expect(search).toHaveValue("New document");
+});
+
+test("Orbit pans, suspends hidden scenes and locates frames by keyboard on narrow screens", async ({page}) => {
+  await page.setViewportSize({width:320,height:844});
+  await page.goto("./");
+  await page.getByLabel("View",{exact:true}).selectOption("Orbit");
+  const frames = page.locator(".orbitFrame");
+  await expect(frames.last()).toContainText("Suspended");
+  const canvas = page.locator(".orbitCanvas");
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.move(280,box.y+10);
+  await page.mouse.down();
+  await page.mouse.move(30,box.y+10);
+  await page.mouse.up();
+  await expect.poll(() => canvas.evaluate(el => el.scrollLeft)).toBe(250);
+  const list = page.getByLabel("Frame list");
+  await list.press("ArrowDown");
+  await expect(frames.last().locator(".sample")).toHaveCount(1);
+  await expect(frames.first()).toContainText("Suspended");
+  await list.press("ArrowUp");
+  await expect(frames.first().locator(".sample")).toHaveCount(1);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});
+
+test("Orbit keeps frames independent on touch and restores a saved arrangement at its limit", async ({browser}) => {
+  const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true});
+  await page.goto("./");
+  await page.getByLabel("View",{exact:true}).selectOption("Orbit");
+  const frames = page.locator(".orbitFrame");
+  await page.getByText("Remove",{exact:true}).click();
+  await expect(frames).toHaveCount(1);
+  await expect(page.getByText("Remove",{exact:true})).toBeDisabled();
+  await page.getByLabel("Frame viewport").selectOption("1280");
+  const canvas = page.locator(".orbitCanvas");
+  const box = (await canvas.boundingBox())!;
+  const session = await page.context().newCDPSession(page);
+  for (const [type,x] of [["touchStart",300],["touchMove",200],["touchMove",50],["touchEnd",0]] as const) {
+    await session.send("Input.dispatchTouchEvent",{type,touchPoints:x ? [{x,y:box.y+150}] : []});
+  }
+  await expect.poll(() => canvas.evaluate(el => el.scrollLeft)).toBeGreaterThan(50);
+  await page.evaluate(() => {
+    const frames = Array.from({length:24},(_,i) => ({id:String(i),scene:"Sign in",width:1280,
+      theme:i%2?"Dark":"Light",completed:true,x:24+i*1312,y:24}));
+    localStorage.setItem("alloy:workspace:v1:orbit:1",JSON.stringify({frames,zoom:1}));
+  });
+  await page.reload();
+  await page.evaluate(() => document.documentElement.style.fontSize="175%");
+  await expect(frames).toHaveCount(24);
+  await expect(page.getByText("Add frame",{exact:true})).toBeDisabled();
+  await page.getByLabel("Frame list").selectOption("23");
+  await expect(frames.last().locator(".sample")).toHaveCount(1);
+  await expect(page.locator(".orbitPreview .sample")).toHaveCount(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await page.close();
+});

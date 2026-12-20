@@ -1,0 +1,26 @@
+class AlloyStudio < Formula
+  desc "Local Alloy Token Studio"
+  homepage "{homepage}"
+  url "{url}"
+  version "{version}"
+  sha256 "{digest}"
+
+  depends_on :{system}
+  depends_on arch: :{arch}
+
+  def install
+    libexec.install Dir["*"]
+    if OS.linux?
+      # A successful Rust --help does not exercise the bundled Python ABI.
+      system "env", "LD_LIBRARY_PATH=#{{libexec}}/runtime/lib",
+             libexec/"runtime/bin/python3", "-c", "import json, pathlib"
+    end
+    bin.install_symlink libexec/"alloy-studio"
+  end
+
+  test do
+    assert_match "Launch local Studio", shell_output("#{{bin}}/alloy-studio --help")
+    (testpath/"App.jsx").write 'export const App = () => <div className="card"/>'
+    assert_match "card", shell_output("#{{bin}}/alloy-studio styles .")
+  end
+end

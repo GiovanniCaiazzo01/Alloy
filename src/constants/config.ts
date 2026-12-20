@@ -1,5 +1,3 @@
-
-export const FONT_LINK_ID = "ds-font-loader";
 export function createDefaultTypographyToken() {
   return {
     size: "1rem",

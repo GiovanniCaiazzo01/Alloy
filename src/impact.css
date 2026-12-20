@@ -1,0 +1,126 @@
+.report:has(.impact) {
+  padding-inline: max(20px, (100% - 1100px) / 2);
+}
+.impact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+.impactControls {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1.5fr 1fr;
+  gap: var(--space-3);
+}
+.impactControls label {
+  min-width: 0;
+  font-weight: 500;
+}
+.impactControls :is(select,input) {
+  margin-top: 6px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+.impact :is(button,a,select,input) {
+  min-height: 44px;
+  min-width: 44px;
+}
+.impactTools, .impactLocation {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.impactTools > span {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.impactTools > .row {
+  margin-left: auto;
+}
+.impactMap, .impactList {
+  max-height: min(45vh, 480px);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.impactMap {
+  background: radial-gradient(var(--grid) 1px, transparent 1px) 0 0 / 16px 16px var(--canvas);
+  background-attachment: local;
+  user-select: none;
+  cursor: grab;
+  touch-action: pan-x pan-y pinch-zoom;
+}
+.impactMap > div {
+  width: max-content;
+  min-width: 100%;
+}
+.impactMap:active {
+  cursor: grabbing;
+}
+.impact :is(.impactMap,.impactList) section {
+  padding: 14px;
+}
+.impact :is(.impactMap,.impactList) ol {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.impact :is(.impactMap,.impactList) button {
+  justify-content: flex-start;
+  text-align: left;
+  border: 1px solid transparent;
+  gap: 0;
+}
+.impact :is(.impactMap,.impactList) button[aria-pressed=true] {
+  border-color: var(--blue);
+}
+.impactList button {
+  width: 100%;
+}
+.impactStep {
+  display: flex;
+  align-items: center;
+}
+.impactNode {
+  display: grid;
+  padding: .8em;
+  max-width: 19em;
+  border: 1px solid var(--boundary);
+  background: var(--surface);
+  border-radius: var(--radius);
+}
+[aria-pressed=true] .impactNode {
+  border-color: var(--blue);
+}
+.impactEdge {
+  display: grid;
+  text-align: center;
+  font-size: .9em;
+  min-width: 4em;
+  padding: 0 .4em;
+}
+.impactEdge b {
+  font-size: 1.4em;
+  line-height: 1;
+}
+.impactEvidence ol {
+  padding-left: 22px;
+  margin: 0;
+}
+.impactEvidence li, .impactEvidence > div {
+  border-top: 1px solid var(--line);
+  padding-block: 12px;
+}
+.impactEvidence h3, .impactEvidence p {
+  margin-block: 6px;
+}
+.impactLocation {
+  justify-content: space-between;
+  margin-block: 6px;
+}
+@media (max-width: 800px) {
+  .impactControls { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
+@media (max-width: 480px) {
+  .impactControls { grid-template-columns: minmax(0,1fr); }
+}

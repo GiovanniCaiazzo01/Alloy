@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import test from 'node:test'
+import { chromium } from '@playwright/test'
+
+const original = ':root{--ink:#123} main{color:#123}'
+const migrated = ':root{--ink:#123} main{color:var(--ink)}'
+const hash = text => createHash('sha256').update(text).digest('hex')
+const patch = {operation:'apply',revision:hash(original),css:migrated}
+
+function fixture(t) {
+  mkdirSync('target',{recursive:true})
+  const root = mkdtempSync('target/verification-')
+  t.after(() => rmSync(root,{recursive:true,force:true}))
+  const write = (file,text) => writeFileSync(root+'/'+file,text)
+  write('theme.css',original)
+  function run(policy,...calls) {
+    const input = calls.map((args,id) => JSON.stringify({jsonrpc:'2.0',id,
+      ...(args === 'list' ? {method:'tools/list'} :
+        {method:'tools/call',params:{name:'verify_css',arguments:args}})})).join('\n')+'\n'
+    const result = spawnSync('cargo',['run','--quiet','--frozen','--bin','alloy-studio','--','mcp',root],{
+      input,encoding:'utf8',timeout:30000,
+      env:{...process.env,ALLOY_MCP_VERIFY:JSON.stringify({file:'theme.css',...policy})},
+    })
+    assert.ifError(result.error)
+    assert.equal(result.status,0,result.stderr)
+    return result.stdout.trim().split('\n').map(line => JSON.parse(line)).sort((a,b) => a.id-b.id)
+      .map(({result,error}) => {
+        assert.ok(result,JSON.stringify(error))
+        if (result.tools) return result.tools.at(-1)
+        assert.deepEqual(result.structuredContent,JSON.parse(result.content[0].text))
+        return result.structuredContent
+      })
+  }
+  return {root,write,run,read:() => readFileSync(root+'/theme.css','utf8')}
+}
+
+test('read cannot grant itself editing, suggestions or browser execution', t => {
+  const {run,read} = fixture(t)
+  const [tool,check,apply,suggest,browser,override] = run({mode:'read',write:true,execute:true},
+    'list',{operation:'check'},patch,{operation:'suggest'},{operation:'check',browser:true},{...patch,write:true})
+  assert.equal(tool.name,'verify_css')
+  assert.equal(tool.annotations.readOnlyHint,true)
+  assert.equal(check.revision,patch.revision)
+  assert.equal(check.findings[0].rule,'hardcoded-value')
+  assert.equal(check.findings[0].source.file,'theme.css')
+  assert.deepEqual([apply,suggest,browser,override].map(r => r.stop),
+    ['write-denied','suggest-denied','execution-denied','invalid-arguments'])
+  assert.equal(read(),original)
+})
+
+test('suggest previews a migration and assisted approval binds the revision and candidate', t => {
+  const {run,read} = fixture(t)
+  const [suggest,denied] = run({mode:'suggest',write:true},{operation:'suggest'},patch)
+  assert.equal(suggest.findings[0].replacement,'var(--ink)')
+  assert.equal(denied.stop,'write-denied')
+  const [preview] = run({mode:'suggest'},{...patch,operation:'suggest'})
+  assert.equal(preview.approval,hash(JSON.stringify(['theme.css',patch.revision,migrated])))
+  const policy = {mode:'assisted',write:true,approval:preview.approval}
+  assert.equal(run({...policy,write:false,execute:true},patch)[0].stop,'write-denied')
+  assert.equal(run(policy,{...patch,browser:true})[0].stop,'execution-denied')
+  assert.equal(run(policy,{...patch,css:migrated+' '})[0].stop,'approval-required')
+  assert.equal(read(),original)
+  const [result] = run(policy,patch)
+  assert.equal(result.applied,true)
+  assert.equal(result.revision,hash(migrated))
+  assert.equal(read(),migrated)
+  const [stale,check] = run(policy,patch,{operation:'check'})
+  assert.equal(stale.stop,'stale-revision')
+  assert.equal(check.stop,null)
+  assert.deepEqual(check.findings,[])
+  assert.equal(check.revision,result.revision)
+})
+
+async function membersFixture(t) {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage({offline:true})
+  const url = new URL('./verification.html',import.meta.url)
+  let worst
+  for (const [label,count] of Object.entries({'Demo data':2,'Worst case':4,Empty:0,One:1,'1,000 rows':1000})) {
+    url.searchParams.set('data',label)
+    await page.goto(url.href)
+    await page.reload()
+    assert.equal(await page.locator('main p').count(),count)
+    if (label === 'Worst case') worst = await page.locator('main').innerHTML()
+    if (count !== 2 && count !== 4) continue
+    for (const width of [320,768,1280]) {
+      await page.setViewportSize({width,height:800})
+      for (const size of ['100%','200%']) {
+        await page.evaluate(value => { document.documentElement.style.fontSize = value },size)
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
+        if (width === 320) assert.equal(overflow,label === 'Worst case')
+        await page.screenshot()
+      }
+    }
+  }
+  return '<!doctype html><html lang="en"><title>Members</title><main>'+worst+'</main></html>'
+}
+
+test('CI renders offline and reports axe, reflow and changed screenshots without writing', async t => {
+  const members = await membersFixture(t)
+  const {write,run,read} = fixture(t)
+  write('members.html',members.replace('</main>','<button></button></main>'))
+  write('baseline.css',migrated+'main{overflow-wrap:anywhere}')
+  const policy = {mode:'ci',execute:true,write:true,html:'members.html',baseline:'baseline.css'}
+  const browser = {operation:'check',browser:true}
+  const [denied,report] = run(policy,patch,browser)
+  assert.equal(denied.stop,'write-denied')
+  assert.equal(report.stop,'findings')
+  for (const rule of ['button-name','horizontal-overflow','screenshot-changed'])
+    assert.ok(report.findings.some(f => f.rule === rule),JSON.stringify(report))
+  assert.equal(read(),original)
+  write('members.html',members)
+  const [changed] = run({...policy,mode:'autonomous'},{...patch,browser:true})
+  assert.equal(changed.applied,false)
+  assert.ok(changed.findings.some(f => f.rule === 'screenshot-changed'))
+  assert.equal(read(),original)
+  const [fixed] = run({...policy,mode:'autonomous'},{...patch,css:migrated+'main{overflow-wrap:anywhere}',browser:true})
+  assert.equal(fixed.stop,null,JSON.stringify(fixed))
+  assert.equal(fixed.applied,true)
+  assert.deepEqual(fixed.checks,['validation','lint','accessibility','responsive','screenshot'])
+  assert.equal(run(policy,browser)[0].stop,null)
+})
+
+test('invalid CSS and unsafe targets stop before replacement, history is opt-in and redacted', t => {
+  const {root,run,read} = fixture(t)
+  const policy = {mode:'autonomous',write:true}
+  const history = {operation:'history'}
+  const bad = {...patch,css:'.private-name{color:red'}
+  const [failure,log] = run({...policy,history:true},bad,history)
+  assert.equal(failure.stop,'findings')
+  assert.equal(failure.findings[0].rule,'invalid-css')
+  assert.deepEqual(log.history,[{operation:'apply',applied:false,stop:'findings',count:1}])
+  assert.equal(read(),original)
+  assert.equal(run(policy,history)[0].stop,'history-disabled')
+  assert.deepEqual(run({...policy,history:true},history)[0].history,[])
+  symlinkSync('theme.css',root+'/link.css')
+  assert.equal(run({...policy,file:'link.css'},patch)[0].stop,'verification-failed')
+  assert.equal(read(),original)
+})
+
+test('top-level declarations stop replacement and static findings survive a missing HTML fixture', t => {
+  const {run,read} = fixture(t)
+  const policy = {mode:'autonomous',write:true,execute:true,html:'missing.html'}
+  const bare = {...patch,css:'color:red;'}
+  const [blocked] = run(policy,{...bare,browser:true})
+  assert.equal(blocked.stop,'fixture-required')
+  assert.deepEqual(blocked.checks,['validation','lint'])
+  assert.equal(blocked.findings[0].rule,'invalid-css')
+  assert.equal(run(policy,bare)[0].stop,'findings')
+  assert.equal(read(),original)
+})

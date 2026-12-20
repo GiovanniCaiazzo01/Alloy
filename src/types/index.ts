@@ -15,6 +15,7 @@ export type SemanticToken = {
 
 export type TypographyToken = {
   size: string;
+  sizes?: Record<string, string>;
   lineHeight: string;
   letterSpacing: string;
   weight: number;

@@ -27,3 +27,8 @@ portable
 test-results
 playwright-report
 storybook-static
+
+/target/
+
+.cache/alloy/
+/site/.astro/

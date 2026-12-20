@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Inspection fixtures</title>
+<style>
+  nav { position:fixed; bottom:1rem; left:50%; transform:translateX(-50%); display:flex; background:#ddd; border-radius:1rem; padding:4px; font:12px system-ui }
+  a { color:#222; padding:4px; text-decoration:none; white-space:nowrap }
+  [aria-current] { background:white; border-radius:1rem }
+</style>
+<nav aria-label="Demo data"></nav>
+<button></button>
+<script>
+  const data = new URLSearchParams(location.search).get('data') || 'demo'
+  const states = {demo:'Demo data', worst:'Worst case',empty:'Empty',one:'One',huge:'1,000 rows'}
+  for (const [key,label] of Object.entries(states)) {
+    const link = document.createElement('a')
+    link.href = '?data='+key
+    link.textContent = label
+    if (key === data) link.setAttribute('aria-current','page')
+    document.querySelector('nav').append(link)
+  }
+  const button = document.querySelector('button')
+  button.textContent = data === 'one' ? '入' : data === 'worst'
+    ? '✉️ 邀请 Aleksandra Wiśniewska-Kowalczyk <bartholomew.fitzgerald@northwind-industries-holdings.example.com>'
+    : 'Save'
+  const count = {empty:0,one:1,huge:1000}[data] ?? 2
+  for (let i=0; i<count; i++) {
+    const token = data === 'worst' ? '--enterprise-checkout-primary-action-background-high-contrast-'+i : '--brand-'+i
+    button.style.setProperty(token,'#123456')
+    button.style.setProperty('--action-'+i,'var('+token+')')
+  }
+</script>

@@ -1,0 +1,314 @@
+import { verifyTag } from './release-tag.mjs'
+import assert from 'node:assert/strict'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { statSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, symlinkSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { join, resolve, sep } from 'node:path'
+import { createInterface } from 'node:readline'
+import { setTimeout as delay } from 'node:timers/promises'
+import test from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { once } from 'node:events'
+
+const platform = process.platform + '-' + process.arch
+const output = resolve('target/candidates', platform)
+const version = JSON.parse(readFileSync('package.json')).version
+const name = 'alloy-studio-' + version + '-' + platform
+const archive = name + '.tar.gz'
+const binary = 'alloy-studio'
+
+function verify(file) {
+  const digest = createHash('sha256').update(readFileSync(join(output,file))).digest('hex')
+  const lines = readFileSync(join(output,'SHA256SUMS'),'utf8').trimEnd().split('\n')
+  assert.equal(lines.length,2)
+  assert.ok(lines.includes(digest + '  ' + file))
+  return digest
+}
+
+async function smoke(t, dir, executable, root, verifyEdit = traceAndUndo) {
+  const command = executable ?? join(dir,'node_modules/.bin',binary)
+  const installed = executable ? (root ?? join(dir,name)) : join(dir,'node_modules/@alloy/studio')
+  const require = createRequire(join(installed,'runtime/inspect.mjs'))
+  for (const dependency of ['oxc-parser','@playwright/test','playwright','playwright-core','axe-core/axe.min.js']) {
+    assert.ok(require.resolve(dependency).startsWith(installed + sep),dependency)
+  }
+  const cwd = join(dir,'sample project 入')
+  mkdirSync(cwd)
+  const theme = join(cwd,'theme.css')
+  writeFileSync(theme,readFileSync('examples/studio/theme.css'))
+  writeFileSync(join(cwd,'App.jsx'),'export const App = () => <div className="card"/>')
+  const env = {PATH:cwd}
+  if (!executable) {
+    symlinkSync(process.execPath,join(cwd,'node'))
+    env.LD_LIBRARY_PATH = process.env.LD_LIBRARY_PATH
+  }
+  const options = {cwd, env, timeout:10000}
+  const run = (args,input) => execFileSync(command,args,{...options,input,encoding:'utf8'})
+  assert.equal(run(['--version']).trim(),binary + ' ' + version)
+  assert.match(run(['--help']),/Launch local Studio/)
+  assert.deepEqual(JSON.parse(run(['styles','.'])).styles[0].variants,['card'])
+  const input = [
+    {id:1,method:'initialize',params:{rootUri:pathToFileURL(cwd).href}},
+    {id:2,method:'shutdown'}, {method:'exit'},
+  ].map(message => {
+    const body = JSON.stringify({jsonrpc:'2.0',...message})
+    return 'Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body
+  }).join('')
+  assert.match(run(['lsp'],input),/"renameProvider":true/)
+  const child = spawn(command,['studio','.'],{...options,timeout:0,stdio:['ignore','pipe','inherit']})
+  const closed = once(child,'close')
+  try {
+    const url = await checkStudio(t,child)
+    if (verifyEdit) await verifyEdit(url,theme)
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill()
+    }
+    await closed
+  }
+}
+
+async function checkStudio(t,child) {
+  const {value} = await createInterface({input:child.stdout})[Symbol.asyncIterator]().next()
+  const url = new URL(value)
+  assert.equal(url.hostname,'127.0.0.1')
+  assert.match(await (await fetch(url)).text(),/Alloy · Token Studio/)
+  const api = url.origin + '/api'
+  const headers = {authorization:'Bearer ' + url.hash.slice(1)}
+  // Load the optional inspection module without starting a browser.
+  for (const request of [{type:'orbit',action:'close',id:'unused'},{type:'index'}]) {
+    const response = await fetch(api,{method:'POST',headers,body:JSON.stringify(request)})
+    assert.equal(response.status,200)
+  }
+  for (;;) {
+    const event = await (await fetch(api,{headers})).json()
+    if (event.status === 'ready') {
+      assert.ok(event.snapshot.nodes.includes('--ink'))
+      return url
+    }
+    assert.ok(['indexing','linking'].includes(event.status),event.error)
+    await delay(100,{signal:t.signal})
+  }
+}
+
+if (process.env.ALLOY_INSTALLED_ROOT) {
+  const installation = resolve(process.env.ALLOY_INSTALLED_ROOT)
+  test('installed Studio serves the editor and indexes as a regular user', {timeout:45000}, async t => {
+    const dir = mkdtempSync('/tmp/alloy-installed-')
+    t.after(() => rmSync(dir,{recursive:true,force:true}))
+    // The package-manager image has no browser. The archive and npm tests
+    // above the packaging layer always run the full Chromium edit journey.
+    await smoke(t,dir,join(installation,binary),installation,null)
+  })
+}
+
+async function traceAndUndo(url,theme) {
+  const { chromium, expect } = await import('@playwright/test')
+  const original = readFileSync(theme)
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage({serviceWorkers:'block'})
+    page.setDefaultTimeout(5000)
+    const external = []
+    await page.route('**/*',route => {
+      if (new URL(route.request().url()).origin === url.origin) return route.continue()
+      external.push(route.request().resourceType())
+      return route.abort()
+    })
+    await page.routeWebSocket('**/*',socket => {
+      if (new URL(socket.url()).host === url.host) socket.connectToServer()
+      else external.push('websocket')
+    })
+    await page.goto(url.href)
+    const click = name => page.getByRole('button',{name,exact:true}).click()
+    await page.getByText(/nodes indexed/).waitFor()
+    await page.keyboard.press('Control+k')
+    const search = page.getByRole('combobox',{name:/Search commands/})
+    await search.fill('--ink')
+    await search.press('Enter')
+    const explorer = page.getByRole('region',{name:'Impact explorer'})
+    await expect(explorer.locator('ol button').first()).toHaveAccessibleName('--ink alias → --label')
+    await click('Edit source')
+    await page.getByLabel('--ink in theme.css').fill('red')
+    await click('Preview changes')
+    await page.getByText('- blue',{exact:true}).waitFor()
+    await page.getByText('+ red',{exact:true}).waitFor()
+    assert.deepEqual(readFileSync(theme),original)
+    await click('Apply reviewed changes')
+    await page.getByText('Changes verified').waitFor()
+    assert.equal(readFileSync(theme,'utf8'),original.toString().replace('blue','red'))
+    await click('Undo source changes')
+    await page.getByText('Undo verified').waitFor()
+    assert.deepEqual(readFileSync(theme),original)
+    assert.deepEqual(external,[])
+  } finally {
+    await browser.close()
+  }
+}
+
+test('release tags must match the package and checkout even in rehearsal', t => {
+  const cwd = mkdtempSync(resolve('target/tag-'))
+  t.after(() => rmSync(cwd,{recursive:true,force:true}))
+  const git = (...args) => execFileSync('git', ['-c','user.name=Test','-c','user.email=test@example.invalid',...args],{cwd})
+  git('init','-q')
+  git('commit','--allow-empty','-m','first')
+  const tag = 'v' + version
+  assert.throws(() => verifyTag('v0',version,true,cwd),/matching package/)
+  assert.throws(() => verifyTag(tag,version,false,cwd),/Missing local tag/)
+  assert.equal(verifyTag(tag,version,true,cwd),false)
+  git('tag','-a',tag,'-m','test')
+  assert.equal(verifyTag(tag,version,false,cwd),true)
+  writeFileSync(join(cwd,'extra.mjs'),'')
+  assert.throws(() => verifyTag(tag,version,false,cwd),/clean checkout/)
+  rmSync(join(cwd,'extra.mjs'))
+  git('commit','--allow-empty','-m','second')
+  assert.throws(() => verifyTag(tag,version,true,cwd),/point to HEAD/)
+})
+
+test('builder rejects a mismatched Node runtime before packaging', t => {
+  const cwd = mkdtempSync(resolve('target/unsupported-'))
+  t.after(() => rmSync(cwd,{recursive:true,force:true}))
+  const result = spawnSync('python3',[resolve('scripts/candidate.py')],{
+    cwd, encoding:'utf8',
+    env:{...process.env, NODE_OPTIONS:`--import=data:text/javascript,Object.defineProperty(process,'arch',{value:'${process.arch === 'arm64' ? 'x64' : 'arm64'}'})`},
+  })
+  assert.equal(result.status,1)
+  assert.match(result.stderr,/require matching native host and Node.js/)
+})
+
+test('verified native archive serves Studio and indexes offline without PATH tools',{timeout:30000}, async t => {
+  verify(archive)
+  const dir = mkdtempSync(resolve('target/native-'))
+  t.after(() => rmSync(dir,{recursive:true,force:true}))
+  execFileSync('tar',['-xzpf',join(output,archive),'-C',dir])
+  for (const tool of [binary,'runtime/bin/node','runtime/bin/python3']) {
+    const mode = statSync(join(dir,name,tool)).mode & 0o777
+    assert.equal(mode,0o755,tool + ' must run for non-owner users after installation')
+  }
+  await smoke(t,dir,join(dir,name,binary))
+})
+
+test('private npm dry run and offline installation include a working launcher',{timeout:90000}, async t => {
+  const pkg = name + '.tgz'
+  verify(pkg)
+  const npm = (cwd,...args) => execFileSync('npm',
+    [...args,'--offline','--ignore-scripts','--no-audit','--no-fund'],
+    {cwd,encoding:'utf8',maxBuffer:4000000})
+  const [report] = JSON.parse(npm(join(output,name),'pack','--dry-run','--json'))
+  assert.equal(report.name,'@alloy/studio')
+  assert.equal(report.version,version)
+  const files = report.files.map(file => file.path)
+  for (const required of ['launch.cjs',binary,'runtime/analyze.mjs','runtime/inspect.mjs',
+    'runtime/accessibility.mjs','node_modules/playwright-core/index.mjs','node_modules/axe-core/axe.min.js',
+    'THIRD_PARTY_NOTICES.md']) {
+    assert.ok(files.includes(required),required)
+  }
+  assert.ok(files.some(path => path.endsWith('.node')))
+  assert.ok(!files.some(path => /(^|\/)(\.env|\.npmrc|\.git|target|__pycache__)(\/|$)/.test(path)))
+  const dir = mkdtempSync(resolve('target/npm-'))
+  t.after(() => rmSync(dir,{recursive:true,force:true}))
+  writeFileSync(join(dir,'package.json'),'{"private":true}')
+  npm(dir,'install','--cache=./cache','--no-save','file:../candidates/' + platform + '/' + pkg)
+  const installed = join(dir,'node_modules/@alloy/studio')
+  const manifest = JSON.parse(readFileSync(join(installed,'package.json')))
+  assert.equal(manifest.name,'@alloy/studio')
+  assert.equal(manifest.version,version)
+  assert.equal(manifest.private,true)
+  assert.deepEqual(manifest.os,[process.platform])
+  assert.deepEqual(manifest.cpu,[process.arch])
+  assert.equal(manifest.bin['alloy-studio'],'launch.cjs')
+  await smoke(t,dir)
+})
+
+test('candidate matrix selects native parser bindings and npm platforms', () => {
+  const targets = JSON.parse(execFileSync('python3',['scripts/candidate.py','--targets']))
+  assert.deepEqual(targets,{
+    'linux-x64':'@oxc-parser/binding-linux-x64-gnu',
+    'linux-arm64':'@oxc-parser/binding-linux-arm64-gnu',
+    'darwin-x64':'@oxc-parser/binding-darwin-x64',
+  })
+  const {packages} = JSON.parse(readFileSync('package-lock.json'))
+  for (const [target,binding] of Object.entries(targets)) {
+    const {os,cpu} = packages['node_modules/' + binding]
+    assert.equal(os[0] + '-' + cpu[0],target)
+  }
+})
+
+function recipes(directory) {
+  execFileSync('python3',['scripts/candidate.py','--recipes',directory],{stdio:'pipe'})
+}
+
+test('Homebrew pins the verified GitHub release archive for this host', () => {
+  const hash = verify(archive)
+  recipes(output)
+  const formula = readFileSync(join(output,'alloy-studio.rb'),'utf8')
+  assert.ok(formula.includes('url "https://github.com/giovannicaiazzo01/Alloy/releases/download/v' + version + '/' + archive + '"'))
+  assert.ok(formula.includes('sha256 "' + hash + '"'))
+  assert.ok(formula.includes('version "' + version + '"'))
+  assert.ok(formula.includes('depends_on arch: :' + (process.arch === 'arm64' ? 'arm64' : 'x86_64')))
+  assert.ok(formula.includes('depends_on :' + (process.platform === 'linux' ? 'linux' : 'macos')))
+})
+
+test('recipe generation rejects changed release bytes', t => {
+  const dir = mkdtempSync(resolve('target/changed-'))
+  t.after(() => rmSync(dir,{recursive:true,force:true}))
+  const candidate = join(dir,platform)
+  mkdirSync(candidate)
+  writeFileSync(join(candidate,'SHA256SUMS'),readFileSync(join(output,'SHA256SUMS')))
+  writeFileSync(join(candidate,archive),'tampered')
+  assert.throws(() => recipes(candidate),/checksum mismatch/)
+})
+
+test('AUR package installs the checksummed release into a clean root',
+  {skip:process.platform !== 'linux',timeout:30000}, async t => {
+    const dir = mkdtempSync(resolve('target/arch-'))
+    t.after(() => rmSync(dir,{recursive:true,force:true}))
+    recipes(output)
+    const pkgdir = join(dir,'pkg')
+    const srcdir = join(dir,'src')
+    mkdirSync(srcdir)
+    execFileSync('tar',['-xzf',join(output,archive),'-C',srcdir])
+    const metadata = execFileSync('bash',['-ec',`
+      source "$1"
+      echo "$pkgname $pkgver $arch $source $sha256sums"
+      package
+    `,'bash',join(output,'PKGBUILD')],{cwd:srcdir,env:{...process.env,pkgdir,srcdir},encoding:'utf8'})
+    const hash = verify(archive)
+    const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64'
+    assert.equal(metadata.trim(),`alloy-studio-bin ${version.replaceAll('-', '_')} ${arch} https://github.com/giovannicaiazzo01/Alloy/releases/download/v${version}/${archive} ${hash}`)
+    await smoke(t,dir,join(pkgdir,'usr/bin',binary),join(pkgdir,'usr/lib',binary))
+  })
+
+test('combined manifests select the target pair and reject duplicate or stale checksums', t => {
+  const dir = mkdtempSync(resolve('target/manifest-'))
+  t.after(() => rmSync(dir,{recursive:true,force:true}))
+  const digest = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+  const targets = ['linux-arm64','darwin-x64']
+  const base = target => 'alloy-studio-' + version + '-' + target
+  const sums = targets.map(target =>
+    digest + ' *' + base(target) + '.tar.gz\n' + digest + '  ' + base(target) + '.tgz\n').join('')
+  for (const target of targets) {
+    const candidate = join(dir,target)
+    mkdirSync(candidate)
+    const manifest = join(candidate,'SHA256SUMS')
+    const pkg = join(candidate,base(target) + '.tgz')
+    writeFileSync(join(candidate,base(target) + '.tar.gz'),'abc')
+    writeFileSync(pkg,'abc')
+    writeFileSync(manifest,sums)
+    recipes(candidate)
+    const formula = readFileSync(join(candidate,'alloy-studio.rb'),'utf8')
+    if (target === 'linux-arm64') {
+      assert.match(formula,/depends_on arch: :arm64/)
+      assert.ok(readFileSync(join(candidate,'PKGBUILD'),'utf8').includes("arch=('aarch64')"))
+    } else {
+      assert.match(formula,/depends_on :macos/)
+      assert.throws(() => readFileSync(join(candidate,'PKGBUILD')),{code:'ENOENT'})
+    }
+    writeFileSync(manifest,sums + '0'.repeat(64) + '  ' + base(target) + '.tar.gz\n')
+    assert.throws(() => recipes(candidate),/duplicate/)
+    writeFileSync(manifest,sums)
+    writeFileSync(pkg,'stale')
+    assert.throws(() => recipes(candidate),/checksum mismatch/)
+  }
+})

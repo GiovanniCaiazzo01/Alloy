@@ -1,0 +1,207 @@
+import { Changes } from "./Changes";
+import { Contrast } from "./Contrast";
+import { Impact } from "./Impact";
+import type { StudioEvent } from "./studioProtocol";
+import { useState, type ReactNode } from "react";
+import { IconFocus2, IconFolder, IconGitBranch, IconPlus } from "@tabler/icons-react";
+import { Modal } from "./Controls";
+import { brand, color, steps, type Theme } from "./model";
+import { demo, views, type Branch } from "./preferences";
+
+type Translate = (english: string, italian: string) => string;
+
+export function Navigation({ palette, current, branches, switchTo, page, navigate, focus, toggle, language, changeLanguage, tr }: {
+  palette: ReactNode;
+  current: Branch;
+  branches: Branch[];
+  switchTo: (branch: Branch, fork?: boolean) => void;
+  page: string;
+  navigate: (page: string) => void;
+  focus: boolean;
+  toggle: () => void;
+  language: string;
+  changeLanguage: (language: string) => void;
+  tr: Translate;
+}) {
+  const [dialog, open] = useState("");
+  const [name, rename] = useState("");
+  const labels = ["Panoramica", "Studio", "Componenti", "Grafo", "Anteprima", "Verifica", "Modifiche", "Orbit"];
+  const project = tr("Open project", "Apri progetto");
+  const branch = tr("Branch", "Ramo");
+  const create = tr("Create design system", "Crea sistema di design");
+  const fork = tr("Create branch", "Crea ramo");
+  const same = branches.filter(b => b.project === current.project);
+  const projects = branches.filter(b => b.branch === "main");
+  const value = name.trim();
+  const duplicate = dialog === fork ? same.some(b => b.branch === value)
+    : projects.some(b => b.project === value);
+  function choose(b: Branch, copy = false) {
+    open("");
+    switchTo(b, copy);
+  }
+  return (
+    <nav className="navigation" aria-label={tr("Workspace", "Area di lavoro")}>
+      <button aria-label={project + " · " + current.project} title={current.project} onClick={() => open(project)}>
+        <IconFolder /><span>{current.project}</span>
+      </button>
+      <label className="row branch">
+        <IconGitBranch />
+        <select aria-label={branch} title={current.branch} value={current.id}
+          onChange={e => choose(same.find(b => b.id === e.target.value)!)}>
+          {same.map(b => <option key={b.id} value={b.id}>{b.branch}</option>)}
+        </select>
+      </label>
+      <button aria-label={fork} title={fork} onClick={() => { rename(""); open(fork); }}>
+        <IconPlus />
+      </button>
+      <div className="row destinations">
+        {views.map((v,i) => <button key={v} aria-current={page === v ? "page" : undefined}
+          onClick={() => navigate(v)}>{tr(v,labels[i])}</button>)}
+      </div>
+      <select className="compact" aria-label={tr("View","Vista")} value={page}
+        onChange={e => navigate(e.target.value)}>
+        {views.map((v,i) => <option key={v} value={v}>{tr(v,labels[i])}</option>)}
+      </select>
+      {palette}
+      <select className="language" aria-label={tr("Language", "Lingua")} value={language}
+        onChange={e => changeLanguage(e.target.value)}>
+        <option value="en" label="EN">English</option>
+        <option value="it" label="IT">Italiano</option>
+      </select>
+      <button aria-label={tr("Focus mode","Modalità concentrazione")} aria-pressed={focus}
+        title={tr("Focus mode","Modalità concentrazione")} onClick={toggle}><IconFocus2 /></button>
+      {dialog && <Modal title={dialog} close={() => open("")}>
+        {dialog === project ? <>
+          {projects.map(b => <button className="projectChoice" key={b.id}
+            aria-pressed={b.project === current.project}
+            onClick={() => choose(b.project === current.project ? current : b)}>
+            <IconFolder />{b.project}
+          </button>)}
+          <button className="solid" onClick={() => {rename(""); open(create);}}>{create}</button>
+          <button onClick={() => choose(demo)}>{tr("Explore demo","Esplora demo")}</button>
+        </> : <form className="stack" onSubmit={e => {
+          e.preventDefault();
+          if (!value || duplicate) return;
+          choose({ id: crypto.randomUUID(), project: dialog === fork ? current.project : value,
+            branch: dialog === fork ? value : "main" }, dialog === fork);
+        }}>
+          <label className="field">{dialog === fork ? tr("Branch name","Nome ramo") : tr("Project name","Nome progetto")}
+            <input required maxLength={100} value={name} onChange={e => rename(e.target.value)} />
+          </label>
+          {duplicate && <p role="alert">{tr("Name already in use.","Nome già in uso.")}</p>}
+          <button className="solid" disabled={!value || duplicate}>{dialog}</button>
+        </form>}
+      </Modal>}
+    </nav>
+  );
+}
+
+function tokens(t: Theme): Record<string,string> {
+  return Object.fromEntries([
+    ["Document", t.name], ["Font", t.fontFamily],
+    ...steps(t).map(k => [k, color(t,k)]),
+    ...t.semantics.map(s => [s.name, s.value]),
+    ...Object.entries(t.typography).map(([k,v]) => ["type:"+k, Object.values(v).join(" / ")]),
+    ...Object.entries(t.breakpoints).map(([k,v]) => ["bp:"+k,v]),
+  ]);
+}
+
+export function ProjectView({ source, workspace, start, change, page, t, origin, selected, current, pick, tr }: {
+  source?: ReactNode;
+  workspace?: StudioEvent; start: string; change: (node: string) => void;
+  page: string; t: Theme; origin: Theme; selected: string; current: Branch;
+  pick: (key:string) => void; tr: Translate;
+}) {
+  function content() {
+    switch (page) {
+      case "Overview":
+        return <>
+          <h2>{tr("Overview","Panoramica")}</h2>
+          <p>{current.project} / {current.branch}</p>
+          <h3>{t.name}</h3>
+          {[steps(t),t.semantics,Object.keys(t.typography),Object.keys(t.breakpoints)].map((items,i) =>
+            <div className="reportRow" key={i}>
+              {tr(["Colors","Roles","Typography","Breakpoints"][i],["Colori","Ruoli","Tipografia","Punti di interruzione"][i])}
+              <b>{items.length.toLocaleString(tr("en","it"))}</b>
+            </div>)}
+        </>;
+      case "Components":
+        return <>
+          <h2>{tr("Components","Componenti")}</h2>
+          {source}
+          <h3>{tr("Primary button","Pulsante principale")}</h3>
+          <button className="solid" style={{ background: color(t,brand) ?? undefined, color: color(t,"text-brand-primary") ?? undefined }}
+            onClick={() => pick(brand)}>{tr("Edit background","Modifica sfondo")}</button>
+          {["title-large","body","caption"].filter(k => t.typography[k]).map(k =>
+            <button key={k} className="reportRow" onClick={() => pick("type:"+k)}>
+              <span style={{ ...t.typography[k], fontFamily: `"${t.fontFamily}", Inter, sans-serif` }}>{k}</span>
+              <code>{t.typography[k].size}</code>
+            </button>)}
+        </>;
+      case "Graph": {
+        const links = t.semantics.map(s => ({
+          from:s.value, to:s.name, type:"alias", evidence:tr("Theme","Tema"),
+        }));
+        const graph = workspace ? workspace.snapshot : {
+          nodes:[...new Set([...steps(t), ...links.flatMap(e => [e.from,e.to])])],
+          edges:links, incomplete:[],
+        };
+        const node = (graph?.nodes.includes(start) && start) || (workspace ? graph?.nodes.find(n => n.startsWith("--")) ?? graph?.nodes[0] : selected);
+        return <>
+          <h2>{tr("Graph","Grafo")}</h2>
+          {source}
+          {graph && node ? <Impact graph={graph} start={node} change={change} root={workspace?.root}
+            definitions={source ? [] : workspace?.registry?.filter(d => d.kind === "token" && d.name === node) ?? []}
+            tr={tr} pick={workspace ? undefined : pick} /> :
+            <p>{tr("No indexed nodes yet.","Nessun nodo indicizzato.")}</p>}
+        </>;
+      }
+      case "Audit":
+        return <>
+          <h2>{tr("Audit","Verifica")}</h2>
+          <h3>{tr("Button contrast","Contrasto pulsante")}</h3>
+          <Contrast text={color(t,"text-brand-primary")} layers={[color(t,brand)]} />
+        </>;
+      case "Changes":
+        return <>
+          <h2>{tr("Changes","Modifiche")}</h2>
+          <Changes key={current.id} branch={current.id} tr={tr} start={tokens(origin)} now={tokens(t)}/>
+        </>;
+    }
+  }
+  return <main className="report">
+    {!(workspace && page === "Graph") && <button onClick={() => pick(selected)}>{tr("Selection","Selezione")} · {selected}</button>}
+    {content()}
+  </main>;
+}
+
+export function Divider({ side, label, value, change }: {
+  side: "left" | "right";
+  label: string;
+  value: number;
+  change: (width: number) => void;
+}) {
+  const left = side === "left";
+  const [min, max] = left ? [220, 330] : [270, 380];
+  const clamp = (n: number) => change(Math.round(Math.min(max, Math.max(min, n))));
+  return (
+    <div role="separator" aria-orientation="vertical" aria-label={label}
+      aria-valuenow={value} aria-valuemin={min} aria-valuemax={max}
+      aria-valuetext={value + " px"} tabIndex={0} className={"resize " + side}
+      onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)}
+      onPointerMove={e => {
+        if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+        const bounds = e.currentTarget.parentElement!.getBoundingClientRect();
+        clamp(left ? e.clientX - bounds.left : bounds.right - e.clientX);
+      }}
+      onKeyDown={e => {
+        if (e.key === "Home") change(min);
+        else if (e.key === "End") change(max);
+        else if (e.key === "ArrowRight" || e.key === "ArrowLeft")
+          clamp(value + ((e.key === "ArrowRight") === left ? 10 : -10));
+        else return;
+        e.preventDefault();
+      }}
+    />
+  );
+}

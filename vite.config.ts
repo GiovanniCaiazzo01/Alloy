@@ -1,14 +1,28 @@
+import { readFileSync } from "node:fs";
+import { studioDefines } from "./scripts/studio-engine.ts";
 import { viteSingleFile } from "vite-plugin-singlefile";
 import { defineConfig } from "vite";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import babel from "@rolldown/plugin-babel";
 import tailwindcss from "@tailwindcss/vite";
 
-// https://vite.dev/config/
+const single = Boolean(process.env.SINGLE);
 export default defineConfig({
-  base: process.env.SINGLE ? "./" : "/Alloy/",
+  base: single ? "./" : "/Alloy/",
+  define: studioDefines(),
+  build: { copyPublicDir: !single },
   plugins: [
-    ...(process.env.SINGLE ? [viteSingleFile()] : []),
+    single && {
+      name: "inline-studio-icon",
+      transformIndexHtml: {
+        order: "pre",
+        handler(html) {
+          const icon = readFileSync("public/favicon.svg", "base64");
+          return html.replace("/favicon.svg", "data:image/svg+xml;base64," + icon);
+        },
+      },
+    },
+    single && viteSingleFile(),
     tailwindcss(),
     react(),
     babel({ presets: [reactCompilerPreset()] }),

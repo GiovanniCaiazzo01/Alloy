@@ -1,0 +1,65 @@
+# Changelog
+
+See the [entry conventions](CONTRIBUTING.md#changelog).
+
+## Unreleased
+
+## [1.0.0] - 2026-12-20
+
+### Added
+
+- Check the installed version with `alloy-studio --version` and [upgrade or roll back](DISTRIBUTION.md#upgrade-and-rollback) private Linux x86_64 installations ([#58](../../issues/58)).
+- Follow the [offline quick start](README.md#quick-start) and [English guides](site/README.md) with a recorded Studio walkthrough ([#57](../../issues/57)).
+- [Verify and patch a CSS fixture](README.md#verify-and-patch-a-css-fixture) over stdio MCP with separate write and browser permissions, revision checks and optional redacted history ([#49](../../issues/49)).
+- [Compare Git revisions](README.md#compare-git-revisions) offline and opt into redacted GitHub Actions summaries ([#46](../../issues/46)).
+- Generate [private package recipes](DISTRIBUTION.md#private-candidates) pinned to the native Linux archive checksum ([#62](../../issues/62)).
+- [Compare accessibility impact](README.md#compare-accessibility-impact) across Orbit draft checks and preview forced colors, reduced motion and color vision differences ([#42](../../issues/42)).
+- [Select affected stories](README.md#select-affected-stories) and review token paths, source ranges and isolated replay evidence in Changes ([#45](../../issues/45)).
+- [Review visual changes](README.md#review-visual-changes) in four keyboard-accessible views and approve individual layout, color and token changes locally ([#44](../../issues/44)).
+- [Inspect keyboard paths and accessibility in Orbit](README.md#check-accessibility-in-orbit) with numbered Tab stops, dialog focus checks, axe findings and reflow probes ([#41](../../issues/41)).
+- [Record Dashboard scenarios](README.md#record-an-orbit-scenario), opt in to syncing selected Orbit frames and export Playwright tests for each distinct width ([#38](../../issues/38)).
+- [Compare interactive frames in Orbit](README.md#compare-frames-in-orbit), save arrangements and preview temporary scene or local CSS colors ([#35](../../issues/35)).
+- Check [text contrast](README.md#check-text-contrast) for token pairs and inspected states, with WCAG levels and color suggestions that respect channel locks ([#40](../../issues/40)).
+- Trace inspected colors through indexed CSS aliases, see which declaration an inline override replaces and open source locations without losing the capture ([#36](../../issues/36)).
+- Choose Chromium, Firefox or WebKit for [visual checks](README.md#capture-visual-baselines) with separate baselines, missing browser setup instructions and optional CSS support checks ([#47](../../issues/47)).
+- [Record and check local visual baselines](README.md#capture-visual-baselines) by rendering environment with explicit masks and separate missing, unstable and excluded results ([#43](../../issues/43)).
+- Preview and update [design conventions for coding tools](README.md#export-design-conventions-for-coding-tools) while keeping handwritten instructions intact (#51).
+- Save the [standalone demo](README.md#try-the-browser-demo) from Pages and reopen exported Alloy JSON offline. Font previews now use installed fonts or bundled Inter ([#46](../../issues/46)).
+- Explore impact paths, cycles and incomplete evidence in Studio’s zoomable map or keyboard list and open source lines in VS Code ([#33](../../issues/33)).
+- Review local CSS token edits, rebase pending changes and undo a verified multi-file update without losing unrelated external edits in Studio ([#37](../../issues/37)).
+- Search Studio commands, tokens and components with a configurable shortcut, open indexed sources in VS Code and inspect partial scans and conflicts ([#32](../../issues/32)).
+- [Inspect a trusted local page or story](README.md#inspect-a-local-page) in an isolated Chromium session with explicit permission for each capture. Studio waits for the Storybook canvas before collecting DOM, computed styles and token evidence ([#34](../../issues/34)).
+- Run private [Studio candidates](DISTRIBUTION.md#private-candidates) from a checksummed native archive or offline npm package without installing Rust. Inspect local pages with a separately installed matching Chromium ([GH-55](../../issues/55)).
+- Launch [local Studio](README.md#launch-local-studio) with a private workspace URL, live graph progress, cancellation and retry ([#30](../../issues/30)).
+- Run concurrent MCP requests with isolated workspace snapshots and per-request cancellation. Stdio remains the default. Configure bearer tokens and workspace roots to enable loopback [Streamable HTTP](README.md#optional-streamable-http) ([#50](../../issues/50)).
+- Navigate, rename and fix CSS token references in editors with the optional [Alloy language server](README.md#css-language-server) (#59).
+- Check design rules with `alloy-studio lint`, review scoped exclusions and fail CI on new errors as resolved baseline entries retire ([#39](README.md#lint-design-rules)).
+- Watch graph queries with `--watch` or reuse a rebuildable local index with `--incremental` (#25).
+- Trace token changes to routes or follow dependencies back through layouts, components, aliases and theme contexts with the CLI and JavaScript library (#24).
+- Exchange typed JS, TS and Style Dictionary data without running imported scripts, and export SCSS variables with [`alloy build`](README.md#compile-tokens) (GH-60). Unsupported expressions fail as unresolved, and adapters warn about omitted metadata and unsafe integers.
+- Compile portable themes and DTCG tokens into CSS, Tailwind v4 or JSON with [`alloy build`](README.md#compile-tokens), with warnings for flattened references and calculations (GH-16).
+- Review repeated styles, perceptual color differences and potential duplicate JSX components with read-only `alloy-studio analyze --suggest` (#23).
+- Trace layout tokens to nested Next.js and SvelteKit pages, distinguish local CSS Module and Svelte styles, and identify unresolved dynamic routes ([#27](../../issues/27)).
+- Trace Vue template classes through scoped styles to imported Sass variable declarations and identify dynamic bindings (GH-61).
+- Rank reusable components by name, prop and token matches, then trace their references through seven read-only [local MCP tools](README.md#serve-local-design-context-over-mcp) without a provider key (#48).
+- Search components by name or usage with `alloy-studio analyze` and inspect definition locations, variants, tokens and coverage evidence in text or versioned JSON (#22).
+- Round-trip local Figma Variables and Penpot snapshots, generate Swift and Kotlin definitions, and inspect conversion losses with the [exchange prototype](examples/exchange/README.md) (GH-63).
+- Rust clients can convert colors, inspect gamut clipping and generate nine-step palettes around an unchanged seed ([GH-15](docs/color-research.md)).
+- Compare DTCG snapshots with [`alloy diff`](README.md#compare-token-snapshots) to review API compatibility and visual changes separately, identify downstream consumers and get a recommended version bump with release notes. Preview replacements for deprecated tokens without editing files ([#26](../../issues/26)).
+- Evaluate typed calculations, fluid font sizes and sRGB transforms with compatibility warnings on resolved DTCG export (GH-17).
+- Preview palette changes, apply shades in bulk and adjust type by breakpoint. Download or repair an incompatible Studio session before starting over. Studio now validates, merges and exports themes with the shared engine ([#31](../../issues/31)).
+- Open local projects, create design systems and branches, or explore a demo. Keep your selected token, view, panel sizes and focus mode across reloads, with single-pane phone navigation and English or Italian controls ([#29](../../issues/29)).
+- Discover style sources and trace CSS variables, scoped CSS Modules overrides, Tailwind v4 themes and arbitrary utilities with source ranges and partial results for unfinished CSS (#20).
+- Map JSX class variants, inline styles and component imports to source spans with `alloy styles` (GH-21).
+- Import, resolve and compile tokens offline in Node and browsers with the [typed WebAssembly library](README.md#javascript-library). Errors include source ranges ([GH-18](../../issues/18)).
+
+### Changed
+
+- MCP tools now scan a fresh workspace snapshot on each call. Restart pagination after edits ([#50](../../issues/50)).
+
+### Fixed
+
+- Keep undo history across same-tab reloads, block source updates while disconnected and keep keyboard focus in view at high zoom ([#53](../../issues/53)).
+- Open the command palette with its keyboard shortcut as soon as partial workspace results appear ([#37](../../issues/37)).
+- Studio checks for concurrent saves before shortening a CSS file or rolling back a source edit and reports conflicting files for review ([#37](../../issues/37)).
+- After a rebase conflict, Studio keeps the draft until you discard it, then shows the latest indexed CSS values ([#37](../../issues/37)).

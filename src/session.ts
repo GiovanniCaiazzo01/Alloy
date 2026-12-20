@@ -1,32 +1,82 @@
 import { useState, useEffect, useCallback } from "react";
 import { DEFAULT_PRESET } from "./constants";
 import { check, type Theme } from "./model";
-const key = "alloy:studio:v1";
+
 type Snapshot = { theme: Theme; origin: Theme };
-function initial() {
+function snapshot(raw: string): Snapshot {
+  const { theme, origin } = JSON.parse(raw);
+  return { theme: check(theme), origin: check(origin) };
+}
+
+// Keep the v1 document portable. A tab's history only applies to its exact saved revision.
+function readHistory(key: string, raw: string) {
+  try {
+    const data = JSON.parse(sessionStorage.getItem(key) ?? "null");
+    if (data?.current === raw && Array.isArray(data.past) && Array.isArray(data.future)
+      && data.past.length + data.future.length <= 50) {
+      const restore = (entry: Snapshot) => snapshot(JSON.stringify(entry));
+      return { past: data.past.map(restore), future: data.future.map(restore) };
+    }
+  } catch { /* Invalid history must never prevent opening the document. */ }
+}
+
+function initial(key: string, seed: Theme) {
+  const fallback = { theme: seed, origin: seed };
   try {
     const raw = localStorage.getItem(key);
-    if (raw) {
-      const { theme, origin } = JSON.parse(raw);
-      return { theme: check(theme), origin: check(origin) };
+    const previous = localStorage.getItem(key + ":backup");
+    if (raw === null) return { doc: fallback, backup: previous, writable: true };
+    try {
+      return { doc: snapshot(raw), history: readHistory(key, raw), backup: previous, writable: true };
+    } catch {
+      return { doc: fallback, backup: raw, writable: false };
     }
   } catch {
-    return null;
+    return { doc: fallback, backup: null, writable: false };
   }
-  return { theme: DEFAULT_PRESET, origin: DEFAULT_PRESET };
 }
-export function useSession() {
-  const [first] = useState(initial);
-  const [doc, set] = useState<Snapshot>(
-    first ?? { theme: DEFAULT_PRESET, origin: DEFAULT_PRESET },
-  );
-  const [saved, status] = useState(Boolean(first));
-  const [past, back] = useState<Snapshot[]>([]),
-    [future, forward] = useState<Snapshot[]>([]);
+
+function preserve(key: string, raw: string) {
+  const name = key + ":backup";
+  const previous = localStorage.getItem(name);
+  if (previous === raw) return;
+  if (previous !== null) {
+    let index = 1;
+    while (localStorage.getItem(name + ":" + index) !== null) index++;
+    localStorage.setItem(name + ":" + index, previous);
+  }
+  localStorage.setItem(name, raw);
+}
+
+export function useSession(id: string, seed = DEFAULT_PRESET) {
+  const key = "alloy:studio:" + id;
+  const [first] = useState(() => initial(key, seed));
+  const [doc, set] = useState(first.doc);
+  const [writable, enable] = useState(first.writable);
+  const [saved, status] = useState(first.writable);
+  const [past, back] = useState<Snapshot[]>(first.history?.past ?? []),
+    [future, forward] = useState<Snapshot[]>(first.history?.future ?? []);
   const [error, warn] = useState("");
+  function recover(raw?: string) {
+    try {
+      const restored = raw === undefined ? doc : snapshot(raw);
+      if (!writable && first.backup !== null) preserve(key, first.backup);
+      if (restored !== doc) {
+        back([...past.slice(-49), doc]);
+        forward([]);
+        set(restored);
+      }
+      enable(true);
+      warn("");
+      return true;
+    } catch (e) {
+      warn(String(e));
+      return false;
+    }
+  }
   const commit = (next: Theme, replace = false) => {
     try {
-      check(next);
+      next = check(next);
       if (!replace && JSON.stringify(doc.theme) === JSON.stringify(next))
         return true;
       back([...past.slice(-49), doc]);
@@ -58,14 +108,24 @@ export function useSession() {
     }
   }, [past, future, doc]);
   useEffect(() => {
-    if (!first) return;
+    if (!writable) {
+      if (first.backup !== null) {
+        try { preserve(key, first.backup); }
+        catch { queueMicrotask(() => status(false)); }
+      }
+      return;
+    }
     try {
-      localStorage.setItem(key, JSON.stringify(doc));
+      const current = JSON.stringify(doc);
+      localStorage.setItem(key, current);
+      sessionStorage.removeItem(key);
+      if (past.length || future.length)
+        sessionStorage.setItem(key, JSON.stringify({ current, past, future }));
       queueMicrotask(() => status(true));
     } catch {
       queueMicrotask(() => status(false));
     }
-  }, [doc, first]);
+  }, [doc, first, key, writable, past, future]);
   useEffect(() => {
     function handle(e: KeyboardEvent) {
       if (
@@ -85,6 +145,9 @@ export function useSession() {
   }, [undo, redo]);
   return {
     ...doc,
+    backup: first.backup,
+    needsRecovery: !writable && first.backup !== null,
+    recover,
     commit,
     edit,
     saved,

@@ -1,0 +1,11 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "strict": true,
+    "types": [],
+    "declaration": true,
+    "outDir": "../../target/library"
+  },
+  "include": ["index.ts"]
+}

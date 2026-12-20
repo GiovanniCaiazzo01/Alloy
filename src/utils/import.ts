@@ -518,6 +518,7 @@ function parseTypographyValue(
   return {
     token: {
       size,
+      ...(isRecord(value.sizes) && { sizes: value.sizes as Record<string, string> }),
       lineHeight,
       letterSpacing,
       weight,
