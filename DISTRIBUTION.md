@@ -135,6 +135,17 @@ The archive includes Node, Python, the parser and the editor. Neither
 package needs Rust. On Linux match the builder’s glibc and system library versions.
 The tested Python library alone requires glibc 2.38 or newer. The Linux Homebrew formula checks the bundled interpreter before linking Studio.
 
+To run the verified Linux binary in a dedicated window, use the optional
+launcher from the source checkout. It needs Python 3, PyGObject, GTK 3 and
+WebKitGTK 4.1 with their introspection data. From the repository root,
+choose a copy of a project you trust. Studio can edit files in that folder.
+
+```sh
+python3 scripts/studio-desktop.py --binary /path/to/alloy-studio-1.0.0-linux-x64/alloy-studio /path/to/project
+```
+
+The launcher opens the local editor and stops its server when the window closes.
+
 For the npm launcher, use Node 24+ and npm in a separate project directory
 with a package.json and a copy of the verified npm tarball.
 
