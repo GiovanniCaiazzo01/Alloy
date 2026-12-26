@@ -44,6 +44,7 @@ import {
 import { createDefaultScale, createDefaultTypographyToken } from "./constants";
 import { brand, steps, color, contrast, previewSize } from "./model";
 import { CommandPalette, SourceSelection } from "./Palette";
+import { locate } from "./definitions";
 import type { Definition } from "./studioProtocol";
 import { Navigation, ProjectView, Divider } from "./Workspace";
 import { demo, home, panels, scenes, usePreference, validRegistry, views, type Branch } from "./preferences";
@@ -205,10 +206,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
   const [impactStart, setImpactStart] = useState("");
   const [selectionSource, setSource] = useState<Definition>();
   const workspace = local?.event?.id === current.id ? local.event : undefined;
-  const source = workspace?.registry?.find(item =>
-    item.kind === selectionSource?.kind && item.name === selectionSource.name &&
-    item.context === selectionSource.context && item.source.file === selectionSource.source.file &&
-    item.source.line === selectionSource.source.line && item.source.column === selectionSource.source.column);
+  const source = locate(workspace?.registry, selectionSource);
   const refs = steps(t);
   const valid = (key: string) =>
     key.startsWith("type:")
