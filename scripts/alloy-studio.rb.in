@@ -4,6 +4,7 @@ class AlloyStudio < Formula
   url "{url}"
   version "{version}"
   sha256 "{digest}"
+  license any_of: ["MIT", "Apache-2.0"]
 
   depends_on :{system}
   depends_on arch: :{arch}

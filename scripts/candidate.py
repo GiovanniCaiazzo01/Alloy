@@ -33,6 +33,7 @@ TARGETS = {
     "win32-x64": Target("AMD64", "x86_64-pc-windows-msvc", "win32-x64-msvc", "", ""),
 }
 BINDINGS = {key: "@oxc-parser/binding-" + data.binding for key, data in TARGETS.items()}
+PROJECT_TERMS = ["LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md"]
 
 
 def release_files(output):
@@ -121,17 +122,18 @@ def bundle_runtime(stage, node, packages):
     copy_license("Node.js", licenses / "node.txt", home / "LICENSE", home.parent / "LICENSE")
     copy_license("Python", licenses / "python.txt", Path(sysconfig.get_path("stdlib")) / "LICENSE.txt",
                  Path(sys.base_prefix) / "LICENSE.txt")
-    shutil.copy2("THIRD_PARTY_NOTICES.md", stage)
+    for terms in PROJECT_TERMS:
+        shutil.copy2(terms, stage)
 
 
 def pack_npm(stage, packages, target, package):
     system, arch = target.split("-")
     binary = executable_name(target)
     manifest = {
-        "name": "@alloy/studio", "version": VERSION, "private": True,
+        "name": BINARY, "version": VERSION, "private": True, "license": "MIT OR Apache-2.0",
         "os": [system], "cpu": [arch], "engines": {"node": ">=24"},
         "bin": {BINARY: "launch.cjs"},
-        "files": ["launch.cjs", binary, "runtime", "licenses", "THIRD_PARTY_NOTICES.md"],
+        "files": ["launch.cjs", binary, "runtime", "licenses", *PROJECT_TERMS],
         "dependencies": {key: json.loads((stage / "node_modules" / key / "package.json").read_text())["version"]
                          for key in packages},
         "bundleDependencies": packages,

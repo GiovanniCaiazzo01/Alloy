@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 
 const read = file => readFileSync(file, 'utf8')
 const manifest = JSON.parse(read('package.json'))
@@ -15,14 +15,16 @@ assert.match(manifest.version, /^\d+\.\d+\.\d+$/)
 for (const data of [manifest, lock, root]) {
   assert.equal(data.name, 'alloy')
   assert.equal(data.version, manifest.version)
-  assert.equal(data.license, undefined)
+  if (data !== lock) assert.equal(data.license, 'MIT OR Apache-2.0')
 }
 assert.deepEqual(root.dependencies, manifest.dependencies)
 assert.deepEqual(root.devDependencies, manifest.devDependencies)
-assert.ok(!existsSync('LICENSE'))
-assert.match(readme, /Project licensing is under review/)
+assert.match(read('Cargo.toml'), /^license = "MIT OR Apache-2\.0"$/m)
+assert.match(read('LICENSE-MIT'), /^MIT License\s+Copyright \(c\) \d{4} \S/)
+assert.match(read('LICENSE-APACHE'), /Apache License\s+Version 2\.0.*END OF TERMS AND CONDITIONS/s)
+for (const file of ['LICENSE-MIT', 'LICENSE-APACHE']) assert.ok(readme.includes('](' + file + ')'), file)
 assert.doesNotMatch(readme, /badge\/license|npmjs\.com\/package|shields\.io\/npm/i)
-assert.match(notices, /No files have been verified as eligible for \*\*MIT OR Apache-2.0/)
+assert.match(notices, /MIT OR Apache-2\.0/)
 assert.match(read('skills/frontend-design/SKILL.md'), /license: Complete terms in LICENSE.txt/)
 assert.match(read('skills/frontend-design/LICENSE.txt'), /Apache License\s+Version 2\.0/)
 
@@ -61,20 +63,20 @@ for (const [platform, target] of [
   assert.ok(distribution.includes('| ' + platform + ' | `' + target + '` |'))
   assert.ok(readme.includes(platform))
 }
-for (const command of ['npm uninstall @alloy/studio', 'cargo uninstall alloy-cli',
+for (const command of ['npm uninstall alloy-studio', 'cargo uninstall alloy-cli',
   'brew uninstall alloy-studio', 'pacman -R alloy-studio-bin']) {
   assert.ok(distribution.includes(command), command)
 }
-assert.match(distribution, /Redistribution rights remain unconfirmed/)
+assert.match(distribution, /not cleared for redistribution/)
 
 // Check the dated evidence, never query a registry during verification.
-assert.match(distribution, /2026-12-20 UTC/)
-assert.match(distribution, /publishing rights remain unconfirmed/)
-const names = ['alloy-studio', 'alloy-engine', 'alloy-cli']
+assert.match(distribution, /2026-12-26 UTC/)
+assert.match(distribution, /No name is reserved/)
+const names = ['alloy-studio', 'alloy-engine', 'alloy-cli', 'alloy-wasm']
 const crates = names.flatMap(name => [name, name.replace('-', '_')])
-for (const name of [...crates, '@alloy/studio']) {
-  const url = name.startsWith('@') ? 'https://registry.npmjs.org/@alloy%2Fstudio'
-    : 'https://crates.io/api/v1/crates/' + name
+for (const [name, base] of [['alloy-studio', 'https://registry.npmjs.org/'],
+  ...crates.map(name => [name, 'https://crates.io/api/v1/crates/'])]) {
+  const url = base + name
   const row = distribution.split('\n').find(line => line.includes('[`' + name + '`](' + url + ')'))
   assert.ok(row?.endsWith('| 404 Not Found |'), name)
 }
@@ -101,4 +103,4 @@ for (const file of ['README.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'DISTRIBUTIO
     links++
   }
 }
-console.log('Verified seven registry records, five contribution rules and', links, 'local links')
+console.log('Verified nine registry records, five contribution rules and', links, 'local links')

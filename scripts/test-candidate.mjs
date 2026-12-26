@@ -48,7 +48,7 @@ function verify(file) {
 
 async function smoke(t, dir, native, root, verifyEdit = traceAndUndo) {
   const command = native ?? join(dir,'node_modules/.bin',binary + (windows ? '.cmd' : ''))
-  const installed = native ? (root ?? join(dir,name)) : join(dir,'node_modules/@alloy/studio')
+  const installed = native ? (root ?? join(dir,name)) : join(dir,'node_modules/alloy-studio')
   const require = createRequire(join(installed,'runtime/inspect.mjs'))
   for (const dependency of ['oxc-parser','@playwright/test','playwright','playwright-core','axe-core/axe.min.js']) {
     assert.ok(require.resolve(dependency).startsWith(installed + sep),dependency)
@@ -227,12 +227,12 @@ test('private npm dry run, npx and offline installation include a working launch
     [...args,'--offline','--ignore-scripts','--no-audit','--no-fund'],
     {cwd,maxBuffer:4000000})
   const [report] = JSON.parse(npm(join(output,name),'pack','--dry-run','--json'))
-  assert.equal(report.name,'@alloy/studio')
+  assert.equal(report.name,binary)
   assert.equal(report.version,version)
   const files = report.files.map(file => file.path)
   for (const required of ['launch.cjs',executable,'runtime/analyze.mjs','runtime/inspect.mjs',
     'runtime/accessibility.mjs','node_modules/playwright-core/index.mjs','node_modules/axe-core/axe.min.js',
-    'licenses/studio.txt','licenses/node.txt','licenses/python.txt','THIRD_PARTY_NOTICES.md']) {
+    'licenses/studio.txt','licenses/node.txt','licenses/python.txt','LICENSE-MIT','LICENSE-APACHE','THIRD_PARTY_NOTICES.md']) {
     assert.ok(files.includes(required),required)
   }
   for (const [file,holder] of [['studio',/Material-UI SAS/],['node',/Node\.js contributors/],['python',/Python Software Foundation/]]) {
@@ -244,9 +244,10 @@ test('private npm dry run, npx and offline installation include a working launch
   t.after(() => remove(dir))
   writeFileSync(join(dir,'package.json'),'{"private":true}')
   npm(dir,'install','--cache=./cache','--no-save','file:../candidates/' + platform + '/' + pkg)
-  const installed = join(dir,'node_modules/@alloy/studio')
+  const installed = join(dir,'node_modules/alloy-studio')
   const manifest = JSON.parse(readFileSync(join(installed,'package.json')))
-  assert.equal(manifest.name,'@alloy/studio')
+  assert.equal(manifest.name,binary)
+  assert.equal(manifest.license,'MIT OR Apache-2.0')
   assert.equal(manifest.version,version)
   assert.equal(manifest.private,true)
   assert.deepEqual(manifest.os,[process.platform])

@@ -1573,7 +1573,7 @@ uses the same analysis and defaults to read-only stdio.
 | CSS, Tailwind v4, Tailwind v3, JSON, SCSS, JS, TS and Style Dictionary | [CLI compiler](#compile-tokens) |
 
 Bidirectional Figma Variables sync is an idea and does not ship in this
-checkout. Public distribution and licensing remain under review.
+checkout. Alloy is not published to a package registry yet.
 
 ---
 
@@ -1594,11 +1594,11 @@ See the [contribution guide](CONTRIBUTING.md) for branch, commit, review and cha
 
 ## 📜 License
 
-The Studio package is private. Project licensing is under review. See the
-[license audit and third-party notices](THIRD_PARTY_NOTICES.md) and
-[distribution name checks](DISTRIBUTION.md) before redistribution. Web builds
-include the [license texts](https://giovannicaiazzo01.github.io/Alloy/licenses.txt)
-of the packages they bundle.
+Alloy is licensed under either the [MIT License](LICENSE-MIT) or the
+[Apache License 2.0](LICENSE-APACHE), at your option. Third-party material keeps
+its own terms. See the [third-party notices](THIRD_PARTY_NOTICES.md), the
+[license texts](https://giovannicaiazzo01.github.io/Alloy/licenses.txt) included
+in web builds and the [distribution notes](DISTRIBUTION.md).
 
 ---
 
