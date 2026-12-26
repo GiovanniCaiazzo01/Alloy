@@ -5,6 +5,7 @@ use crate::{
     server::hash::sha256,
     source::{
         graph::{self, graph},
+        lint::{self, lint},
         registry::{registry, Query},
         styles::styles,
     },
@@ -47,9 +48,16 @@ pub fn run(command: &OsString, root: PathBuf, args: Vec<OsString>) -> ExitCode {
             Ok(true)
         }));
     }
+    let text: Vec<_> = args.iter().map(|a| a.to_string_lossy().into()).collect();
+    if command == "lint" {
+        return finish(lint::Options::parse(&text).and_then(|options| {
+            let (report, failed) = lint(&root, &options)?;
+            print(report.as_bytes())?;
+            Ok(!failed)
+        }));
+    }
     let mut graph = None;
     if command == "analyze" {
-        let text: Vec<_> = args.iter().map(|a| a.to_string_lossy().into()).collect();
         graph = graph::Query::parse(&text);
         if let Some(query) = Query::parse(&text) {
             return finish(registry(&root, &query).and_then(|report| {

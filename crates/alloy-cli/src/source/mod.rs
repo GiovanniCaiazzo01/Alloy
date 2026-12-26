@@ -1,9 +1,11 @@
 //! Static analysis of project source files.
 mod classes;
 pub mod graph;
+pub mod lint;
 mod modules;
 mod positions;
 pub mod registry;
+mod rows;
 mod sass;
 pub mod styles;
 mod template;

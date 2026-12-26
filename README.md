@@ -75,9 +75,10 @@ file, run `npm run portable` and open `portable/index.html`.
 
 ## Private release candidates
 
-Private candidates need no Rust to run. Linux x86_64, macOS Apple Silicon and
-Windows x64 are [checked on native runners](DISTRIBUTION.md#check-every-platform).
-Linux ARM64 and macOS Intel are unverified. See [candidate packages](DISTRIBUTION.md#private-candidates)
+Private candidates need no Rust to run. Linux x86_64, Linux ARM64,
+macOS Apple Silicon, macOS Intel and Windows x64 are
+[checked on native runners](DISTRIBUTION.md#check-every-platform), which also lists
+what is untested. See [candidate packages](DISTRIBUTION.md#private-candidates)
 for archives, offline npm, Homebrew and AUR recipes, checksum verification and uninstall steps.
 
 To install from this checkout with Cargo, use Rust 1.85+ with the wasm32-unknown-unknown target, Node.js 24+
@@ -1467,7 +1468,8 @@ JSX, embedded styles and token JSON are outside this editor integration.
 
 ### Lint design rules
 
-Run `alloy-studio lint ./project` for a version 1 JSON report. All rules
+Run `alloy-studio lint ./project` for a version 1 JSON report, or add
+`--format text` for one line per finding. It needs no Node.js. All rules
 default to `warn`. Set individual rules to `off`, `warn` or `error` in a
 project-root JSON file such as `rules.json`.
 

@@ -1,5 +1,4 @@
 import { conventions } from './conventions.mjs'
-import { lint } from './lint.mjs'
 import { localIndex } from './incremental.mjs'
 import { dependencyGraph, fileRoute } from './graph.mjs'
 import { trace } from './trace.mjs'
@@ -15,7 +14,6 @@ import { modules, resolve } from './modules.mjs'
 
 // A CSS custom property starts with "--", which parseArgs would treat as a flag.
 const exportMode = process.argv[4] === 'conventions'
-const lintMode = process.argv[4] === 'lint'
 const args = process.argv.slice(5)
 for (let i = 0; i + 1 < args.length; i++) {
   if (['--forward','--reverse'].includes(args[i])) args.splice(i,2,args[i] + '=' + args[i+1])
@@ -27,18 +25,11 @@ const {values: options} = parseArgs({args, options: exportMode ? {
   snapshot:{type:'boolean'},
   watch:{type:'boolean'}, incremental:{type:'boolean'}, graph:{type:'boolean'}, forward:{type:'string'}, reverse:{type:'string'},
   json: {type:'boolean'}, name: {type:'string'}, usage: {type:'string'},
-  suggest: {type:'boolean'}, config:{type:'string'},
-  baseline:{type:'string'}, 'init-baseline':{type:'string'},
+  suggest: {type:'boolean'},
 }})
 const modes = ['graph','forward','reverse'].filter(key => Object.hasOwn(options,key))
 if (modes.length > 1 || (modes.length && (options.suggest || options.name || options.usage))) {
   throw new Error('Choose one graph query or registry/suggestion analysis')
-}
-for (const key of Object.keys(options)) {
-  const lintOption = ['config','baseline','init-baseline'].includes(key)
-  if (key !== 'json' && lintOption !== lintMode) {
-    throw new Error('Incompatible option --' + key)
-  }
 }
 if (options.watch) options.incremental = true
 if (options.incremental && !modes.length) throw new Error('Incremental scans require a graph query')
@@ -47,7 +38,7 @@ const skipped = new Set()
 const packages = [discovery.workspace, ...discovery.packages].filter(Boolean)
 const memo = options.incremental ? localIndex(process.argv[2],process.argv[3],packages,options) : undefined
 const files = modules(process.argv[2], discovery, skipped, memo)
-const styles = options.suggest || options.snapshot || lintMode ? [] : undefined
+const styles = options.suggest || options.snapshot ? [] : undefined
 const tokens = tokenIndex(process.argv[2], process.argv[3], packages, files, skipped, styles, memo)
 for (const pkg of packages) {
   for (const file of pkg.storybook) if (kind(file) && !files.has(file)) skipped.add(file)
@@ -110,7 +101,7 @@ for (const mod of files.values()) {
     }
   }
   for (const element of mod.elements) {
-    if (options.suggest || lintMode) {
+    if (options.suggest) {
       for (const attr of element.attributes) {
         if (attr.name?.name !== 'style') continue
         const result = {properties:Object.create(null)}
@@ -250,10 +241,6 @@ if (exportMode) {
     themeIndex(process.argv[2], process.argv[3], packages, options))
   const summary = {packages:packages.length,incomplete:graph.incomplete.length,components:reusable.length,rules:rules.length,tokens:definitions.length}
   console.log(JSON.stringify({project_summary:[summary],design_rules:rules,tokens:definitions,reusable,graph}))
-} else if (lintMode) {
-  const report = lint(process.argv[2], options, styles, tokens, components, skipped, files)
-  console.log(JSON.stringify(report, null, 2))
-  if (report.findings.some(f => f.severity === 'error' && !f.baseline)) process.exitCode = 1
 } else if (modes.length) {
   const theme = themeIndex(process.argv[2], process.argv[3], packages, options, memo)
   if (process.env.ALLOY_STUDIO_SCAN === '1') {
