@@ -32,7 +32,6 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 
 ### Fixed
 
-- [Selective visual checks](README.md#select-affected-stories) can skip an unrelated route that has no shared layout. Every route used to be captured as uncertain. The reason for keeping a capture now names the uncertain node or edge ([#102](../../issues/102)).
 - **Inspect local page** no longer reports a [contrast ratio](README.md#check-text-contrast) when the pixels behind the text disagree with computed styles, can prefer a dark color scheme, and names the locks that make a correction impossible ([#105](../../issues/105)).
 - `verify_css` no longer returns findings from a file that changed while the request ran ([#109](../../issues/109)).
 - Opening a link in an [Orbit local frame](README.md#local-frames) no longer sometimes ends the preview when the next page loads during the screenshot ([#107](../../issues/107)).
@@ -40,6 +39,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 - Source ranges of failed DTCG aliases point to the declaration that closes the cycle, names the missing token or conflicts, not to the first alias that reaches it ([#76](../../issues/76)).
 - `alloy analyze` no longer fails when a page gives a Svelte component a dynamic class ([#82](../../issues/82)).
 - Closing a Studio dialog no longer takes focus back from a control you already moved to.
+- [Selective visual checks](README.md#select-affected-stories) can skip an unrelated route that has no shared layout. Every route used to be captured as uncertain. The reason for keeping a capture now names the uncertain node or edge ([#102](../../issues/102)).
 - `alloy-studio mcp --http` explains when its [loopback port is unavailable](README.md#optional-streamable-http) instead of printing a stack trace ([#110](../../issues/110)).
 - Include third-party license texts in the web app, the standalone file and [private candidates](DISTRIBUTION.md#private-candidates) ([#112](../../issues/112)).
 - Cancelling or failing a refresh in Studio [keeps the last complete index](README.md#launch-local-studio) instead of pairing new definitions with the older graph, and saving files during a scan no longer mixes two versions ([#75](../../issues/75)).
