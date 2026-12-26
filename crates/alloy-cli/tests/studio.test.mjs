@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import assert from 'node:assert/strict'
-import { appendFileSync, cpSync, mkdtempSync, watch, readFileSync, renameSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
+import { appendFileSync, cpSync, mkdtempSync, watch, readFileSync, readdirSync, renameSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
 import { basename, resolve, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
@@ -699,6 +699,92 @@ test('a saved Orbit layout restores its pan position', {timeout:20000}, async t 
   await page.goto(url.href)
   await canvas.waitFor()
   assert.deepEqual(await canvas.evaluate(el => [el.scrollLeft,el.scrollTop]),[120,60])
+})
+
+test('a selected element survives a trip to the graph and reports when it changes', {timeout:60000}, async t => {
+  const {url,write} = await launch(t)
+  const css = ':root { --ink: #123456; --action: var(--ink); }\nbutton { color: var(--action); }'
+  write('theme.css',css)
+  const visits = []
+  const origin = await listen(t,createServer((req,res) => {
+    visits.push(req.url)
+    if (req.url === '/theme.css') {
+      res.setHeader('Content-Type','text/css')
+      return res.end(css)
+    }
+    res.setHeader('Content-Type','text/html')
+    res.end(`<link rel="stylesheet" href="/theme.css"><style>body{margin:0}button{display:block;width:200px;height:50px}</style>
+      <button id="alias">Alias</button><button style="color:#123456">Inline</button>
+      <button onclick="document.querySelector('#alias').style.color='red'">Override</button>
+      <button onclick="const old = document.querySelector('#alias'); old.replaceWith(old.cloneNode(true))">Replace</button>`)
+  }))
+  const page = await studioPage(t)
+  await page.goto(url.href)
+  await page.getByText(/nodes indexed/).waitFor()
+  const frame = (await localFrames(page,[origin])).first()
+  const button = name => page.getByRole('button',{name,exact:true})
+  const click = row => frame.locator('img').click({position:{x:50,y:25+50*row}})
+  const evidence = frame.getByRole('region',{name:'Last successful inspection'})
+  await page.getByLabel('Zoom out').click()
+  await page.getByLabel('Zoom in').click()
+  await button('Inspect').click()
+  await click(1)
+  await evidence.getByText('Inline style #123456 overrides var(--action).').waitFor()
+  await click(0)
+  await evidence.getByText(/Verified · color/).waitFor()
+
+  await evidence.getByText('Open token --action').click()
+  await evidence.getByText('Show in graph').first().click()
+  await page.getByRole('heading',{name:'Graph'}).waitFor()
+  assert.equal(await page.getByLabel('Start node').inputValue(),'--action')
+  assert.match(await page.getByRole('region',{name:'Selected source'}).getByRole('link').getAttribute('href'),/theme\.css:1:25$/)
+  await button('Edit source').click()
+  await page.getByLabel(/^--action in theme\.css/).waitFor()
+  await page.keyboard.press('Escape')
+  await button('Return to inspected element').click()
+  await evidence.getByText(/Verified · color/).waitFor()
+  assert.match(await evidence.innerText(),/<button id="alias">Alias<\/button>/)
+  assert.equal(visits.filter(path => path === '/').length,1)
+
+  await button('Interact').click()
+  await click(2)
+  await evidence.getByText('Inline style red overrides var(--action).').waitFor()
+  await click(3)
+  await evidence.getByText(/removed or replaced/).waitFor()
+  assert.match(await evidence.innerText(),/Unknown provenance · color/)
+  assert.doesNotMatch(await evidence.innerText(),/Verified/)
+
+  await button('Inspect').click()
+  await click(1)
+  await evidence.getByText('Inline style #123456 overrides var(--action).').waitFor()
+  await frame.getByText('Reload page',{exact:true}).click()
+  await evidence.getByText(/removed or replaced/).waitFor()
+
+  // Only the trip to the graph keeps the session. Other views still close it.
+  await evidence.getByText('Show in graph').first().click()
+  await button('Overview').click()
+  await button('Orbit').click()
+  await frame.getByText('Suspended').waitFor({state:'hidden'})
+  assert.equal(await frame.locator('img').count(),0)
+})
+
+test('the local page inspector returns from the graph with its capture', {timeout:30000}, async t => {
+  const {url,origin} = await tracedButton(t)
+  const page = await studioPage(t)
+  await page.goto(url.href)
+  await page.getByText(/nodes indexed/).waitFor()
+  await page.getByRole('button',{name:'Inspect local page'}).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Page or story URL').fill(origin)
+  await dialog.getByRole('button',{name:'Authorize and inspect'}).click()
+  await dialog.getByText('Open token --ink').click()
+  const captured = await dialog.getByRole('region',{name:'Last successful inspection'}).locator('p').first().innerText()
+  await dialog.getByText('Show in graph').last().click()
+  await dialog.waitFor({state:'hidden'})
+  assert.equal(await page.getByLabel('Start node').inputValue(),'--ink')
+  await page.getByRole('button',{name:'Return to inspected element'}).click()
+  await dialog.waitFor()
+  assert.equal(await dialog.getByRole('region',{name:'Last successful inspection'}).locator('p').first().innerText(),captured)
 })
 
 test('reviewed CSS edits refuse stale revisions, rebase and undo both files byte-for-byte', {timeout:30000}, async t => {
@@ -2160,4 +2246,111 @@ test('a source selection survives indexing, layouts and a revision conflict', {t
   await editor.getByRole('button',{name:'Close'}).click()
   assert.equal(readFileSync(join(root,'theme.css'),'utf8'),external.replace('var(--ink)','green'))
   await selected.getByText('theme.css:3:3',{exact:true}).waitFor()
+})
+
+test('repeated values become a token only for the selected uses', {timeout:45000}, async t => {
+  const {url,root,write} = await launch(t)
+  rmSync(join(root,'theme.css'))
+  const base = '@import "./card.css";\n/* é */ .nav { background: #0a7; padding: 8px }\n'
+  const card = '.card { background: rgb(0 170 119); padding: 8px }\n.promo { background: #00aa77 }\n.danger { background: #0a7 }\n.soft { background: #0a8 }\n'
+  write('base.css',base)
+  write('card.css',card)
+  write('Save.tsx','export const Save = ({tone,label}) => <button><b>{label}</b></button>')
+  write('Delete.tsx','export const Delete = ({tone,label}) => <button><b>{label}</b></button>')
+  write('Page.tsx',`import {Save} from './Save'; import {Delete} from './Delete'
+export const Page = () => <main style={{background:'#0a7'}}><Save tone="a" label="Save"/><Delete tone="b" label="Delete"/></main>`)
+  const git = (...args) => execFileSync('git',['-C',root,'-c','user.name=t','-c','user.email=t@localhost',...args],{encoding:'utf8'})
+  git('init','-q')
+  git('add','-A')
+  git('commit','-qm','start')
+  const read = file => readFileSync(join(root,file),'utf8')
+  const page = await studioPage(t)
+  page.setDefaultTimeout(8000)
+  await page.goto(url.href)
+  await page.getByText(/nodes indexed/).waitFor()
+  const dialog = page.getByRole('dialog',{name:'Review token candidates'})
+  const click = name => dialog.getByRole('button',{name,exact:true}).click()
+  const open = async () => {
+    await page.getByRole('button',{name:'Find candidates'}).click()
+    await dialog.getByRole('region',{name:/^surface · /}).first().waitFor()
+  }
+  await open()
+  const titles = await dialog.getByRole('heading',{level:3}).allInnerTexts()
+  // Most used first. The same color stays separate for a danger surface.
+  assert.match(titles[0],/^surface · /)
+  assert.ok(titles.includes('surface.danger · #0a7'),titles.join())
+  const surface = dialog.getByRole('region',{name:titles[0],exact:true})
+  assert.match(await surface.innerText(),/4 uses in 4 contexts/)
+  assert.match(await surface.innerText(),/Similar: surface\.danger · #0a7 \(ΔEOK 0\.000\), surface · #0a8/)
+  assert.equal(await surface.getByRole('link',{name:'base.css:2'}).getAttribute('href'),
+    'vscode://file'+encodeURI(root)+'/base.css:2:28')
+  // The inline style is evidence, but only stylesheets can be edited.
+  assert.equal(await surface.getByRole('link',{name:/^Page\.tsx:/}).count(),1)
+  assert.equal(await surface.getByRole('checkbox').count(),3)
+  const similar = dialog.getByRole('region',{name:'Similar components'})
+  assert.match(await similar.innerText(),/(Save \/ Delete|Delete \/ Save) · 2 uses/)
+  assert.equal(await similar.getByRole('checkbox').count(),0)
+
+  const select = async () => {
+    await surface.getByRole('checkbox',{name:/^\.nav /}).check()
+    await surface.getByRole('checkbox',{name:/^\.card /}).check()
+    await surface.getByLabel(/^Token name/).fill('--brand')
+    await click('Preview changes')
+    await dialog.getByRole('region',{name:'Change --brand in base.css'}).waitFor()
+  }
+  await select()
+  await click('Cancel')
+  assert.equal(git('status','--porcelain'),'')
+  await open()
+  assert.equal(await surface.getByRole('checkbox',{checked:true}).count(),0)
+
+  // A file that changed after the preview is never overwritten.
+  await select()
+  write('card.css',card+'.new {}\n')
+  await click('Apply reviewed changes')
+  await dialog.getByText(/Source changed/).waitFor()
+  assert.equal(read('card.css'),card+'.new {}\n')
+  assert.equal(read('base.css'),base)
+  write('card.css',card)
+  await click('Cancel')
+
+  await open()
+  await select()
+  await click('Apply reviewed changes')
+  await dialog.getByText(/Changes verified/).waitFor()
+  const literal = read('base.css').match(/--brand: (.*);/)[1]
+  assert.ok(['#0a7','rgb(0 170 119)'].includes(literal))
+  assert.equal(read('base.css'),base.replace('#0a7','var(--brand)')+`\n:root {\n  --brand: ${literal};\n}\n`)
+  assert.equal(read('card.css'),card.replace('rgb(0 170 119)','var(--brand)'))
+  await click('Cancel')
+  await page.getByRole('button',{name:'Edit source'}).click()
+  await page.getByRole('button',{name:'Undo source changes'}).click()
+  await page.getByText('Undo verified').waitFor()
+  assert.equal(git('status','--porcelain'),'')
+})
+
+test('candidate requests cannot add names, files or uses that were not offered', {timeout:15000}, async t => {
+  const local = await launch(t)
+  local.write('a.css','.a { color: #123 }\n.b { color: #123 }\n.a, .b { gap: 8px !important }\n.c { gap: 8px !important }\nh1, h2 { font-size: 2rem; line-height: 1 }\nh3 { font-size: 2rem; line-height: 1 }\n')
+  local.write('b.module.css','.c { color: #123 }\n')
+  const {post} = await patchClient(local,() => 'red')
+  const {id,candidates,files} = await post({type:'candidates'},200)
+  assert.deepEqual(files,['a.css'])
+  assert.equal(candidates[0].uses.length,3)
+  const important = candidates.findIndex(({kind}) => kind === 'spacing')
+  assert.deepEqual(candidates[important].uses.map(use => use.editable),[false,false])
+  const type = candidates.findIndex(({kind}) => kind === 'typography')
+  assert.equal(candidates[type].value,'font-size: 2rem; line-height: 1')
+  assert.deepEqual(candidates[type].uses.map(use => [use.line,use.editable]),[[5,false],[6,false]])
+  const pick = {candidate:0,name:'--text',uses:[0,1]}
+  const extract = (change,status,request) =>
+    post({type:'extract',id,file:'a.css',picks:[{...pick,...change}],...request},status)
+  for (const change of [{name:'--ink'},{name:'--x: red; --y'},{name:'x'},{uses:[]},{uses:[0,0]},{uses:[9]},{candidate:7},{candidate:important},{candidate:type}])
+    await extract(change,409)
+  await extract({},409,{file:'../a.css'})
+  await extract({},409,{file:'b.module.css'})
+  await extract({},409,{id:'other'})
+  await extract({},409,{picks:[pick,pick]})
+  assert.equal((await extract({},200)).edits.length,3)
+  assert.deepEqual(readdirSync(local.root).sort(),['a.css','b.module.css','theme.css'])
 })

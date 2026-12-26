@@ -2,7 +2,7 @@
 // session and the workspace state. Each input line is one request and gets one
 // output line with the same id. Requests are already authenticated.
 import { createInterface } from 'node:readline'
-import type { StudioEvent, PatchRequest, InspectRequest, OrbitAction, SourceEdit, Definition } from "../../../src/studioProtocol.ts"
+import type { StudioEvent, PatchRequest, InspectRequest, OrbitAction, SourceEdit, Definition, Candidate, Candidates, CandidateUse, Pick } from "../../../src/studioProtocol.ts"
 import { spawnSync } from "node:child_process"
 import { closeSync, constants, fstatSync, openSync, readSync, readFileSync, realpathSync, statSync, ftruncateSync, writeSync } from "node:fs"
 import { createHash, randomBytes } from 'node:crypto'
@@ -238,12 +238,16 @@ function commitBatch({changes,edits,original}:Batch) {
       if (count > Math.max(baseline.get(key) ?? 0, original?.get(key) ?? 0)) throw Error('Project verification failed. Check token references and syntax.')
     }
     for (const edit of edits) {
-      if (!registry.some(d => target(d,edit) && d.range?.value === edit.after)) throw Error('Source verification failed')
+      // A replaced plain declaration is covered by the file contents below.
+      if (!edit.name.startsWith('--')) continue
+      const found = registry.some(d => target(d,edit) && (!edit.after || d.range?.value === edit.after))
+      // Undoing a new token removes its declaration.
+      if (found !== Boolean(edit.after)) throw Error('Source verification failed')
     }
     for (const change of changes) {
+      const indexed = registry.filter(d => d.source.file === change.file && d.range)
       if (!readSource(change.file).equals(change.after) ||
-          !registry.some(d => d.source.file === change.file && d.range?.revision === digest(change.after)))
-        throw Error(changed)
+          indexed.some(d => d.range!.revision !== digest(change.after))) throw Error(changed)
     }
     publish(snapshot,registry)
     return baseline
@@ -264,7 +268,139 @@ function commitBatch({changes,edits,original}:Batch) {
   }
 }
 
+type Sample = {file:string, context:string, property:string, value:unknown,
+  line?:number, column?:number, byteStart?:number, range?:{start:number,end:number}}
+type Report = {
+  styles:{kind:string, role:string, contexts:number, examples:Sample[]}[]
+  comparisons:{left:number, right:number, deltaEOK:number}[]
+  duplicates:{components:{name:string}[], frequency:number, structure:number, sharedProps:string[]}[]
+  incomplete:string[]
+}
+
+/** One value in a .css file. Typography combines several, and a token cannot carry !important. */
+function editable({file,range,value}:Sample) {
+  return Boolean(range) && file.endsWith('.css') && typeof value === 'string' && !/\/\*|[{};!]/.test(value)
+}
+
+let offer: {id:string, styles:{value:string, samples:Sample[]}[], files:Map<string,Buffer>} | undefined
+
+/** Repeated values and close colors, with the bytes that they were read from. */
+function candidates():Candidates {
+  checkRoot()
+  const result = spawnSync(cli,['analyze',root,'--suggest','--json'],{
+    env:scanEnv, encoding:'utf8', maxBuffer:64*1024*1024,
+  })
+  if (result.status !== 0) throw Error('Cannot analyze repeated values. Reindex and retry.')
+  const report:Report = JSON.parse(result.stdout)
+  const files = new Map<string,Buffer>()
+  for (const {file,range,value} of report.styles.flatMap(style => style.examples)) {
+    if (!range || !file.endsWith('.css')) continue
+    if (!files.has(file)) files.set(file,readSource(file))
+    if (typeof value === 'string' && files.get(file)!.toString('utf8',range.start,range.end) !== value) throw Error(changed)
+  }
+  const near = new Map<number,{style:number, deltaEOK:number}[]>()
+  for (const {left,right,deltaEOK} of report.comparisons) {
+    for (const [from,style] of [[left,right],[right,left]]) near.set(from,[...near.get(from) ?? [],{style,deltaEOK}])
+  }
+  for (const list of near.values()) list.sort((a,b) => a.deltaEOK-b.deltaEOK)
+  const nearest = (style:number) => near.get(style)?.[0].deltaEOK ?? Infinity
+  // One use is worth showing only beside a similar color.
+  const order = report.styles.map((_,i) => i)
+    .filter(i => report.styles[i].examples.length > 1 || near.has(i))
+    .sort((a,b) => {
+      const [x,y] = [report.styles[a],report.styles[b]]
+      const distance = nearest(a) === nearest(b) ? 0 : nearest(a)-nearest(b)
+      return y.examples.length-x.examples.length || distance || y.contexts-x.contexts
+    })
+  const position = ({file,line,column,range}:Sample) => {
+    if (!range || !files.has(file)) return {line,column}
+    const lines = files.get(file)!.toString('utf8',0,range.start).split('\n')
+    return {line:lines.length,column:lines.at(-1)!.length+1}
+  }
+  const taken = new Set(state.registry?.map(item => item.name))
+  const text = (value:unknown) => typeof value === 'string' ? value
+    : typeof value === 'object' ? Object.entries(value ?? {}).map(([key,value]) => key+': '+value).join('; ') : String(value)
+  const list = order.map((i):Candidate => {
+    const {kind,role,contexts,examples} = report.styles[i]
+    const base = '--'+(kind === 'color' ? 'color-' : '')+role.replaceAll('.','-')
+    let name = base
+    for (let n = 2; taken.has(name); n++) name = base+'-'+n
+    taken.add(name)
+    return {
+      kind,role,name,contexts,value:text(examples[0].value),
+      uses:examples.map((sample):CandidateUse => ({
+        file:sample.file,context:sample.context,property:sample.property,value:text(sample.value),
+        editable:editable(sample),...position(sample),
+      })),
+      near:(near.get(i) ?? []).map(({style,deltaEOK}) => ({candidate:order.indexOf(style),deltaEOK})),
+    }
+  })
+  offer = {
+    id:randomBytes(16).toString('hex'),files,
+    styles:order.map((i,at) => ({value:list[at].value,samples:report.styles[i].examples})),
+  }
+  // Tools can reject or rename a :root rule in a CSS module.
+  const sheets = [...files.keys()].filter(file => !file.endsWith('.module.css')).sort()
+  return {
+    id:offer.id,candidates:list,files:sheets,incomplete:report.incomplete,
+    similar:report.duplicates.map(({components,frequency,structure,sharedProps}) => ({
+      names:components.map(component => component.name),uses:frequency,structure,sharedProps,
+    })),
+  }
+}
+
+/** Draft tokens for the selected uses only. Nothing is written before apply. */
+function extract({id,file,picks}:{id:string, file:string, picks:Pick[]}) {
+  if (!offer || offer.id !== id) throw Error('Candidates expired. Load them again.')
+  if (!Array.isArray(picks) || !picks.length) throw Error('Select at least one candidate')
+  if (!offer.files.has(file) || file.endsWith('.module.css')) throw Error('Choose a listed stylesheet')
+  const names = new Set(state.registry?.map(item => item.name))
+  const seen = new Set<number>()
+  const edits:SourceEdit[] = []
+  const slots = new Map<string,{start:number, end:number, text:string}[]>([[file,[]]])
+  const definitions:string[] = []
+  for (const {candidate,name,uses} of picks) {
+    const style = offer.styles[candidate]
+    if (!style || seen.has(candidate) || !Array.isArray(uses) || !uses.length || new Set(uses).size !== uses.length)
+      throw Error('Select each candidate and use once')
+    seen.add(candidate)
+    if (typeof name !== 'string' || !/^--[\w-]+$/.test(name)) throw Error('Name tokens with -- and letters, digits, _ or -')
+    if (names.has(name)) throw Error(name+' already exists. Choose another name.')
+    names.add(name)
+    edits.push({file,name,context:':root',revision:digest(offer.files.get(file)!),before:'',after:style.value})
+    definitions.push(`  ${name}: ${style.value};`)
+    for (const use of uses) {
+      const sample = style.samples[use]
+      const source = sample && offer.files.get(sample.file)
+      if (!source || !sample.range || !editable(sample)) throw Error('Select uses that Studio can replace')
+      const text = `var(${name})`
+      if (!slots.has(sample.file)) slots.set(sample.file,[])
+      slots.get(sample.file)!.push({...sample.range,text})
+      edits.push({file:sample.file,name:sample.property,context:sample.context,revision:digest(source),
+        before:String(sample.value),after:text})
+    }
+  }
+  const changes = Array.from(slots,([path,items]) => {
+    const before = offer!.files.get(path)!
+    if (!readSource(path).equals(before)) throw Error('Source changed. Load the candidates again.')
+    const parts:Buffer[] = []
+    let from = 0
+    for (const {start,end,text} of items.sort((a,b) => a.start-b.start)) {
+      parts.push(before.subarray(from,start),Buffer.from(text))
+      from = end
+    }
+    parts.push(before.subarray(from))
+    // Append, because a rule before @import would disable the import.
+    if (path === file) parts.push(Buffer.from(`${before.length && before.at(-1) !== 10 ? '\n' : ''}\n:root {\n${definitions.join('\n')}\n}\n`))
+    return {file:path,before,after:Buffer.concat(parts)}
+  })
+  preview = {id:randomBytes(16).toString('hex'),changes,edits}
+  return {id:preview.id,edits}
+}
+
 function patch(request:PatchRequest) {
+  if (request.type === 'candidates') return candidates()
+  if (request.type === 'extract') return extract(request)
   if (request.type === 'preview' || request.type === 'rebase') return plan(request.edits,request.type === 'rebase')
   if (Object.keys(request).some(key => key !== 'type' && key !== 'id')) throw Error('Apply or undo the entire review by id')
   const batch = request.type === 'apply' ? preview : request.type === 'undo' ? undo : undefined

@@ -1,4 +1,3 @@
-import { parseSheetSource, uncached } from './incremental.mjs'
 import { template } from './templates.mjs'
 import { readWorkspaceFile } from './workspace-file.mjs'
 import { join, dirname, normalize } from 'node:path'
@@ -140,16 +139,13 @@ export function resolve(node, seen = new Set()) {
   }
 }
 
-export function modules(root, discovery, skipped, memo = uncached) {
+export function modules(root, discovery, skipped) {
   const files = new Map()
   const packages = [discovery.workspace, ...discovery.packages].filter(Boolean)
   const aliases = packages.flatMap(pkg => pkg.aliases).sort((a,b) => dirname(b.config).length - dirname(a.config).length)
   for (const file of packages.flatMap(pkg => pkg.sources)) {
     const source = readWorkspaceFile(root,file, 'utf8')
-    const { program, errors } = memo(file,source,() => {
-      const {program,errors} = parseSync(file, source, {lang: file.endsWith('.js') ? 'jsx' : undefined})
-      return {program,errors}
-    })
+    const { program, errors } = parseSync(file, source, {lang: file.endsWith('.js') ? 'jsx' : undefined})
     if (errors.length && skipped) {
       skipped.add(file)
       continue
@@ -161,7 +157,7 @@ export function modules(root, discovery, skipped, memo = uncached) {
   }
   for (const file of packages.flatMap(pkg => pkg.styleSources).filter(f => /\.(vue|svelte)$/.test(f))) {
     const source = readWorkspaceFile(root,file,'utf8')
-    const mod = parseSheetSource(memo,file,source,skipped,issues => template(file,source,issues))
+    const mod = template(file,source,skipped)
     mod.scope = Object.create(null)
     for (const element of mod.elements) if (element.name) element.name.scope = mod.scope
     mod.exports = new Map([['default', mod]])

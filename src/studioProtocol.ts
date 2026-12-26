@@ -107,6 +107,8 @@ export type OrbitAction =
 
 export type OrbitResult = {
   id:string, image:string, detail?:string, report?:AccessibilityReport, inspection?:Inspection
+  /** The inspected node was removed or replaced. */
+  selectionLost?:boolean
   /** The local server refused a connection, so the image can be out of date. */
   stopped?:boolean
   draftLost?:boolean
@@ -132,11 +134,34 @@ export type VisualCause = {
 export type SourceEdit = {
   file:string, name:string, context?:string, revision:string, before:string, after:string
 }
+export type CandidateUse = {
+  file:string, context:string, property:string, value:string, line?:number, column?:number
+  /** Only plain declarations in .css files can be replaced. */
+  editable:boolean
+}
+/** Repeated values that could share one token. */
+export type Candidate = {
+  kind:string, role:string, name:string, value:string, contexts:number, uses:CandidateUse[]
+  /** Similar colors, nearest first. They stay separate candidates. */
+  near:{candidate:number, deltaEOK:number}[]
+}
+export type Candidates = {
+  id:string
+  candidates:Candidate[]
+  /** Stylesheets that can hold the new tokens. */
+  files:string[]
+  similar:{names:string[], uses:number, structure:number, sharedProps:string[]}[]
+  incomplete:string[]
+}
+export type Pick = {candidate:number, name:string, uses:number[]}
+
 export type PatchRequest =
+  | {type:'candidates'}
+  | {type:'extract', id:string, file:string, picks:Pick[]}
   | {type:'preview' | 'rebase', edits:SourceEdit[]}
   | {type:'apply' | 'undo', id:string}
 export type Review = {id:string, edits:SourceEdit[], registry?:Definition[], index?:Omit<StudioEvent,"registry">}
-export type PatchResult = Review | {id?:string, index:StudioEvent} | {error:string, index?:StudioEvent}
+export type PatchResult = Review | Candidates | {id?:string, index:StudioEvent} | {error:string, index?:StudioEvent}
 
 export type AuditItem = {
   status:'Verified fixes'|'Suggested changes'|'Manual review'

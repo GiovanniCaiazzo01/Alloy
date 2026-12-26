@@ -1,4 +1,5 @@
 import { useLocalWorkspace } from "./useLocalWorkspace";
+import { FollowToken } from "./follow";
 import { createContext, useContext } from "react";
 import { Language, useText } from "./language";
 import {
@@ -206,6 +207,9 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
   const [impactStart, setImpactStart] = useState("");
   const [selectionSource, setSource] = useState<Definition>();
   const workspace = local?.event?.id === current.id ? local.event : undefined;
+  // Following a token from Orbit keeps its sessions until the user returns.
+  const [trail, setTrail] = useState<{ back: () => void; orbit: boolean }>();
+  if (trail && page !== "Graph") setTrail(undefined);
   const source = locate(workspace?.registry, selectionSource);
   const refs = steps(t);
   const valid = (key: string) =>
@@ -358,6 +362,12 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
     )
       open("");
   };
+  function follow(item: Definition, back: () => void) {
+    setSource(item);
+    setImpactStart(item.name);
+    setTrail({ back, orbit: page === "Orbit" });
+    navigate("Graph");
+  }
   const title =
     modal === "Add"
       ? "New " + ["scale", "role", "text style", "breakpoint"][group]
@@ -370,7 +380,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
       data-panel={panel}
       style={{ "--left": left + "px", "--right": right + "px" } as CSSProperties}
     >
-      {local?.toolbar}
+      <FollowToken value={follow}>{local?.toolbar}</FollowToken>
       {local?.editor}
       <header>
         <h1>
@@ -443,10 +453,14 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
           <SlidersHorizontal />
         </button>
       </nav>}
-      {page === "Orbit" ? <Suspense fallback={<p>Loading Orbit…</p>}>
-        <Orbit theme={t} prefix={prefix} token={local?.token} workspace={workspace} />
-      </Suspense> : page !== "Studio" && page !== "Preview" ?
-        <ProjectView source={source && workspace?.root && (source.kind === "token" ? page === "Graph" : page === "Components")
+      {(page === "Orbit" || trail?.orbit) && <Suspense fallback={<p>Loading Orbit…</p>}>
+        <FollowToken value={follow}>
+          <Orbit theme={t} prefix={prefix} token={local?.token} workspace={workspace}
+            hidden={page !== "Orbit"} back={() => navigate("Orbit")} />
+        </FollowToken>
+      </Suspense>}
+      {page === "Orbit" ? null : page !== "Studio" && page !== "Preview" ?
+        <ProjectView back={trail?.back} source={source && workspace?.root && (source.kind === "token" ? page === "Graph" : page === "Components")
           ? <SourceSelection item={source} root={workspace.root} tr={tr} /> : undefined}
           workspace={workspace} start={impactStart}
           change={node => {setImpactStart(node); setSource(undefined);}}
