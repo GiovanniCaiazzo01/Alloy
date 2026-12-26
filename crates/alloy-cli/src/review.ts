@@ -147,8 +147,9 @@ export async function compare(browser:Browser, viewport:{width:number,height:num
   const rest = remaining.reduce((count,n) => count + Number(n>0),0)
   if (rest) {
     const box = bounds(remaining,width)
+    // Antialiased glyphs can paint one pixel outside their element's box.
     const holder = Object.entries(end).filter(([,{box:[x,y,w,h]}]) =>
-      x<=box[0] && y<=box[1] && x+w>=box[0]+box[2] && y+h>=box[1]+box[3])
+      x-1<=box[0] && y-1<=box[1] && x+w+1>=box[0]+box[2] && y+h+1>=box[1]+box[3])
       .sort(([,a],[,b]) => a.box[2]*a.box[3]-b.box[2]*b.box[3])[0]
     findings.push({element:holder ? 'Pixels in '+holder[0] : 'Pixels',before:box,after:box,tokens:{},pixels:rest})
   }
