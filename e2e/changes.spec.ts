@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createServer } from "node:http";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -122,6 +122,13 @@ test("a masked clock is listed and an unstable run cannot be approved", async ({
     await page.getByRole("button",{name:/^#tile · /}).click();
     await expect(page.getByText("10, 10, 40, 40 → 80, 10, 40, 40")).toBeVisible();
     await expect(page.locator(".changeMark")).toHaveCount(2);
+    await expect(page.getByText(/^Captured with · chromium \d/)).toBeVisible();
+    await expect(page.getByText(/Not available in this browser/)).toHaveCount(0);
+    const other = JSON.parse(await readFile(moved.report,"utf8"));
+    await input.setInputFiles({name:"firefox.changes.json",mimeType:"application/json",
+      buffer:Buffer.from(JSON.stringify({...other,browser:"firefox 162.0.1",unavailable:["cause attribution"]}))});
+    await expect(page.getByText("Captured with · firefox 162.0.1")).toBeVisible();
+    await expect(page.getByText("Not available in this browser · cause attribution")).toBeVisible();
     await input.setInputFiles(unstable.report);
     await expect(page.getByText("Unstable capture")).toBeVisible();
     await expect(page.getByText(/Two visits to the same page disagreed/)).toBeVisible();

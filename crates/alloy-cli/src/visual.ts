@@ -166,8 +166,14 @@ async function capture({mode,file,directory,root,signal}:CaptureOptions) {
       handleSIGINT:false,handleSIGTERM:false,handleSIGHUP:false,
     } : {})
   } catch (error) {
-    if (!(error instanceof Error && error.message.includes("Executable doesn't exist"))) throw error
-    return {status:'missing',engine,reason:'browser executable',setup:'npx playwright install '+engine}
+    const message = error instanceof Error ? error.message : ''
+    if (message.includes("Executable doesn't exist")) {
+      return {status:'missing',engine,reason:'browser executable',setup:'npx playwright install '+engine}
+    }
+    if (message.includes('Host system is missing dependencies')) {
+      return {status:'missing',engine,reason:'system libraries',setup:'npx playwright install-deps '+engine}
+    }
+    throw error
   }
   const close = () => { void browser.close().catch(() => {}) }
   signal?.addEventListener('abort',close)
@@ -181,17 +187,17 @@ async function capture({mode,file,directory,root,signal}:CaptureOptions) {
     const baseline = join(directory,key)
     const take = () => screenshot(browser,target,settings,data,requiredCSS,root)
     const first = await take()
-    const unavailable = {status:'missing',engine,baseline,inclusion:reason,reason:'page, asset or mask unavailable'}
-    if (!first) return unavailable
+    const failed = {status:'missing',engine,baseline,inclusion:reason,reason:'page, asset or mask unavailable'}
+    if (!first) return failed
     if (first.unsupported) return {...first,engine,baseline}
     const {png,samples} = first
     await first.page.context().close()
     const repeat = await take()
-    if (!repeat) return unavailable
+    if (!repeat) return failed
     if (repeat.unsupported) return {...repeat,engine,baseline}
     const elements = JSON.stringify(samples)
     const save = async (content:object) => {
-      const text = JSON.stringify({baseline:key,reason,masked:repeat.masked,...content})
+      const text = JSON.stringify({baseline:key,browser:metadata.browser,reason,masked:repeat.masked,...content})
       const report = baseline+'.'+digest(text)+'.changes.json'
       await mkdir(directory,{recursive:true})
       await writeFile(report,text)
@@ -221,9 +227,12 @@ async function capture({mode,file,directory,root,signal}:CaptureOptions) {
     if (original.equals(png) && (!saved || elements === saved)) return {status:'passed',engine,baseline,reason}
     const result = await compare(browser,settings.viewport,original,png,
       saved ? JSON.parse(saved) : {},saved ? samples : {},signal)
-    const findings = await attribute(repeat.page,result.findings,original,png,repeat.capture)
-      .catch(() => result.findings)
-    return {status:'changed',engine,baseline,report:await save({...result,findings}),reason}
+    // Attribution reads matched rules through a protocol only Chromium offers.
+    const unavailable = engine === 'chromium' ? undefined : ['cause attribution']
+    const findings = unavailable ? result.findings
+      : await attribute(repeat.page,result.findings,original,png,repeat.capture).catch(() => result.findings)
+    return {status:'changed',engine,browser:metadata.browser,unavailable,baseline,
+      report:await save({unavailable,...result,findings}),reason}
   } finally {
     signal?.removeEventListener('abort',close)
     await browser.close()

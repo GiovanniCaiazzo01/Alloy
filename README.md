@@ -450,6 +450,11 @@ npm run --silent visual -- check fixture.json .cache/alloy/baselines
 Run both commands per `engine` (`chromium` by default, `firefox` or `webkit`).
 Each has separate baselines in the same directory. For a missing browser,
 run the returned `setup` command, such as `npx playwright install firefox`.
+If the browser is installed but Linux libraries are missing, `setup` gives
+the `install-deps` command instead. A reference recorded by another engine
+is never compared. Reports name the engine and version. In Firefox and
+WebKit they list `cause attribution` as `unavailable`, because tracing a
+change to its declaration needs Chromium.
 If any `requiredCSS` condition fails `CSS.supports()`, Alloy lists it in
 `unsupported` and stops before visiting the fixture.
 

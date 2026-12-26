@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
-import { mkdir, readFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { test } from 'node:test'
+import { firefox } from '@playwright/test'
 
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'alloy-visual-'))
@@ -177,8 +178,22 @@ test('absent engines give specific setup instructions without visiting the fixtu
   assert.equal(requests(),0)
 })
 
+test('an engine without its system libraries gives the command that installs them', {skip:process.platform !== 'linux'}, async t => {
+  const {run,dir,requests} = await fixture(t)
+  // Stand in for the browser with a program linked to a library nobody has.
+  const file = join(dir,'browsers',relative(join(firefox.executablePath(),'../../..'),firefox.executablePath()))
+  await mkdir(dirname(file),{recursive:true})
+  const program = (await readFile('/bin/true')).toString('latin1').replaceAll('libc.so.6','libq.so.6')
+  await writeFile(file,Buffer.from(program,'latin1'),{mode:0o755})
+  const result = await run('record','missing',{engine:'firefox'},{PLAYWRIGHT_BROWSERS_PATH:join(dir,'browsers')})
+  assert.equal(result.reason,'system libraries')
+  assert.equal(result.setup,'npx playwright install-deps firefox')
+  assert.equal(requests(),0)
+})
+
 test('one fixture keeps separate baselines across installed engines', async t => {
-  const {run} = await fixture(t)
+  const {run,url,change} = await fixture(t)
+  const card = {url:url+'card',masks:[]}
   const {baseline} = await run('record','recorded')
   const explicit = await run('check','passed',{engine:'chromium'})
   assert.equal(explicit.baseline,baseline)
@@ -198,6 +213,26 @@ test('one fixture keeps separate baselines across installed engines', async t =>
     const metadata = JSON.parse(await readFile(saved.baseline+'.json','utf8'))
     assert.ok(metadata.browser.startsWith(engine+' '))
     assert.equal((await run('check','passed',{engine})).baseline,saved.baseline)
+
+    // A Chromium reference under this engine's name is refused, not compared.
+    const copy = {...card,engine,environment:'copied-'+engine}
+    const chrome = await run('record','recorded',{...card,environment:'copied-'+engine})
+    const target = await run('check','missing',copy)
+    for (const part of ['.png','.json','.elements.json']) await copyFile(chrome.baseline+part,target.baseline+part)
+    assert.equal((await run('check','missing',copy)).reason,'invalid baseline')
+
+    // The same edit is reviewed against this engine's own reference.
+    await run('record','recorded',{...card,engine})
+    change()
+    const changed = await run('check','changed',{...card,engine})
+    change('red')
+    const review = JSON.parse(await readFile(changed.report,'utf8'))
+    assert.equal(review.browser,metadata.browser)
+    assert.equal(changed.browser,metadata.browser)
+    assert.deepEqual(review.unavailable,['cause attribution'])
+    const [move,paint] = review.findings
+    assert.deepEqual([move.element,move.before,move.after],['#move',[10,20,20,20],[60,20,20,20]])
+    assert.deepEqual([paint.tokens,paint.causes],[{'--accent':['red','blue']},undefined])
   }
   assert.ok(seen.size >= 2,'Install Playwright Firefox or WebKit alongside Chromium')
   assert.equal((await run('check','passed')).baseline,baseline)

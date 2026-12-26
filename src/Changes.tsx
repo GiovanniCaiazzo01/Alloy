@@ -19,6 +19,8 @@ type Finding = {
 type Report = {
   version:number;
   reason?:string;
+  browser?:string;
+  unavailable?:string[];
   unstable?:boolean;
   masked?:{selector:string;boxes:Box[]}[];
   width:number;
@@ -39,6 +41,8 @@ async function readReport(file:File) {
   const cause = (c:Cause) => ["confirmed","probable"].includes(c.confidence) && strings(c.path)
     && strings(c.ranges) && c.ranges.length === c.path.length+1;
   if ((data.reason !== undefined && typeof data.reason !== "string")
+    || (data.browser !== undefined && typeof data.browser !== "string")
+    || (data.unavailable !== undefined && !strings(data.unavailable))
     || (data.unstable !== undefined && typeof data.unstable !== "boolean")
     || (data.masked !== undefined && !(Array.isArray(data.masked) && data.masked.every(m => typeof m.selector === "string"
       && Array.isArray(m.boxes) && m.boxes.every(b => Array.isArray(b) && box(b)))))
@@ -119,6 +123,9 @@ function Review({data,id,tr}:{data:Report;id:string;tr:Translate}) {
       : <>{pending} {tr("unresolved","da verificare")}</>}</strong>
       <span>{data.width} × {data.height} · {data.pixels} {tr("changed pixels","pixel modificati")}</span></div>
     {data.reason && <p>{tr("Included because","Motivo di inclusione")} · {data.reason}</p>}
+    {data.browser && <p>{tr("Captured with","Acquisito con")} · {data.browser}</p>}
+    {data.unavailable && <p>{tr("Not available in this browser","Non disponibile in questo browser")} · {data.unavailable.map(name =>
+      name === "cause attribution" ? tr("cause attribution","attribuzione della causa") : name).join(", ")}</p>}
     {data.unstable && <p>{tr("Two visits to the same page disagreed, so nothing was compared with the baseline. Pin the data or mask the region, then run the check again.",
       "Due visite alla stessa pagina non coincidono, quindi nulla è stato confrontato con l’iniziale. Fissa i dati o maschera la regione, poi ripeti il controllo.")}</p>}
     {data.masked?.map(({selector,boxes}) => <p key={selector}>{tr("Excluded from comparison","Escluso dal confronto")} · <code>{selector}</code> · {boxes.map(b => b.join(", ")).join(" · ")}</p>)}
