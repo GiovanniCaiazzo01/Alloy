@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import select
 import socket
 import subprocess
 import sys
@@ -40,9 +41,46 @@ def post(auth, message, status=200, **extra):
         conn.close()
 
 
+def names(reply):
+    return [t["id"] for t in reply["result"]["structuredContent"]["items"]]
+
+
 def read(auth):
-    result, _ = post(auth, tokens)
-    return [t["id"] for t in result["result"]["structuredContent"]["items"]]
+    return names(post(auth, tokens)[0])
+
+
+def send(sock, auth, *messages):
+    # In order on one socket, so a cancellation follows registration.
+    frames = []
+    for message in messages:
+        body = json.dumps(dict(jsonrpc="2.0", **message))
+        headers = auth | {"Host": f"127.0.0.1:{port}", "Content-Type": "application/json",
+                          "Accept": "application/json, text/event-stream", "Content-Length": len(body)}
+        frames.append("POST /mcp HTTP/1.1\r\n" + "".join(
+            f"{key}: {value}\r\n" for key, value in headers.items()) + "\r\n" + body)
+    sock.sendall("".join(frames).encode())
+
+
+def receive(sock):
+    response = HTTPResponse(sock)
+    response.begin()
+    return json.loads(response.read())
+
+
+def delete(auth, status=204):
+    conn = HTTPConnection("127.0.0.1", port, timeout=5)
+    conn.request("DELETE", "/mcp", headers=auth)
+    assert conn.getresponse().status == status
+    conn.close()
+
+
+def stdio(root, messages):
+    # An ordinary client: no credentials, port or session.
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("ALLOY_")}
+    result = subprocess.run([sys.argv[1], "mcp", root], env=clean, capture_output=True, text=True, timeout=30,
+                            input="".join(json.dumps(dict(jsonrpc="2.0", **m)) + "\n" for m in messages))
+    assert result.returncode == 0, result.stderr
+    return {r["id"]: r for r in map(json.loads, result.stdout.splitlines())}
 
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -64,6 +102,16 @@ with tempfile.TemporaryDirectory() as tmp:
         finally:
             rejected.terminate()
     env["ALLOY_MCP_ACCESS"] = json.dumps(config)
+    # An unavailable port is reported on its own. It never affects stdio.
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        blocked = subprocess.run(command[:-1] + [str(taken.getsockname()[1])], env=env,
+                                 capture_output=True, text=True, timeout=5)
+    assert blocked.returncode != 0
+    assert blocked.stderr.startswith("Loopback is unavailable."), blocked.stderr
+    assert len(blocked.stderr.splitlines()) == 1, blocked.stderr
+    (Path(tmp) / "first/outside.css").symlink_to(Path(tmp) / "second/theme.css")
+    # The CSS verification policy applies to stdio only.
+    env["ALLOY_MCP_VERIFY"] = '{"mode":"read","file":"theme.css"}'
     with subprocess.Popen(command, env=env, stderr=subprocess.PIPE, text=True) as server:
         try:
             address = server.stderr.readline().strip()
@@ -82,23 +130,29 @@ with tempfile.TemporaryDirectory() as tmp:
                 auth["Mcp-Session-Id"] = session
                 post(auth, dict(method="notifications/initialized"), 202)
             post(a | {"Mcp-Session-Id": b["Mcp-Session-Id"]}, tokens, 404)
+            post({"Mcp-Session-Id": a["Mcp-Session-Id"]}, tokens, 401)
+            delete(a | {"Mcp-Session-Id": b["Mcp-Session-Id"]}, 404)
+            calls = [("project_summary", {}), ("design_rules", {}), ("tokens", dict(limit=1)),
+                     ("find_components", dict(query="missing")), ("impact", dict(id="--first")),
+                     ("tokens", dict(root=config[1]["root"])), ("tokens", dict(path="../second/theme.css")),
+                     ("impact", dict(id="--second"))]
+            requests = [dict(id=0, method="tools/list")] + [
+                dict(id=i, method="tools/call", params=dict(name=name, arguments=arguments))
+                for i, (name, arguments) in enumerate(calls, 1)]
+            replies = {r["id"]: r for r in (post(a, request)[0] for request in requests)}
+            assert replies == stdio(config[0]["root"], requests)
+            # Paths outside the grant and names from the other workspace are refused.
+            assert [replies[i]["error"]["code"] for i in (6, 7, 8)] == [-32602] * 3
+            assert "--second" not in json.dumps(replies)
             with ThreadPoolExecutor(2) as pool:
                 assert list(pool.map(read, clients)) == [["--first"], ["--second"]]
-                other = pool.submit(read, b)
-                # Send in order on one socket so the cancellation follows registration.
-                with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
-                    frames = []
-                    for message in [tokens, cancel]:
-                        body = json.dumps(dict(jsonrpc="2.0", **message))
-                        headers = a | {"Host": f"127.0.0.1:{port}", "Content-Type": "application/json",
-                                       "Accept": "application/json, text/event-stream", "Content-Length": len(body)}
-                        frames.append("POST /mcp HTTP/1.1\r\n" + "".join(
-                            f"{key}: {value}\r\n" for key, value in headers.items()) + "\r\n" + body)
-                    sock.sendall("".join(frames).encode())
-                    response = HTTPResponse(sock)
-                    response.begin()
-                    assert json.loads(response.read())["error"]["code"] == -32800
-                assert other.result() == ["--second"]
+            with (socket.create_connection(("127.0.0.1", port), timeout=10) as survivor,
+                  socket.create_connection(("127.0.0.1", port), timeout=10) as sock):
+                send(survivor, b, tokens)
+                send(sock, a, tokens, cancel)
+                assert receive(sock)["error"]["code"] == -32800
+                assert not select.select([survivor], [], [], 0)[0], "the requests did not overlap"
+                assert names(receive(survivor)) == ["--second"]
             (Path(tmp) / "first/theme.css").write_text(":root { --other: red; }")
             assert read(a) == ["--other"]
             assert read(b) == ["--second"]
@@ -106,11 +160,19 @@ with tempfile.TemporaryDirectory() as tmp:
             conn.request("GET", "/mcp", headers=a)
             assert conn.getresponse().status == 405
             conn.close()
-            conn.request("DELETE", "/mcp", headers=a)
-            assert conn.getresponse().status == 204
-            conn.close()
+            # Ending a session cancels its pending work and frees its place.
+            with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
+                send(sock, a, tokens)
+                post(a, dict(method="notifications/initialized"), 202)  # The request is pending by now.
+                delete(a)
+                assert receive(sock)["error"]["code"] == -32800
             post(a, tokens, 404)
             assert read(b) == ["--second"]
+            owner = dict(Authorization=a["Authorization"])
+            extra = [post(owner, init)[1] for _ in range(63)]
+            post(owner, init, 503)
+            delete(owner | {"Mcp-Session-Id": extra[0]})
+            assert post(owner, init)[1] not in extra
             # Moving another workspace into the granted path must not rebind the session.
             (Path(tmp) / "second").rename(Path(tmp) / "old")
             (Path(tmp) / "first").rename(Path(tmp) / "second")

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import test from 'node:test'
 import { chromium } from '@playwright/test'
+import { verification } from '../src/verify.mjs'
 
 const original = ':root{--ink:#123} main{color:#123}'
 const migrated = ':root{--ink:#123} main{color:var(--ink)}'
@@ -51,27 +52,80 @@ test('read cannot grant itself editing, suggestions or browser execution', t => 
   assert.equal(read(),original)
 })
 
-test('suggest previews a migration and assisted approval binds the revision and candidate', t => {
-  const {run,read} = fixture(t)
+test('suggest previews a migration and assisted approval binds the root, revision and candidate', t => {
+  const {root,run,read} = fixture(t)
   const [suggest,denied] = run({mode:'suggest',write:true},{operation:'suggest'},patch)
   assert.equal(suggest.findings[0].replacement,'var(--ink)')
   assert.equal(denied.stop,'write-denied')
   const [preview] = run({mode:'suggest'},{...patch,operation:'suggest'})
-  assert.equal(preview.approval,hash(JSON.stringify(['theme.css',patch.revision,migrated])))
+  assert.equal(preview.approval,hash(JSON.stringify([realpathSync(root),'theme.css',patch.revision,migrated])))
   const policy = {mode:'assisted',write:true,approval:preview.approval}
   assert.equal(run({...policy,write:false,execute:true},patch)[0].stop,'write-denied')
   assert.equal(run(policy,{...patch,browser:true})[0].stop,'execution-denied')
   assert.equal(run(policy,{...patch,css:migrated+' '})[0].stop,'approval-required')
   assert.equal(read(),original)
+  const copy = fixture(t)
+  assert.equal(copy.run(policy,patch)[0].stop,'approval-required')
+  assert.equal(copy.read(),original)
   const [result] = run(policy,patch)
   assert.equal(result.applied,true)
   assert.equal(result.revision,hash(migrated))
   assert.equal(read(),migrated)
   const [stale,check] = run(policy,patch,{operation:'check'})
   assert.equal(stale.stop,'stale-revision')
+  assert.deepEqual(stale.conflict,{file:'theme.css',expected:patch.revision,actual:result.revision})
   assert.equal(check.stop,null)
   assert.deepEqual(check.findings,[])
   assert.equal(check.revision,result.revision)
+})
+
+test('every mode keeps its rights and answers with a documented stop reason', t => {
+  const {run,read,write} = fixture(t)
+  const requests = [patch,{...patch,operation:'suggest'},{operation:'check',browser:true},
+    {operation:'apply'},{operation:'apply',css:migrated},{operation:'suggest',revision:patch.revision},{}]
+  const incomplete = Array(4).fill('invalid-arguments')
+  // Without an HTML fixture, permitted execution stops before Chromium starts.
+  for (const [mode,granted,withheld] of [
+    ['read',['write-denied','suggest-denied','execution-denied']],
+    ['suggest',['write-denied',null,'execution-denied']],
+    ['assisted',['approval-required',null,'fixture-required'],['write-denied',null,'execution-denied']],
+    ['autonomous',[null,null,'fixture-required'],['write-denied',null,'execution-denied']],
+    ['ci',['write-denied','suggest-denied','fixture-required'],['write-denied','suggest-denied','execution-denied']],
+  ]) {
+    for (const [grants,expected] of [[{},withheld ?? granted],[{write:true,execute:true},granted]]) {
+      write('theme.css',original)
+      const [tool,...replies] = run({mode,...grants},'list',...requests.slice(1),patch)
+      const [apply] = replies.splice(-1)
+      assert.deepEqual([apply,...replies].map(r => r.stop),[...expected,...incomplete],mode)
+      for (const {stop} of replies) assert.ok(tool.outputSchema.properties.stop.enum.includes(stop))
+      assert.equal(read(),apply.applied ? migrated : original)
+    }
+    // Neither grant implies the other.
+    write('theme.css',original)
+    const single = grant => run({mode,...grant},{operation:'check',browser:true},patch).map(r => r.stop)
+    assert.equal(single({write:true})[0],'execution-denied')
+    write('theme.css',original)
+    assert.equal(single({execute:true})[1],'write-denied')
+  }
+})
+
+test('an edit made during verification is reported and never overwritten', async t => {
+  const {root,read,write} = fixture(t)
+  const path = realpathSync(root)
+  write('alloy',`#!/bin/sh
+printf 'main{color:red}' > '${path}/theme.css'
+exec '${path}/../debug/alloy-studio' "$@"
+`)
+  chmodSync(path+'/alloy',0o755)
+  const {call} = verification({path,unchanged:() => true},path+'/alloy',
+    {mode:'autonomous',file:'theme.css',write:true})
+  const {structuredContent:report} = await call(patch,new AbortController().signal)
+  const actual = hash('main{color:red}')
+  assert.equal(report.stop,'stale-revision')
+  assert.equal(report.applied,false)
+  assert.equal(report.revision,actual)
+  assert.deepEqual(report.conflict,{file:'theme.css',expected:patch.revision,actual})
+  assert.equal(read(),'main{color:red}')
 })
 
 async function membersFixture(t) {
@@ -135,7 +189,10 @@ test('invalid CSS and unsafe targets stop before replacement, history is opt-in 
   assert.equal(failure.findings[0].rule,'invalid-css')
   assert.deepEqual(log.history,[{operation:'apply',applied:false,stop:'findings',count:1}])
   assert.equal(read(),original)
-  assert.equal(run(policy,history)[0].stop,'history-disabled')
+  const clear = {operation:'clear-history'}
+  for (const args of [history,clear]) assert.equal(run(policy,args)[0].stop,'history-disabled')
+  const [,cleared,after] = run({...policy,history:true},bad,clear,history)
+  assert.deepEqual([cleared.stop,cleared.history,after.history],[null,[],[]])
   assert.deepEqual(run({...policy,history:true},history)[0].history,[])
   symlinkSync('theme.css',root+'/link.css')
   assert.equal(run({...policy,file:'link.css'},patch)[0].stop,'verification-failed')

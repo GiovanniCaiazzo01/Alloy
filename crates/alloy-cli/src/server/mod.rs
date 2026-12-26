@@ -1,7 +1,7 @@
 //! The local Studio server. Rust owns the listener, the session and the
 //! versioned workspace snapshot. Analyzers and the browser driver run as
 //! child processes and never hold the authoritative state.
-use crate::{inspector_path, node_command, python_command, quote};
+use crate::{discover, inspector_path, node_command, quote};
 use alloy_engine::{parse_json, JsonNode as Json};
 use std::{
     collections::HashMap,
@@ -21,7 +21,7 @@ use std::{
 };
 
 mod git;
-mod hash;
+pub(crate) mod hash;
 mod http;
 mod native;
 mod process;
@@ -36,7 +36,7 @@ const EDIT_NEEDS_NODE: &str =
 const INSPECT_NEEDS_NODE: &str =
     "Inspecting pages needs Node.js 24 or newer. Install it, then try again.";
 
-fn same_file(a: &Metadata, b: &Metadata) -> bool {
+pub(crate) fn same_file(a: &Metadata, b: &Metadata) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -264,22 +264,22 @@ impl Workspace {
     }
 
     fn scan(self: &Arc<Self>, number: u64) -> Result<(Option<String>, String), String> {
-        if supported(node_command(), (24, 0)) {
+        if supported(node_command(), 24) {
             return Ok((None, self.run(number, &["analyze", "--graph"])?));
-        }
-        if !supported(python_command(), (3, 11)) {
-            return Err("Indexing needs Python 3.11 or newer. Install it, then retry.".into());
         }
         // Discovery and reading are separate steps here. Accept a result only
         // when two reads agree, so that it cannot mix versions of the files.
         let read = || {
-            let discovery = self.run(number, &["discover"])?;
-            native::snapshot(&self.root, &discovery)
+            discover::discover(&self.root, discover::Detail::Summary)
+                .and_then(|discovery| native::snapshot(&self.root, &discovery))
                 .map_err(|error| format!("Indexing failed. {error}"))
         };
         let mut found = read()?;
         self.linking(number, found.registry.clone());
         for _ in 0..2 {
+            if self.active(number).is_none() {
+                break;
+            }
             let again = read()?;
             if again == found {
                 return Ok((Some(found.registry), found.graph));
@@ -431,18 +431,15 @@ impl Workspace {
     }
 }
 
-/// Whether a tool runs and reports at least this major and minor version.
-fn supported(mut command: Command, minimum: (u32, u32)) -> bool {
+/// Whether a tool runs and reports at least this major version.
+fn supported(mut command: Command, minimum: u32) -> bool {
     let Ok(output) = command.arg("--version").stdin(Stdio::null()).output() else {
         return false;
     };
+    // Node.js prints `v24.1.0`.
     let text = String::from_utf8_lossy(&output.stdout);
-    // Node.js prints `v24.1.0` and Python prints `Python 3.11.2`.
-    let version = text
-        .trim()
-        .trim_start_matches(|c: char| !c.is_ascii_digit());
-    let mut parts = version.split('.').map_while(|part| part.parse().ok());
-    output.status.success() && (parts.next(), parts.next()) >= (Some(minimum.0), Some(minimum.1))
+    let major = text.trim().trim_start_matches('v').split('.').next();
+    output.status.success() && major.and_then(|major| major.parse::<u32>().ok()) >= Some(minimum)
 }
 
 /// Replace lone UTF-16 surrogates, which JavaScript escapes but text cannot hold.
@@ -630,11 +627,10 @@ mod tests {
             command.args(["-c", &format!("echo '{text}'")]);
             command
         };
-        assert!(supported(reports("v24.0.0"), (24, 0)));
-        assert!(!supported(reports("v18.20.1"), (24, 0)));
-        assert!(supported(reports("Python 3.11.2"), (3, 11)));
-        assert!(!supported(reports("Python 3.9.2"), (3, 11)));
-        assert!(!supported(reports(""), (24, 0)));
-        assert!(!supported(Command::new("/missing/tool"), (24, 0)));
+        assert!(supported(reports("v24.0.0"), 24));
+        assert!(supported(reports("v100.0.0"), 24));
+        assert!(!supported(reports("v18.20.1"), 24));
+        assert!(!supported(reports(""), 24));
+        assert!(!supported(Command::new("/missing/tool"), 24));
     }
 }

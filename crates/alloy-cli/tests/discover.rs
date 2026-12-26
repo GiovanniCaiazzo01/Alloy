@@ -16,10 +16,15 @@ impl Project {
     }
 
     fn scan(&self) -> String {
+        self.scan_in("")
+    }
+
+    /// Scan a folder with an empty PATH, so that no other tool can help.
+    fn scan_in(&self, folder: &str) -> String {
         let output = Command::new(env!("CARGO_BIN_EXE_alloy"))
-            .current_dir(&self.0)
+            .current_dir(self.0.join(folder))
+            .env("PATH", "")
             .arg("discover")
-            .arg(&self.0)
             .output()
             .unwrap();
         assert!(
@@ -252,4 +257,42 @@ fn style_sources_follow_discovery_ownership_and_ignores() {
         assert!(result.contains(entry), "{result}");
     }
     assert!(!result.contains("ignored.css") && !result.contains("bundle.css"));
+}
+
+#[test]
+fn root_and_package_scans_describe_the_same_files() {
+    let repo = Project::new("folders");
+    repo.write(
+        "package.json",
+        r#"{"workspaces":["packages/*"],"packageManager":"pnpm@9"}"#,
+    );
+    // npm accepts a repeated key and uses the last value.
+    repo.write(
+        "packages/ui/package.json",
+        r#"{"name":"old","name":"ui","dependencies":{"react":"18","react":"19"}}"#,
+    );
+    repo.write("packages/ui/src/index.tsx", "");
+    repo.write("packages/ui/Button.stories.tsx", "");
+    repo.write("packages/web/package.json", r#"{"name":"web"}"#);
+    repo.write("packages/web/theme.css", "");
+    let outside = Project::new("folders-outside");
+    outside.write("private.css", "");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(&repo.0, repo.0.join("packages/ui/loop")).unwrap();
+        symlink(&outside.0, repo.0.join("packages/ui/escape")).unwrap();
+    }
+    let root = repo.scan();
+    let package = repo.scan_in("packages/ui");
+    for (result, prefix) in [(&root, "packages/ui/"), (&package, "")] {
+        for file in ["src/index.tsx", "Button.stories.tsx"] {
+            assert!(result.contains(&format!("\"{prefix}{file}\"")), "{result}");
+        }
+        assert!(result.contains("\"name\": \"ui\""), "{result}");
+        assert_eq!(result.matches("\"react\"").count(), 1, "{result}");
+        assert!(!result.contains("private"), "{result}");
+    }
+    assert!(root.contains("\"pnpm\"") && root.contains("\"packages/web/theme.css\""));
+    assert!(!package.contains("web"), "{package}");
 }

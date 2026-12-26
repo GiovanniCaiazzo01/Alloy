@@ -36,7 +36,7 @@ Every operation accepts a `source` string. Select an operation with `op`.
 
 | Operation | Additional fields | Purpose |
 | --- | --- | --- |
-| `compile` | `format` of `css`, `tailwind` or `json` | Generate an artifact |
+| `compile` | `format` of `css`, `tailwind`, `tailwind-v3` or `json` | Generate an artifact |
 | `import` | None | Validate and compact a document |
 | `resolve` | `path`, optional `context` and `viewportPx` | Follow a [reference](/concepts/#tokens-and-aliases) |
 | `merge` | `patch` string | Update a portable document |

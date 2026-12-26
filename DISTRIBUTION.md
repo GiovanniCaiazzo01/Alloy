@@ -66,15 +66,15 @@ unverified. The binaries are unsigned, so expect a warning on a downloaded copy.
 
 ### What each installation needs
 
-| Installation | Rust | Node.js | Python |
-| --- | --- | --- | --- |
-| Archive | No | Included | Included |
-| npm or `npx` | No | 24+ on PATH for the launcher | Included |
-| Cargo | 1.85+ to build | 24+ on PATH, or [CSS tokens only](README.md#open-a-project-without-nodejs) | 3.11+ on PATH |
+| Installation | Rust | Node.js |
+| --- | --- | --- |
+| Archive | No | Included |
+| npm or `npx` | No | 24+ on PATH for the launcher |
+| Cargo | 1.85+ to build | 24+ on PATH, or [CSS tokens only](README.md#open-a-project-without-nodejs) |
 
 If Node.js is missing, the npm launcher does not start. A Cargo installation
-opens Studio without Node.js or Python, but it needs Python to index a
-project. It also needs this checkout and its `node_modules` to stay in place.
+opens Studio and indexes CSS tokens without Node.js. The full analysis needs
+Node.js, this checkout and its `node_modules`.
 
 ### Clean install evidence for Linux x86_64
 
@@ -86,9 +86,9 @@ project. It also needs this checkout and its `node_modules` to stay in place.
 | Arch Linux | The operator built `alloy-studio-bin` 1.0.0-1 with `makepkg` on base-devel. Installation with `pacman`, indexing as a non-owner and uninstall passed. |
 
 The operator used separate clean, offline microVMs for the package managers.
-On Ubuntu with glibc 2.35 the Homebrew install correctly failed the bundled
-Python check. Use a matching glibc system. A successful launcher help
-command alone does not establish interpreter compatibility.
+Those runs included a bundled Python, which candidates no longer contain.
+On Ubuntu with glibc 2.35 the Homebrew install correctly failed its check.
+The formula now checks the bundled Node.js instead, and has not been rerun.
 
 ### Redistribution rights
 
@@ -99,24 +99,21 @@ any distribution. Registry lookups and passing local tests grant no rights.
 
 ### Required macOS and Windows tools
 
-Use the Rust, Node.js and npm versions below. On macOS, use a standalone
-CPython, such as one installed by `uv python install 3.13`. The builder refuses
-a Homebrew or framework interpreter, because it would not run elsewhere. On
-Windows, use the python.org build, the MSVC Rust toolchain and run
-`python scripts\candidate.py`.
+Use the Rust, Node.js and npm versions below. The builder itself
+needs Python 3.11+, which it does not include in the candidate. On Windows, use
+the MSVC Rust toolchain and run `python scripts\candidate.py`.
 
 ### Required Linux checks
 
-Use glibc Linux x86_64 with ldd. Use matching native Node, Python and Rust.
+Use glibc Linux x86_64 with ldd. Use matching native Node and Rust.
 The builder selects the locked Oxc binding for the host. Run
 `python3 scripts/candidate.py --targets` to list the supported bindings.
 
 Use Rust 1.85+ with rustfmt, Clippy and the wasm32-unknown-unknown target,
 standalone Node 24+ (Node 24 for [CI parity](CONTRIBUTING.md#reproduce-studio-checks)),
-npm with a populated cache for that platform, tar, shasum and CPython 3.11+
-outside a virtual environment. Use trusted clean toolchains because the
-builder includes their runtime files. Node.js and Python must come with their
-license files, or the builder stops. Full checks require matching
+npm with a populated cache for that platform, tar, shasum and Python 3.11+
+for the builder. Use trusted clean toolchains because the builder includes the
+Node.js runtime. Node.js must come with its license file, or the builder stops. Full checks require matching
 [Chromium](#optional-chromium-setup) already installed. From the repository
 root, run all steps and stop on the first failure.
 
@@ -179,9 +176,9 @@ tar -xzf alloy-studio-1.0.0-win32-x64.tar.gz
 .\alloy-studio-1.0.0-win32-x64\alloy-studio.exe studio C:\path\to\project
 ```
 
-The archive includes Node, Python, the parser and the editor. Neither
+The archive includes Node, the parser and the editor. Neither
 package needs Rust. On Linux match the builder’s glibc and system library versions.
-The tested Python library alone requires glibc 2.38 or newer. The Linux Homebrew formula checks the bundled interpreter before linking Studio.
+The Linux Homebrew formula checks the bundled Node.js before linking Studio.
 
 To run the verified Linux binary in a dedicated window, use the optional
 launcher from the source checkout. It needs Python 3, PyGObject, GTK 3 and

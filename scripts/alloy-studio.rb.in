@@ -12,9 +12,9 @@ class AlloyStudio < Formula
   def install
     libexec.install Dir["*"]
     if OS.linux?
-      # A successful Rust --help does not exercise the bundled Python ABI.
+      # A successful Rust --help does not exercise the bundled Node.js ABI.
       system "env", "LD_LIBRARY_PATH=#{{libexec}}/runtime/lib",
-             libexec/"runtime/bin/python3", "-c", "import json, pathlib"
+             libexec/"runtime/bin/node", "--version"
     end
     bin.install_symlink libexec/"alloy-studio"
   end

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { cpSync, mkdtempSync, watch, readFileSync, renameSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
 import { basename, resolve, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from '@playwright/test'
@@ -1100,12 +1101,10 @@ test('keyboard source journey traces, previews, verifies and undoes after reopen
   assert.equal(read(),css)
 })
 
-// Leave only Python on PATH, so that nothing can start Node.js.
+// Leave PATH empty, so that nothing can start Node.js.
 function withoutNode(t) {
   const bin = mkdtempSync(resolve('target/bin-'))
   t.after(() => rmSync(bin,{recursive:true,force:true}))
-  const python = execFileSync('python3',['-c','import sys; print(sys.executable)'],{encoding:'utf8'}).trim()
-  symlinkSync(python,join(bin,'python3'))
   return {...process.env,PATH:bin}
 }
 
@@ -1445,4 +1444,223 @@ test('files saved during a scan never produce a mixed index', {timeout:30000}, a
   assert.equal(result.status,'error')
   assert.equal(result.error,'Files kept changing during indexing. Retry when edits settle.')
   assert.equal(result.snapshot,undefined)
+})
+
+test('a failed second write restores both files and leaves document history alone', {timeout:30000}, async t => {
+  // Let the second file fill the disk after half of its bytes. Only the edit
+  // helper calls writeSync on a file, and rollback has to work afterwards.
+  const dir = mkdtempSync(resolve('target/fault-'))
+  t.after(() => rmSync(dir,{recursive:true,force:true}))
+  const armed = join(dir,'armed')
+  const preload = join(dir,'fault.mjs')
+  writeFileSync(armed,'')
+  writeFileSync(preload,`import fs from 'node:fs'
+import {syncBuiltinESMExports} from 'node:module'
+const write = fs.writeSync
+let calls = 0
+fs.writeSync = (fd,data,offset,length,position) => {
+  if (!fs.existsSync(${JSON.stringify(armed)})) return write(fd,data,offset,length,position)
+  calls++
+  if (calls === 2) return write(fd,data,offset,length >> 1,position)
+  if (calls === 3) {
+    fs.unlinkSync(${JSON.stringify(armed)})
+    throw Object.assign(Error('ENOSPC: no space left on device'),{code:'ENOSPC'})
+  }
+  return write(fd,data,offset,length,position)
+}
+syncBuiltinESMExports()
+`)
+  const env = {...process.env,NODE_OPTIONS:'--import='+pathToFileURL(preload).href}
+  const {url,root,request,write} = await launch(t,{project:'examples/shop',env})
+  const brand = '\ufeff/* café */\r\n:root {\t--gap :  /* keep */ 4px ;  }\r\n\r\n'
+  write('app/brand.css',brand)
+  const read = file => readFileSync(join(root,file))
+  const files = ['app/brand.css','app/theme.css']
+  const before = files.map(read)
+  const unchanged = () => assert.deepEqual(files.map(read),before)
+
+  const page = await studioPage(t)
+  page.setDefaultTimeout(5000)
+  await page.route('https://**', route => route.abort())
+  await page.goto(url.href)
+  await page.getByText(/nodes indexed/).waitFor()
+  const click = name => page.getByRole('button',{name,exact:true}).click()
+  const hex = page.getByLabel('HEX',{exact:true})
+  await click('primary.500')
+  await hex.fill('#123456')
+  await hex.press('Enter')
+
+  await click('Edit source')
+  await page.getByLabel('--gap in app/brand.css').fill('12px')
+  await page.getByLabel('--color-primary-500 in app/theme.css').fill('#b91c1c')
+  await click('Preview changes')
+  await click('Apply reviewed changes')
+  await page.getByText(/ENOSPC/).waitFor()
+  assert.throws(() => readFileSync(armed),{code:'ENOENT'})
+  unchanged()
+
+  // Changing only the second file refuses the whole batch.
+  await click('Preview changes')
+  await page.getByText('+ #b91c1c',{exact:true}).waitFor()
+  const external = Buffer.concat([before[1],Buffer.from('/* external */\n')])
+  write('app/theme.css',external)
+  await click('Apply reviewed changes')
+  await page.getByText(/Source changed/).waitFor()
+  assert.deepEqual(files.map(read),[before[0],external])
+
+  await click('Rebase draft')
+  await click('Apply reviewed changes')
+  await page.getByText('Changes verified').waitFor()
+  assert.equal(read(files[0]).toString(),brand.replace('4px','12px'))
+  assert.equal(read(files[1]).toString(),external.toString().replace('#2563eb','#b91c1c'))
+
+  // Both routes that use the token resolve the new color. The other one does not.
+  const routes = {'/':'app/page.tsx','/checkout':'app/checkout/page.tsx','/about':'app/about/page.tsx'}
+  const sample = await studioPage(t)
+  const colors = async () => {
+    const elements = Object.values(routes).map(file => {
+      const [,property,value] = read(file).toString().match(/\{\{ (\w+): "(.*?)" \}\}/)
+      return `<p style="${property}:${value}">x</p>`
+    })
+    await sample.setContent(`<style>${read(files[1])}</style>`+elements.join(''))
+    const found = await sample.locator('p').evaluateAll(all => all.map(el =>
+      el.style.background ? getComputedStyle(el).backgroundColor : getComputedStyle(el).color))
+    return Object.fromEntries(Object.keys(routes).map((route,i) => [route,found[i]]))
+  }
+  const inspect = async (token,color) => {
+    const event = await (await request()).json()
+    assert.equal(event.status,'ready')
+    assert.equal(event.registry.find(item => item.name === '--color-primary-500').range.value,token)
+    const query = execFileSync(cli,['analyze',root,'--forward','--color-primary-500'],{encoding:'utf8'})
+    const {consumers} = JSON.parse(query)
+    assert.deepEqual(consumers.filter(node => node.startsWith('route:')).sort(),['route:/','route:/checkout'])
+    assert.deepEqual(await colors(),{'/':color,'/checkout':color,'/about':'rgb(51, 65, 85)'})
+  }
+  await inspect('#b91c1c','rgb(185, 28, 28)')
+  await click('Undo source changes')
+  await page.getByText('Undo verified').waitFor()
+  assert.deepEqual(files.map(read),[before[0],external])
+  await inspect('#2563eb','rgb(37, 99, 235)')
+
+  // Source undo left the theme draft alone, and theme undo leaves the source alone.
+  await page.getByRole('dialog',{name:'Edit CSS source'}).getByRole('button',{name:'Close'}).click()
+  assert.equal((await hex.inputValue()).toLowerCase(),'#123456')
+  await page.keyboard.press('Control+z')
+  await page.waitForFunction(() => document.querySelector('[aria-label="HEX"]')?.value.toLowerCase() !== '#123456')
+  assert.deepEqual(files.map(read),[before[0],external])
+})
+
+test('a source selection survives indexing, layouts and a revision conflict', {timeout:30000}, async t => {
+  const {env,pause,resume} = pausedNode(t)
+  const {url,root,request,write} = await launch(t,{env})
+  const css = ':root { --ink: blue; --label: var(--ink) }\n'
+  write('theme.css',css)
+  pause()
+  const page = await studioPage(t)
+  page.setDefaultTimeout(5000)
+  await page.route('https://**', route => route.abort())
+  // Record the editor link instead of handing it to the operating system.
+  await page.addInitScript(() => addEventListener('click',e => {
+    const link = e.target.closest?.('a[href^="vscode:"]')
+    if (link) { e.preventDefault(); window.editorLink = link.href }
+  }))
+  await page.goto(url.href)
+  await until(request,'linking')
+  const toolbar = page.getByRole('region',{name:'Local workspace'}).first()
+  const search = page.getByRole('combobox',{name:/Search commands/})
+  const focused = locator => locator.evaluate(el => el === document.activeElement)
+  // Colemak has K where QWERTY has N, so only the reported key identifies it.
+  const press = (key,code,shiftKey = false) => page.evaluate(init =>
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown',init)),
+  {key,code,ctrlKey:true,shiftKey,bubbles:true,cancelable:true})
+  const opener = page.getByRole('button',{name:'Graph',exact:true})
+  await opener.focus()
+  await press('e','KeyK')
+  assert.equal(await search.count(),0)
+  // Without any new frame, the search field must already have focus.
+  await page.evaluate(() => {
+    window.frames_ = window.requestAnimationFrame
+    window.requestAnimationFrame = () => 0
+  })
+  await press('k','KeyN')
+  await search.waitFor()
+  assert.ok(await focused(search))
+  await page.evaluate(() => { window.requestAnimationFrame = window.frames_ })
+  await page.keyboard.press('Escape')
+  await search.waitFor({state:'detached'})
+  // The palette returns focus one frame after it closes.
+  const returned = () => page.waitForFunction(() => document.activeElement?.textContent.includes('Graph'))
+  await returned()
+
+  // Open a partial result, and check that its position names the declaration.
+  await press('k','KeyN')
+  await search.fill('--label')
+  await search.press('Enter')
+  const selected = page.getByRole('region',{name:'Selected source'})
+  // The first index has no graph yet, but the selected source is already usable.
+  const {registry} = await (await request()).json()
+  const label = registry.find(item => item.name === '--label')
+  const bytes = readFileSync(join(root,'theme.css'))
+  assert.equal(bytes.toString('utf8',label.range.start,label.range.end).trim(),'var(--ink)')
+  assert.equal(css.slice(label.source.column-1).startsWith('--label'),true)
+  await selected.getByText('theme.css:1:22',{exact:true}).waitFor()
+  const link = selected.getByRole('link',{name:'Open in VS Code'})
+  await returned()
+  await link.focus()
+  await page.keyboard.press('Enter')
+  await selected.getByText(/If nothing opened, install VS Code/).waitFor()
+  assert.equal(await page.evaluate(() => window.editorLink),'vscode://file'+encodeURI(root)+'/theme.css:1:22')
+  assert.ok(await focused(link))
+
+  // Cancel and retry from the keyboard without moving focus.
+  const scan = toolbar.getByRole('button',{name:/^(Cancel indexing|Reindex)$/})
+  await scan.focus()
+  await page.keyboard.press('Enter')
+  await toolbar.getByText(/Indexing cancelled/).waitFor()
+  assert.ok(await focused(scan))
+  resume()
+  await page.keyboard.press('Enter')
+  await toolbar.getByText(/nodes indexed/).waitFor()
+  assert.ok(await focused(scan))
+
+  // New rows arriving above it must not change the highlighted result.
+  await page.keyboard.press('Control+k')
+  await search.fill('theme.css')
+  const active = page.locator('[role=option][aria-selected=true]')
+  while (!(await active.innerText()).startsWith('--label')) await search.press('ArrowDown')
+  write('theme.css',':root { --before: red; --ink: blue; --label: var(--ink) }\n')
+  await request({type:'index'})
+  await page.locator('.results').getByRole('option',{name:/--before/}).waitFor()
+  assert.match(await active.innerText(),/^--label/)
+  assert.ok(await focused(search))
+
+  // Remap the shortcut. The old one stops working.
+  await page.locator('.shortcut select').selectOption('Shift+J')
+  await page.keyboard.press('Escape')
+  await search.waitFor({state:'detached'})
+  await page.keyboard.press('Control+k')
+  assert.equal(await search.count(),0)
+  await press('J','KeyY',true)
+  await search.fill('--label')
+  await search.press('Enter')
+
+  // Another editor moves the declaration after the review.
+  await until(request,'ready')
+  const button = name => page.getByRole('button',{name,exact:true})
+  await button('Edit source').click()
+  await page.getByLabel('--label in theme.css').fill('green')
+  await button('Preview changes').click()
+  await button('Apply reviewed changes').waitFor()
+  const external = '/* moved */\n:root { --before: red; --ink: blue;\n  --label: var(--ink) }\n'
+  write('theme.css',external)
+  await button('Apply reviewed changes').click()
+  const editor = page.getByRole('dialog',{name:'Edit CSS source'})
+  await editor.getByText(/changed/i).first().waitFor()
+  assert.equal(readFileSync(join(root,'theme.css'),'utf8'),external)
+  await button('Rebase draft').click()
+  await button('Apply reviewed changes').click()
+  await editor.getByText('Changes verified').waitFor()
+  await editor.getByRole('button',{name:'Close'}).click()
+  assert.equal(readFileSync(join(root,'theme.css'),'utf8'),external.replace('var(--ink)','green'))
+  await selected.getByText('theme.css:3:3',{exact:true}).waitFor()
 })
