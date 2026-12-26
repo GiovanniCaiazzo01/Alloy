@@ -23,11 +23,13 @@ async function fixture(t) {
       </style><div id=tile></div>
         ${dynamic ? '<script>document.getElementById("tile").style.background = "var(--" + "accent)"</script>' : ''}`)
     }
-    if (req.url === '/card') return res.writeHead(200,{'Content-Type':'text/html'}).end(`<style>
+    if (req.url.startsWith('/card')) return res.writeHead(200,{'Content-Type':'text/html'}).end(`<style>
       :root {--accent:${color}} div {position:absolute;top:20px;width:20px;height:20px}
       #move {left:${color === 'blue' ? 60 : 10}px;background:black}
       #paint {left:120px;background:var(--accent)}
-    </style><div id=move></div><div id=paint></div>`)
+      #clock {left:200px;width:120px}
+    </style><div id=move></div><div id=paint></div>
+    ${req.url.endsWith('clock') ? '<div id=clock></div><script>clock.textContent = performance.now()</script>' : ''}`)
     if (req.url === '/data') return res.end(JSON.stringify(++requests))
     if (req.url === '/font') {
       if (color === 'broken') return res.writeHead(404).end()
@@ -95,10 +97,29 @@ test('repeat a masked clock with delayed font and detect a stable change', async
   assert.deepEqual(await readFile(baseline+'.png'),png)
 })
 
-test('unmasked changing data prevents recording a baseline', async t => {
+test('unmasked changing data prevents recording and names the region that moved', async t => {
   const {run} = await fixture(t)
-  const {baseline} = await run('record','unstable',{masks:[]})
+  const {baseline,reason,elements,report} = await run('record','unstable',{masks:[]})
   await assert.rejects(readFile(baseline+'.png'),{code:'ENOENT'})
+  assert.equal(reason,'two visits disagree')
+  assert.deepEqual(elements,['Pixels in body > aside:nth-child(3)'])
+  const review = JSON.parse(await readFile(report,'utf8'))
+  assert.equal(review.unstable,true)
+  const [x,y,width,height] = review.findings[0].before
+  assert.ok(x >= 8 && y > 30 && x+width <= 168 && height < 40,JSON.stringify(review.findings))
+})
+
+test('a report lists the masked clock and the bounds of an unmasked move', async t => {
+  const {run,change,url} = await fixture(t)
+  const options = {url:url+'card?clock',masks:['#clock']}
+  await run('record','recorded',options)
+  await run('check','passed',options)
+  change()
+  const {report} = await run('check','changed',options)
+  const review = JSON.parse(await readFile(report,'utf8'))
+  assert.deepEqual(review.masked,[{selector:'#clock',boxes:[[200,20,120,20]]}])
+  assert.deepEqual(review.findings.map(f => f.element),['#move','#paint'])
+  assert.deepEqual([review.findings[0].before,review.findings[0].after],[[10,20,20,20],[60,20,20,20]])
 })
 
 test('environment, theme and viewport changes need separate baselines and both artifacts', async t => {

@@ -16,14 +16,14 @@ function launch(command,args,options) {
   return {child,done}
 }
 
-async function fixture(t,colors=['red','blue']) {
+async function fixture(t,colors=['red','blue'],extra='') {
   const dir = await mkdtemp(join(tmpdir(),'alloy-ref-test-'))
   t.after(() => rm(dir,{recursive:true,force:true}))
   const git = (...args) => execFileSync('git',args,{cwd:dir,encoding:'utf8'})
   git('init','-q')
   const page = join(dir,'private.html')
   for (const color of colors) {
-    await writeFile(page,'<link rel="stylesheet" href="/style.css"><main>Private customer</main>')
+    await writeFile(page,'<link rel="stylesheet" href="/style.css"><main>Private customer</main>'+extra)
     await writeFile(join(dir,'style.css'),'body {--shade:'+color+';background:var(--shade)} main {background:var(--shade)}')
     git('add','.')
     git('-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm',color)
@@ -72,6 +72,25 @@ test('compare committed assets offline and leave staged and dirty files intact',
     return [img.naturalWidth,...ctx.getImageData(0,0,1,1).data]
   })).then(rows => rows.slice(0,2)),[[200,255,0,0,255],[200,0,0,255,255]])
   assert.equal(await page.locator('img').nth(2).evaluate(img => img.naturalWidth),200)
+  await rm(report)
+  unchanged()
+})
+
+test('offline report names masked regions and explains an unstable revision',async t => {
+  const {dir,start,report,unchanged} = await fixture(t,['red','blue'],
+    '<b id="clock"></b><script>clock.textContent = performance.now()</script>')
+  const settings = {url:'http://localhost/private.html',environment:'private',viewport:{width:200,height:100}}
+  const result = await start('--allow-project-code').done
+  assert.equal(result.code,1,result.stderr)
+  assert.equal(JSON.parse(result.stdout).status,'unstable')
+  assert.doesNotMatch(result.stdout,/private|clock/i)
+  const unstable = await readFile(report,'utf8')
+  assert.match(unstable,/Two visits to the same revision disagreed/)
+  assert.match(unstable,/Pixels in #clock/)
+  await rm(report)
+  await writeFile(join(dir,'fixture.json'),JSON.stringify({...settings,masks:['#clock']}))
+  assert.equal(JSON.parse((await start('--allow-project-code').done).stdout).status,'changed')
+  assert.match(await readFile(report,'utf8'),/Excluded regions[^]*<code>#clock<\/code> · \d/)
   await rm(report)
   unchanged()
 })
