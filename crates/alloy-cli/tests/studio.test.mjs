@@ -1402,8 +1402,15 @@ test('a source selection survives indexing, layouts and a revision conflict', {t
   await opener.focus()
   await press('e','KeyK')
   assert.equal(await search.count(),0)
+  // Without any new frame, the search field must already have focus.
+  await page.evaluate(() => {
+    window.frames_ = window.requestAnimationFrame
+    window.requestAnimationFrame = () => 0
+  })
   await press('k','KeyN')
   await search.waitFor()
+  assert.ok(await focused(search))
+  await page.evaluate(() => { window.requestAnimationFrame = window.frames_ })
   await page.keyboard.press('Escape')
   await search.waitFor({state:'detached'})
   // The palette returns focus one frame after it closes.

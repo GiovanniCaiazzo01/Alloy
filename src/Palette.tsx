@@ -92,10 +92,9 @@ function Results({ tokens, registry, activity, navigate, pick, choose, tr, close
   const [position, setPosition] = useState(0);
   const [chosen, setChosen] = useState("");
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => input.current?.focus());
-    return () => cancelAnimationFrame(frame);
-  }, []);
+  // The dialog focuses this field as it opens, so no typed key is lost. React's
+  // autoFocus runs too early and does not set the attribute.
+  useLayoutEffect(() => input.current?.setAttribute("autofocus", ""), []);
   const component = tr("Component","Componente");
   const labels = ["Panoramica","Studio","Componenti","Grafo","Anteprima","Verifica","Modifiche"];
   // Indexing can insert, remove or move definitions. Identify each row without
