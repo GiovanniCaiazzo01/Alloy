@@ -1580,6 +1580,10 @@ test('a source selection survives indexing, layouts and a revision conflict', {t
   // Open a partial result, and check that its position names the declaration.
   await press('k','KeyN')
   await search.fill('--label')
+  await page.evaluate(() => {
+    window.held = []
+    window.requestAnimationFrame = frame => window.held.push(frame)
+  })
   await search.press('Enter')
   const selected = page.getByRole('region',{name:'Selected source'})
   // The first index has no graph yet, but the selected source is already usable.
@@ -1590,8 +1594,14 @@ test('a source selection survives indexing, layouts and a revision conflict', {t
   assert.equal(css.slice(label.source.column-1).startsWith('--label'),true)
   await selected.getByText('theme.css:1:22',{exact:true}).waitFor()
   const link = selected.getByRole('link',{name:'Open in VS Code'})
-  await returned()
+  // Focus that moves on before the next frame must stay there.
+  await search.waitFor({state:'detached'})
   await link.focus()
+  await page.evaluate(() => {
+    window.requestAnimationFrame = window.frames_
+    for (const frame of window.held) frame(performance.now())
+  })
+  assert.ok(await focused(link))
   await page.keyboard.press('Enter')
   await selected.getByText(/If nothing opened, install VS Code/).waitFor()
   assert.equal(await page.evaluate(() => window.editorLink),'vscode://file'+encodeURI(root)+'/theme.css:1:22')

@@ -662,6 +662,9 @@ clipped to sRGB, warns when an end reverses the order from light to dark and sto
 one undo step. A **Contrast lock** holds one step to a minimum ratio and
 explains when the scale cannot reach it. Saved nine-step scales open unchanged
 and gain 50 and 950 only when you generate shades.
+In **Import**, open **Inspect resolved tokens** to read a DTCG file for one brand,
+mode or other context without importing it. Broken tokens show the reason and
+line, and the rest keep their values. Try [two brands](examples/brands/tokens.json).
 Use Up and Down on numeric fields, Shift for steps of ten and Alt for tenths.
 Under **Responsive sizes**, set optional minimum-width overrides. For example,
 `"sizes": {"md": "20px"}` on a typography token uses the theme’s md breakpoint.
@@ -708,6 +711,10 @@ filesystem or network. Project scanning stays in the native CLI.
   `tokenType` and resolved JSON text in `content`. For resolver manifests
   pass a `context` such as `{ mode: 'dark' }`. Expressions use `viewportPx`
   (default 1280).
+- `run({ op: 'inspect', source, context })` returns the context axes and
+  every DTCG token as JSON text in `content`, with its authored and resolved
+  value, extensions and where its type comes from. A token that fails has a
+  `message` and an `at` span instead of a value.
 - `run({ op: 'merge', source, patch })` applies a JSON patch string or
   portable document to a portable source. Patch errors use source index 1.
 - `run({ op: 'palette', source: JSON.stringify('#336699'), hue: 15, chroma: 0.04 })`
@@ -739,7 +746,7 @@ if (!result.ok) {
 
 Run `npm run test:library` with matching Playwright Chromium installed to
 compare valid and invalid requests across native Rust, Node and offline Chromium.
-Compilations also run through the `alloy` binary, which must give the same output,
+It then runs the [stylesheet checks](#compile-tokens). Compilations also run through the `alloy` binary, which must give the same output,
 warnings, messages and source ranges.
 
 ### Compile tokens
@@ -822,8 +829,10 @@ gradient in the default CSS direction.
 Stylesheets retain supported aliases as `var()` references. Warnings
 identify flattened component pointers, Tailwind breakpoint references
 (media queries need literal widths), default resolver context selection
-and expressions evaluated at a fixed 1280px viewport. Use JSON to keep
-the authored calculations and alternative contexts.
+and expressions evaluated at a fixed 1280px viewport. They also list tokens
+whose `$description`, `$deprecated` or `$extensions` is left out. Use JSON to keep
+the authored calculations, alternative contexts and metadata.
+Negative font sizes and line heights fail because browsers discard them.
 
 Run `node crates/alloy-cli/tests/build.mjs` with the project dependencies
 and matching Playwright Chromium installed to compare repeated builds,
