@@ -26,7 +26,7 @@ function compare(theme, patch) {
     lines.push(JSON.stringify(patch));
     expected = parse(lines[1], expected, true);
   }
-  const output = execFileSync("cargo", ["run", "--quiet", "--frozen", "-p", "alloy-engine", "--example", "roundtrip"], {
+  const output = execFileSync("cargo", ["run", "--quiet", "--locked", "-p", "alloy-engine", "--example", "roundtrip"], {
     input: lines.join("\n"),
     encoding: "utf8",
   });

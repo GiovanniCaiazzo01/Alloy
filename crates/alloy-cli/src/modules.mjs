@@ -171,7 +171,3 @@ export function modules(root, discovery, skipped, memo = uncached) {
   for (const mod of files.values()) link(mod, files, aliases)
   return files
 }
-
-export function elements(root, discovery) {
-  return Array.from(modules(root, discovery).values()).flatMap(mod => mod.elements)
-}
