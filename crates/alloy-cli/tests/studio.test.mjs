@@ -915,6 +915,58 @@ test('Orbit verifies a reviewed token draft across components and retains missin
   assert.ok(rows.some(row => row.target === '#removed' && row.status === 'Manual review' && row.coverage === 'Missing'))
 })
 
+test('Orbit keeps the second button open and never verifies a replaced element', async t => {
+  const run = await localPreview(t,`<style>:root { --first:#aaaaaa } body { margin:0; background:white }
+      button { background:white; color:#aaaaaa } #first { color:var(--first) }</style>
+    <div id="swap" style="height:40px">Swap</div>
+    <button id="first">Buy</button><button id="second">Buy</button><button id="empty"></button>
+    <script>document.querySelector('#swap').onclick=()=>{
+      const next=document.createElement('button')
+      next.id='second'; next.textContent='Buy'; next.style.color='black'
+      document.querySelector('#second').replaceWith(next)
+      document.querySelector('#empty').textContent='x'
+    }</script>`)
+  const scan = async () => (await run('accessibility')).report.impact
+  const find = (rows,rule,target) => rows.filter(row => row.rule === rule && row.target === target)
+    .map(row => [row.status,row.change,row.coverage])
+  const naming = (await scan()).find(row => row.rule === 'button-name')
+  assert.equal(naming.status,'Manual review')
+  assert.match(naming.help,/Choose the text yourself/)
+  await run('draft',{name:'--first',value:'#111111'})
+  let rows = await scan()
+  assert.deepEqual(find(rows,'color-contrast','#first'),[['Verified fixes','Existing','Checked']])
+  assert.deepEqual(find(rows,'color-contrast','#second'),[['Suggested changes','Existing','Checked']])
+  await run('click',{x:10,y:10})
+  rows = await scan()
+  assert.deepEqual(find(rows,'color-contrast','#second'),[['Manual review','Existing','Missing']])
+  const named = rows.find(row => row.rule === 'button-name')
+  assert.equal(named.status,'Manual review')
+  assert.match(named.help,/Confirm that it describes/)
+})
+
+test('Orbit keeps earlier findings open after navigation', async t => {
+  const run = await localPreview(t,`<style>:root { --ink:#aaaaaa } body { margin:0; background:white; color:var(--ink) }</style>
+    <div id="route" style="height:40px">Route</div><a href="/next" style="display:block;height:40px;color:black">Next</a><p id="note">Note</p>
+    <script>document.querySelector('#route').onclick=()=>{
+      history.pushState(null,'','/dark'); document.body.style.background='black'
+    }</script>`)
+  const note = async () => {
+    const result = await run('accessibility')
+    return {...result,rows:result.report.impact.filter(row => row.rule === 'color-contrast' && row.target === '#note')
+      .map(row => [row.status,row.coverage])}
+  }
+  assert.deepEqual((await note()).rows,[['Suggested changes','Checked']])
+  await run('click',{x:10,y:10})
+  assert.deepEqual((await note()).rows,[['Manual review','Missing']])
+  await run('draft',{name:'--ink',value:'#ffffff'})
+  const click = await run('click',{x:10,y:60})
+  await delay(500)
+  const loaded = await note()
+  assert.ok(click.draftLost || loaded.draftLost)
+  assert.match((click.detail ?? '')+loaded.detail,/without the CSS draft/)
+  assert.deepEqual(loaded.rows,[['Suggested changes','Checked'],['Manual review','Missing']])
+})
+
 test('Orbit previews media preferences and color vision and restores the frame', async t => {
   const run = await localPreview(t,`<style>body{background:#ff5511}
     @media (prefers-reduced-motion:reduce){body{background:#123456}}
@@ -968,6 +1020,11 @@ test('Orbit groups draft impact and keeps simulation limitations visible', {time
   await preview.selectOption('forced')
   await frame.getByText(/system palettes/).waitFor()
   assert.ok(await check.isDisabled())
+  await frame.getByText(/^Previous scan without the simulation/).waitFor()
+  for (const [mode,label] of [['forced','Emulated'],['reduced','Emulated'],['protanopia','Illustrative'],['deuteranopia','Illustrative'],['tritanopia','Illustrative']]) {
+    await preview.selectOption(mode)
+    await frame.getByText(label+' preview · not a verified result.').waitFor()
+  }
   await preview.selectOption('none')
   await check.click()
   await impact.getByText(/Passed on rerun/).first().waitFor()
