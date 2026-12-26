@@ -1,27 +1,21 @@
 # License audit and third-party notices
 
-## Studio ownership
+## Alloy's own license
 
-The recovered audit reports a former MIT badge. This checkout has no root
-license file or evidence that all rights holders authorized dual licensing.
-The [README](README.md) describes the review as pending.
-The [manifest](package.json) marks `alloy` private and both it and the
-[root lock entry](package-lock.json) omit a license. Ownership remains unknown.
+Alloy is licensed under **MIT OR Apache-2.0**, at your option. See
+[LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE). On 2026-12-26
+the maintainer confirmed that they created the code, screenshots, video and
+[favicon](public/favicon.svg), and approved both licenses
+([#112](../../issues/112)).
 
-No files have been verified as eligible for **MIT OR Apache-2.0**. This audit
-grants no new rights and does not withdraw any prior grants. Before adding
-that choice, trace code and assets to their authors, record the rights
-holders' authorization for both licenses and list covered paths and exclusions.
-Then include both license texts and copyright notices, update the manifest
-and lock root together, and link the README to the applicable terms.
-Check [distribution names](DISTRIBUTION.md) separately before release.
+The license does not cover the third-party material listed below, including
+`skills/frontend-design`. That material keeps its own terms.
 
 ## Separately sourced material
 
 | Material | Evidence and action before redistribution |
 | --- | --- |
 | [Frontend design skill](skills/frontend-design/SKILL.md) | Its metadata points to its own [Apache-2.0 terms](skills/frontend-design/LICENSE.txt). Keep them with the skill, preserve attribution and any applicable upstream notices, and mark modifications. |
-| [Icon sprite](public/icons.svg) and [favicon](public/favicon.svg) | The sprite includes social brand marks. Neither file states its provenance. Verify artwork permissions and brand restrictions or exclude the assets. |
 | [Oxc parser](https://github.com/oxc-project/oxc/tree/main/napi/parser) | The CLI uses npm `oxc-parser` 0.155.0 (MIT) from Boshen and Oxc contributors. Retain the upstream copyright and MIT permission notice with redistributed copies and check the matching native binding notices. |
 | Inter | [Studio CSS](src/studio-tokens.css) loads the Latin variable font from `@fontsource-variable/inter` (OFL-1.1). Include the font copyright and OFL text with redistributed copies. |
 | Google Fonts | The [CSS exporter](crates/alloy-engine/src/dtcg/compiler.rs) emits a remote import. Studio previews use local fonts. Check each family's terms before bundling or redistributing it. |
@@ -87,8 +81,7 @@ including the separately bundled libatomic described above.
 The PNGs and WebM in `docs/media/` were captured locally in Playwright
 Chromium from this checkout's portable Studio and built-in synthetic demo.
 The video sequences four still captures. No customer data or external
-photographs were used. The Studio ownership review above applies to these
-captures. No separate redistribution permission is established.
+photographs were used. Alloy's own license covers these captures.
 
 The installed packages from `site/package-lock.json` declare MIT for
 Astro 5.18.2 and Starlight 0.34.8, and Apache-2.0 for Sharp 0.33.5.

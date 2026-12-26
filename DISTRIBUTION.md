@@ -1,32 +1,30 @@
 # Distribution names
 
-The public lookups below showed no existing package at any of the seven endpoints. The one known naming conflict is local. The proposed npm name `@alloy/studio` differs from the private package `alloy` at `1.0.0` in the [application manifest](package.json) and [lockfile](package-lock.json). The [README](README.md) makes no npm release claim.
-
-The [Cargo workspace](Cargo.toml) disables publication. The snapshot predates the current manifest review.
+The npm package will be named `alloy-studio`, like the command it installs. Version 1.0 will not be published to crates.io. Nothing has been published yet: the [application manifest](package.json) is private and the [Cargo workspace](Cargo.toml) disables publication. The repository's own package keeps the local name `alloy`, which is taken on npm.
 
 ## Registry evidence
 
-The local snapshot `~/.ngraph-kit/registries.json` records these responses on **2026-12-20 UTC**. The links identify the exact registry endpoints in the snapshot. No live queries were made during this review.
+Looked up on **2026-12-26 UTC**.
 
-| Registry | Candidate | Checked (UTC) | Response |
-| --- | --- | --- | --- |
-| crates.io | [`alloy-studio`](https://crates.io/api/v1/crates/alloy-studio) | 12:36:45 | 404 Not Found |
-| crates.io | [`alloy_studio`](https://crates.io/api/v1/crates/alloy_studio) | 12:36:46 | 404 Not Found |
-| crates.io | [`alloy-engine`](https://crates.io/api/v1/crates/alloy-engine) | 12:36:46 | 404 Not Found |
-| crates.io | [`alloy_engine`](https://crates.io/api/v1/crates/alloy_engine) | 12:36:47 | 404 Not Found |
-| crates.io | [`alloy-cli`](https://crates.io/api/v1/crates/alloy-cli) | 12:36:47 | 404 Not Found |
-| crates.io | [`alloy_cli`](https://crates.io/api/v1/crates/alloy_cli) | 12:36:47 | 404 Not Found |
-| npm | [`@alloy/studio`](https://registry.npmjs.org/@alloy%2Fstudio) | 12:36:48 | 404 Not Found |
+| Registry | Name | Response |
+| --- | --- | --- |
+| npm | [`alloy-studio`](https://registry.npmjs.org/alloy-studio) | 404 Not Found |
+| crates.io | [`alloy-studio`](https://crates.io/api/v1/crates/alloy-studio) | 404 Not Found |
+| crates.io | [`alloy_studio`](https://crates.io/api/v1/crates/alloy_studio) | 404 Not Found |
+| crates.io | [`alloy-engine`](https://crates.io/api/v1/crates/alloy-engine) | 404 Not Found |
+| crates.io | [`alloy_engine`](https://crates.io/api/v1/crates/alloy_engine) | 404 Not Found |
+| crates.io | [`alloy-cli`](https://crates.io/api/v1/crates/alloy-cli) | 404 Not Found |
+| crates.io | [`alloy_cli`](https://crates.io/api/v1/crates/alloy_cli) | 404 Not Found |
+| crates.io | [`alloy-wasm`](https://crates.io/api/v1/crates/alloy-wasm) | 404 Not Found |
+| crates.io | [`alloy_wasm`](https://crates.io/api/v1/crates/alloy_wasm) | 404 Not Found |
 
-Availability, ownership and publishing rights remain unconfirmed for all seven names. These results cover no other `alloy-*` crates. The snapshot contains no npm lookup for unscoped `alloy-studio`.
+No name is reserved, and a missing package does not guarantee that a registry will accept the name. The `@alloy` npm scope belongs to another organization. Many existing `alloy-*` crates belong to a blockchain ecosystem. No trademark search was made.
 
 ## Before publishing
 
-Keep the package private until the checks below and the [license review](THIRD_PARTY_NOTICES.md) are complete.
-
-1. Finalize the crate list and recheck each exact name on crates.io, including hyphen and underscore variants.
-2. Recheck `@alloy/studio` on npm and independently confirm the team's permission to publish under `@alloy`.
-3. Record the registry, exact name, date, result and owner evidence here. For any third-party claim or ambiguous match, hold publication and document a cleared replacement before changing manifests or badges.
+1. Clear the bundled runtimes in the [license review](THIRD_PARTY_NOTICES.md).
+2. Recheck `alloy-studio` on npm and record the date and result here. If the name is taken, stop and choose another before changing manifests.
+3. Get the maintainer's approval for the release.
 
 ## Private candidates
 
@@ -83,7 +81,7 @@ project. It also needs this checkout and its `node_modules` to stay in place.
 | Private channel | 1.0.0 install check |
 | --- | --- |
 | Native archive | The [rehearsal](#verify-studio-10) extracts the verified archive into a fresh directory and runs Studio without system tools on PATH. |
-| Offline npm | The rehearsal installs the verified `@alloy/studio` tarball in a fresh project and exercises the launcher. Use Node.js 24+ with npm. |
+| Offline npm | The rehearsal installs the verified `alloy-studio` tarball in a fresh project and exercises the launcher. Use Node.js 24+ with npm. |
 | Linux Homebrew | The operator installed the matching archive from a local tap on Debian 13 with glibc 2.41, Homebrew 4.6.20 and its signed offline formula index. `brew test` (including `styles`), editor startup and indexing as a non-owner, and uninstall passed. |
 | Arch Linux | The operator built `alloy-studio-bin` 1.0.0-1 with `makepkg` on base-devel. Installation with `pacman`, indexing as a non-owner and uninstall passed. |
 
@@ -94,10 +92,10 @@ command alone does not establish interpreter compatibility.
 
 ### Redistribution rights
 
-Redistribution rights remain unconfirmed for Alloy and the bundled runtimes
-and dependencies. Review [third-party notices](THIRD_PARTY_NOTICES.md) and
-obtain clearance for each component before any distribution. Registry
-lookups and passing local tests grant no rights.
+Alloy's own code is licensed under **MIT OR Apache-2.0**. The runtimes and dependencies
+inside the candidates are not cleared for redistribution. Review
+[third-party notices](THIRD_PARTY_NOTICES.md) and clear each component before
+any distribution. Registry lookups and passing local tests grant no rights.
 
 ### Required macOS and Windows tools
 
@@ -265,7 +263,7 @@ removing the installation.
 Stop Studio first. Keep your project files.
 
 - Archive — delete only the extracted `alloy-studio-<version>-<target>` directory.
-- npm — run `npm uninstall @alloy/studio --offline --ignore-scripts` in the install project.
+- npm — run `npm uninstall alloy-studio --offline --ignore-scripts` in the install project.
 - Cargo — run `cargo uninstall alloy-cli --bin alloy-studio` with the same `--root` if specified.
 - Homebrew — run `brew uninstall alloy-studio`.
 - Arch — run `sudo pacman -R alloy-studio-bin`.

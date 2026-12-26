@@ -4,7 +4,8 @@ pkgrel=1
 pkgdesc='Local Alloy Token Studio (private candidate)'
 arch=('{machine}')
 url='{homepage}'
-# License and redistribution rights remain under review.
+# Bundled runtimes keep their own terms. See THIRD_PARTY_NOTICES.md.
+license=('MIT OR Apache-2.0')
 depends=('glibc' 'gcc-libs' 'zlib')
 options=('!strip' '!debug')
 source=('{url}')
