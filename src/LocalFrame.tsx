@@ -60,6 +60,7 @@ export default function LocalFrame({ token, width, dark, mode }: {
       }
       setResult(next.id ? next : undefined);
       if (action.action === "draft") setDraft(action.value ? action.name + " " + action.value : "");
+      if (next.draftLost) setDraft("");
       if (action.action === "simulate") simulate(action.mode);
       if (next.report) remember(next.report.impact);
       if (action.action === "draft") review(next.detail ?? "");
@@ -123,6 +124,7 @@ export default function LocalFrame({ token, width, dark, mode }: {
         </select>
       </label>
       {simulation !== "none" && <span>
+        <b>{simulation === "forced" || simulation === "reduced" ? "Emulated preview" : "Illustrative preview"} · not a verified result.</b>{" "}
         {simulation === "forced" ? "Chromium emulation varies from real system palettes."
           : simulation === "reduced" ? "Requests reduced motion. Pages may ignore it. Still images cannot verify motion."
           : "Approximate color vision filter. Individual perception varies."}
@@ -149,7 +151,8 @@ export default function LocalFrame({ token, width, dark, mode }: {
           style={{left:x/width*100+"%",top:y/640*100+"%"}}>{number}</span>)}
     </div>}
     {result && !result.report && previous && <section className="orbitReport">
-      <b>Previous scan · rerun to update</b>
+      <b>{simulation === "none" ? "Previous scan · rerun to update"
+        : "Previous scan without the simulation · nothing here was checked in this preview"}</b>
       <AuditImpact items={previous} />
     </section>}
     {result?.report && <section ref={findings} tabIndex={-1} className="orbitReport" aria-label="Accessibility findings">

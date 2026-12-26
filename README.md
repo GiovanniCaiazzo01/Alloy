@@ -304,9 +304,13 @@ cannot establish accessibility conformance.
    original root value and proposed override. This changes only the preview.
 3. Run **Check accessibility** again. The whole page is rescanned to catch
    regressions outside the expected components. A verified fix requires an
-   explicit axe pass for the same rule and DOM element. Replaced elements,
+   explicit axe pass for the same rule, page address and DOM element. Fixing
+   one of two matching buttons leaves the other open. Replaced elements,
    missing checks, incomplete results, target exceptions and keyboard or
-   reflow concerns need manual review. Suggested changes are open violations.
+   reflow concerns need manual review. So do missing names and text
+   alternatives: Orbit never proposes the text, and a name that appears later
+   still needs your confirmation. Suggested changes are open violations.
+   Loading another page drops the CSS draft and keeps earlier findings open.
    Discard the draft and rerun to compare the original again.
 
 Component hints use the nearest `data-component`. A token link means
@@ -316,7 +320,8 @@ Unmapped results remain visible. Review source separately in **Edit source**.
 
 **Preview simulation** switches Chromium to forced colors, reduced motion
 or one of three approximate color vision filters. Real system palettes and
-individual perception vary. Reduced motion requests a preference and still
+individual perception vary. Every simulation is marked as unverified, and
+color vision filters as illustrative. Reduced motion requests a preference and still
 screenshots cannot establish animation behavior. Turn simulation off before
 comparing checks. Verify with real settings and assistive technology.
 
@@ -1145,8 +1150,30 @@ Playwright Chromium runs axe and checks horizontal overflow at 320 and
 at each width. Any PNG difference stops a requested comparison. Browser
 checks are opt-in per call, so static approval alone makes no visual claim.
 
-Read version 1 `structuredContent` or the identical JSON text. The `checks`
-array identifies completed checks. CSS validation covers Alloy parser
+Read version 1 `structuredContent` or the identical JSON text. `results` gives
+each requested check a `status`.
+
+| Status | Meaning |
+| --- | --- |
+| `passed` | The check ran without findings |
+| `failed` | The check ran and `findings` counts its problems |
+| `unavailable` | The check could not run. See its `reason`, such as `browser-failed` or `baseline-required` |
+| `denied` | The host does not allow Chromium. Static results are still returned |
+
+Browser checks you did not request are absent. A comparison without a baseline
+is `unavailable` and does not stop the request. `checks` lists completed checks,
+and `sources` lists each file examined with its SHA-256 revision. For a proposed
+replacement, the `stylesheet` revision is that of the proposal. Each finding
+names its `check` and source file.
+
+`findings` holds one page. Supply `offset` (default 0) and `limit` (default 20,
+maximum 50), read `total`, then pass `nextOffset` as the next offset until it is
+null. A page holds at most 64 KiB of findings, or a single larger finding. Each
+page repeats the checks, so send the first page's `revision` with later `check`
+calls to get `stale-revision` if the stylesheet changed. A file that changes
+during a request also returns `stale-revision`, without the outdated evidence.
+
+CSS validation covers Alloy parser
 diagnostics and misplaced top-level declarations. It cannot guarantee that
 browsers support every property or value. A null `stop`
 means success. Otherwise inspect `findings` for rule, severity, source or

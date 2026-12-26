@@ -22,7 +22,7 @@ async function render(browser,html,css,width,findings) {
     const png = await page.screenshot({animations:'disabled'})
     if (findings) {
       const actual = await page.evaluate(() => document.documentElement.scrollWidth)
-      if (actual > width) findings.push({rule:'horizontal-overflow',width,actual,severity:'error',
+      if (actual > width) findings.push({check:'responsive',rule:'horizontal-overflow',width,actual,severity:'error',
         help:'Wrap long text or remove fixed minimum widths.'})
       await page.evaluate(axe.source)
       const violations = await page.evaluate(async () => {
@@ -31,7 +31,7 @@ async function render(browser,html,css,width,findings) {
           rule:id,help,severity:impact,affected:nodes.length,target:nodes[0].target.join(' ').slice(0,256),
         }))
       })
-      for (const violation of violations) findings.push({...violation,width})
+      for (const violation of violations) findings.push({check:'accessibility',...violation,width})
     }
     return png
   } finally {
@@ -52,7 +52,7 @@ export async function browserChecks(html,css,baseline,signal) {
       const current = await render(browser,html,css,width,findings)
       if (baseline !== undefined) {
         const expected = await render(browser,html,baseline,width)
-        if (!expected.equals(current)) findings.push({rule:'screenshot-changed',severity:'error',width,
+        if (!expected.equals(current)) findings.push({check:'screenshot',rule:'screenshot-changed',severity:'error',width,
           help:'Review the rendered CSS against the approved baseline.'})
       }
     }
