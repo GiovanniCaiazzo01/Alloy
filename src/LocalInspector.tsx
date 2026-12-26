@@ -73,7 +73,7 @@ function Provenance({ capture, workspace }: EvidenceProps) {
   </>;
 }
 
-function Evidence({ capture, workspace }: EvidenceProps) {
+export function Evidence({ capture, workspace }: EvidenceProps) {
   const { url, selector, capturedAt, viewport, dom, tokens, computed } = capture;
   return (
     <section className="stack" aria-label="Last successful inspection">
