@@ -30,21 +30,53 @@ Keep the package private until the checks below and the [license review](THIRD_P
 
 ## Private candidates
 
-Linux x86_64 is the only candidate target for 1.0.0. Build on a
-native Linux x86_64 host with glibc and ldd. The default builder writes
-to `target/candidates/linux-x64/`. Other operating systems are out of scope.
-Keep all artifacts private. Do not tag, publish or redistribute this rehearsal.
+Candidates cover Linux x86_64, macOS Apple Silicon and Windows x64. Build
+each one on its own platform. The builder writes to
+`target/candidates/<target>/`. Keep all artifacts private. Do not tag, publish or redistribute this rehearsal.
 
 | Host | Target directory | Candidate status |
 | --- | --- | --- |
 | Linux x86_64 | `linux-x64` | Native archive, offline npm, Linux Homebrew and Arch PKGBUILD |
 | Linux ARM64 | `linux-arm64` | Definition and recipe tests only. Native qualification pending |
-| macOS Intel | `darwin-x64` | Outside the release scope |
+| macOS Apple Silicon | `darwin-arm64` | Native archive and offline npm. Homebrew formula generated, installation unverified |
+| Windows x64 | `win32-x64` | Native archive and offline npm |
+| macOS Intel | `darwin-x64` | Definition and recipe tests only. Unverified |
 
-All macOS and Windows hosts are excluded from 1.0.0. Windows ARM64,
-WinGet and a Docker distribution image remain optional follow-ups.
+Windows ARM64, WinGet and a Docker distribution image remain optional follow-ups.
 Docker is used here only for the isolated Arch test. Cargo builds from
 source separately from the four candidate installation channels.
+
+### Check every platform
+
+The [Release candidates](.github/workflows/candidates.yml) workflow builds each
+candidate on a GitHub-hosted runner, installs it there and discards it. It
+uploads and publishes nothing. Start it by hand, or open a pull request that
+changes the launcher or the packaging scripts.
+
+| Check, run on 2026-12-26 | Linux x64 | macOS Apple Silicon | Windows x64 |
+| --- | --- | --- | --- |
+| Both checksums | Passed | Passed | Passed |
+| Archive, with no tools on PATH | Passed | Passed | Passed |
+| npm install and `npx` from the staged tarball, offline | Passed | Passed | Passed |
+| Cargo installation from source | Passed | Passed | Passed |
+
+Each entry point runs `--help` and `--version`, opens a sample project, then
+previews, applies and undoes a source edit in Chromium. `npx` checks only
+`--version`. The archive and npm checks cannot reach a Rust toolchain.
+Older system versions, Windows without the Visual C++ runtime, Gatekeeper, SmartScreen and antivirus prompts are
+unverified. The binaries are unsigned, so expect a warning on a downloaded copy.
+
+### What each installation needs
+
+| Installation | Rust | Node.js | Python |
+| --- | --- | --- | --- |
+| Archive | No | Included | Included |
+| npm or `npx` | No | 24+ on PATH for the launcher | Included |
+| Cargo | 1.85+ to build | 24+ on PATH | 3.11+ on PATH |
+
+If Node.js is missing, the npm launcher does not start. Without Node.js or
+Python, a Cargo installation prints its help but cannot open or index a
+project. It also needs this checkout and its `node_modules` to stay in place.
 
 ### Clean install evidence for Linux x86_64
 
@@ -66,6 +98,14 @@ Redistribution rights remain unconfirmed for Alloy and the bundled runtimes
 and dependencies. Review [third-party notices](THIRD_PARTY_NOTICES.md) and
 obtain clearance for each component before any distribution. Registry
 lookups and passing local tests grant no rights.
+
+### Required macOS and Windows tools
+
+Use the Rust, Node.js and npm versions below. On macOS, use a standalone
+CPython, such as one installed by `uv python install 3.13`. The builder refuses
+a Homebrew or framework interpreter, because it would not run elsewhere. On
+Windows, use the python.org build, the MSVC Rust toolchain and run
+`python scripts\candidate.py`.
 
 ### Required Linux checks
 
@@ -131,6 +171,15 @@ tar -xzf alloy-studio-1.0.0-linux-x64.tar.gz &&
 ./alloy-studio-1.0.0-linux-x64/alloy-studio studio /path/to/project
 ```
 
+On macOS, use the `darwin-arm64` filenames. On Windows, use the `win32-x64`
+filenames in PowerShell and compare each hash with its line in `SHA256SUMS`:
+
+```powershell
+Get-FileHash alloy-studio-1.0.0-win32-x64.tar.gz -Algorithm SHA256
+tar -xzf alloy-studio-1.0.0-win32-x64.tar.gz
+.\alloy-studio-1.0.0-win32-x64\alloy-studio.exe studio C:\path\to\project
+```
+
 The archive includes Node, Python, the parser and the editor. Neither
 package needs Rust. On Linux match the builder’s glibc and system library versions.
 The tested Python library alone requires glibc 2.38 or newer. The Linux Homebrew formula checks the bundled interpreter before linking Studio.
@@ -154,6 +203,9 @@ npm install --offline --ignore-scripts --no-save ./alloy-studio-1.0.0-linux-x64.
 ./node_modules/.bin/alloy-studio --help &&
 ./node_modules/.bin/alloy-studio studio /path/to/project
 ```
+
+To try the tarball without a project, run
+`npx --yes --offline --package=./alloy-studio-1.0.0-linux-x64.tgz -- alloy-studio --help`.
 
 Open the printed private loopback URL in an existing browser.
 See [Cargo installation](README.md#private-release-candidates) for source builds.

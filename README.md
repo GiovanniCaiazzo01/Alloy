@@ -67,8 +67,9 @@ file, run `npm run portable` and open `portable/index.html`.
 
 ## Private release candidates
 
-Private candidates need no Rust to run. Linux x86_64 has local install evidence.
-Linux ARM64 awaits native validation. macOS Intel is outside the release scope. See [candidate packages](DISTRIBUTION.md#private-candidates)
+Private candidates need no Rust to run. Linux x86_64, macOS Apple Silicon and
+Windows x64 are [checked on native runners](DISTRIBUTION.md#check-every-platform).
+Linux ARM64 and macOS Intel are unverified. See [candidate packages](DISTRIBUTION.md#private-candidates)
 for archives, offline npm, Homebrew and AUR recipes, checksum verification and uninstall steps.
 
 To install from this checkout with Cargo, use Rust 1.85+ with the wasm32-unknown-unknown target, Node.js 24+,
