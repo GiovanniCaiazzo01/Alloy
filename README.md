@@ -318,7 +318,7 @@ works independently of the browser installation.
 
 The authenticated HTTP-only `POST /api` command is
 `{"type":"inspect","authorized":true,"url":"http://localhost:5173/","selector":"button"}`.
-Keep the JSON within 1,024 bytes. Each capture uses a 1280 × 720 viewport,
+Add `"theme":"dark"` to prefer a dark color scheme. Keep the JSON within 1,024 bytes. Each capture uses a 1280 × 720 viewport,
 blocks service workers, WebSockets, redirects and cross-origin resource
 requests, and closes Chromium afterward. Apps requiring those resources may
 render incompletely. Use a final URL with all dependencies on the same origin.
@@ -535,9 +535,17 @@ leaves the baseline, project files and CLI exit status unchanged.
 
 **Audit** checks the theoretical button token pair at 16 CSS px and weight
 400. **Inspect local page** checks a rendered state using the captured
-element’s text fill, size, weight and backgrounds. Inspect each light or
-dark story separately. The check uses computed styles, so verify overlaps,
-pseudo-elements and text drawn by descendants separately.
+element’s text fill, size, weight and backgrounds. Choose a light or dark
+**Preferred color scheme** for pages that follow the system setting, and
+inspect each theme separately.
+
+**Computed background** combines the background colors found in styles.
+**Observed background** is read from the pixels around the visible text while
+that text is hidden. When they disagree, when several colors are painted
+there or when another element covers the text, Studio shows the reason and no
+ratio. `not measured` means no text was visible to sample, so the ratio
+relies on computed styles alone. Check other states, text in form fields and
+colors set by descendants separately.
 
 WCAG 2.2 AA is the default. Choose AAA for stricter thresholds or A for a
 ratio without a minimum. The engine composites 8-bit sRGB layers through
@@ -550,7 +558,9 @@ and samples sRGB shades and tints, then ranks passing hex colors by OKLab
 distance from the original text. The suggestion is the closest sampled
 candidate, with its ratio checked again after export. If neither extreme
 allowed by the locks can pass, Studio reports that the constraints are
-infeasible. Suggestions leave tokens unchanged.
+infeasible and names the channels to unlock, or says that no color at that
+alpha is enough. After exporting a fix, inspect every theme that uses the
+token again. Suggestions leave tokens unchanged.
 
 ## Rust workspace
 
