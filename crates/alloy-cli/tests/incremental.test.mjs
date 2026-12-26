@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { execFile, execFileSync, spawn } from 'node:child_process'
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import test from 'node:test'
@@ -22,23 +22,42 @@ function project(t) {
   return {root,write,args,scan}
 }
 
-test('incremental scans reuse unchanged entries and refresh edited dependencies', t => {
+test('incremental scans reuse the last graph and refresh after an edit', t => {
   const {root,write,scan} = project(t)
   const clean = scan()
   assert.deepEqual(scan('--incremental'),clean)
-  const cache = join(root,'.cache/alloy')
-  const entries = () => readdirSync(cache).map(file => readFileSync(join(cache,file),'utf8'))
-  const initial = entries()
-  assert.ok(initial.length >= 3)
-  const versions = () => readdirSync(cache).map(file => statSync(join(cache,file),{bigint:true}).mtimeNs)
-  const cold = versions()
+  const record = join(root,'.cache/alloy/graph')
+  assert.deepEqual(readdirSync(join(root,'.cache/alloy')),['graph'])
+  const version = () => statSync(record,{bigint:true}).mtimeNs
+  const cold = version()
   assert.deepEqual(scan('--incremental'),clean)
-  assert.deepEqual(versions(),cold)
+  // Another question about the same files needs no new analysis.
+  const trace = (...flags) => JSON.parse(execFileSync(cli,['analyze',root,'--forward','--ink',...flags]))
+  assert.deepEqual(trace('--incremental'),trace())
+  assert.equal(version(),cold)
   write('style.css','.btn { color: var(--new) }')
   const edited = scan('--incremental')
   assert.notDeepEqual(edited,clean)
   assert.deepEqual(edited,scan())
-  assert.equal(entries().filter(entry => initial.includes(entry)).length,2)
+  assert.notEqual(version(),cold)
+})
+
+test('configuration and engine changes discard the last graph', t => {
+  const {root,write,scan} = project(t)
+  write('page.jsx','import {Button} from "@ui"; export const Page = () => <Button/>')
+  const before = scan('--incremental')
+  assert.ok(!before.edges.some(edge => edge.type === 'renders'))
+  write('tsconfig.json','{"compilerOptions":{"paths":{"@ui":["./Button"]}}}')
+  const linked = scan('--incremental')
+  assert.ok(linked.edges.some(edge => edge.type === 'renders'))
+  assert.deepEqual(linked,scan())
+  const record = () => readFileSync(join(root,'.cache/alloy/graph'),'utf8')
+  const old = record()
+  const other = join(root,'../rebuilt-'+process.pid)
+  t.after(() => rmSync(other,{force:true}))
+  copyFileSync(cli,other)
+  assert.deepEqual(JSON.parse(execFileSync(other,['analyze',root,'--graph','--incremental'])),linked)
+  assert.notEqual(record(),old)
 })
 
 test('watch follows edits, renames, deletions and interrupted config writes', {timeout:15000}, async t => {
@@ -49,42 +68,65 @@ test('watch follows edits, renames, deletions and interrupted config writes', {t
   async function next() {
     const {value,done} = await lines.next()
     assert.equal(done,false)
-    const snapshot = JSON.parse(value)
+    const {changed,...snapshot} = JSON.parse(value)
     assert.deepEqual(snapshot,scan())
-    return snapshot
+    return {...snapshot,changed}
   }
   const initial = await next()
-  write('page.jsx','import {Button} from "@ui"; export const Page = () => <Button/>')
+  assert.equal(initial.changed,undefined)
+  const [page] = initial.nodes.filter(node => node.startsWith('Page@'))
+  write('page.jsx','import {Button} from "@ui/btns"; export const Page = () => <Button/>')
   const unresolved = await next()
   assert.notDeepEqual(unresolved,initial)
+  assert.deepEqual(unresolved.changed,{added:[],removed:[],updated:[page]})
   write('tsconfig.json','{"compilerOptions":')
   await new Promise(resolve => setTimeout(resolve,450))
-  write('tsconfig.json','{"compilerOptions":{"paths":{"@ui":["./Button"]}}}')
+  write('tsconfig.json','{"compilerOptions":{"paths":{"@ui/btns":["./Button"]}}}')
   const resolved = await next()
   assert.ok(resolved.edges.some(edge => edge.type === 'renders'))
   renameSync(join(root,'Button.jsx'),join(root,'Action.jsx'))
   const moved = await next()
   assert.ok(moved.nodes.some(node => node.includes('Action.jsx')))
   assert.ok(!moved.edges.some(edge => edge.type === 'renders'))
+  assert.deepEqual(moved.changed,{added:['Button@Action.jsx:1:14'],removed:['Button@Button.jsx:1:14'],updated:[page]})
+  // Saving the same text again is not a change, so the next line is the deletion.
+  write('page.jsx',readFileSync(join(root,'page.jsx'),'utf8'))
+  await new Promise(resolve => setTimeout(resolve,450))
   rmSync(join(root,'Action.jsx'))
-  assert.ok(!(await next()).nodes.some(node => node.includes('Action.jsx')))
+  assert.deepEqual((await next()).changed,{added:[],removed:['Button@Action.jsx:1:14'],updated:[]})
 })
 
-test('rebuilds corrupt records deterministically and retires deleted files', t => {
+test('damaged and unfinished records are replaced', t => {
   const {root,scan} = project(t)
   const expected = scan()
-  const cache = join(root,'.cache/alloy')
   assert.deepEqual(scan('--incremental'),expected)
-  const paths = readdirSync(cache).map(file => join(cache,file))
-  const before = paths.map(path => readFileSync(path,'utf8'))
-  writeFileSync(paths[0],'null')
-  writeFileSync(paths[1],before[1].slice(0,40))
-  writeFileSync(paths[2],JSON.stringify({...JSON.parse(before[2]),data:'{}'}))
+  const record = join(root,'.cache/alloy/graph')
+  const good = readFileSync(record,'utf8')
+  for (const bad of ['','null',good.slice(0,-40),good.replace('--ink','--oops'),good.split('\n')[0]+'\n{}']) {
+    writeFileSync(record,bad)
+    assert.deepEqual(scan('--incremental'),expected)
+    assert.equal(readFileSync(record,'utf8'),good)
+  }
+  // A scan that stopped before its rename leaves the record alone.
+  writeFileSync(record+'.0123456789abcdef',good.slice(0,40))
   assert.deepEqual(scan('--incremental'),expected)
-  assert.deepEqual(paths.map(path => readFileSync(path,'utf8')),before)
-  rmSync(join(root,'Button.jsx'))
-  assert.deepEqual(scan('--incremental'),scan())
-  assert.equal(readdirSync(cache).length,2)
+  const outside = mkdtempSync('target/outside-')
+  t.after(() => rmSync(outside,{recursive:true,force:true}))
+  rmSync(join(root,'.cache'),{recursive:true})
+  symlinkSync(join('..','..',outside),join(root,'.cache'))
+  assert.throws(() => scan('--incremental'),/local cache directory/)
+  assert.deepEqual(readdirSync(outside),[])
+})
+
+test('scans at the same time agree and leave one whole record', async t => {
+  const {root,args,scan} = project(t)
+  const clean = scan()
+  const outputs = await Promise.all(Array.from({length:6},() => new Promise((resolve,reject) => {
+    execFile(cli,[...args,'--incremental'],(error,stdout) => error ? reject(error) : resolve(JSON.parse(stdout)))
+  })))
+  for (const output of outputs) assert.deepEqual(output,clean)
+  assert.deepEqual(readdirSync(join(root,'.cache/alloy')),['graph'])
+  assert.deepEqual(scan('--incremental'),clean)
 })
 
 test('warm Vue, Sass and theme records respect new bindings and imported variables', t => {
@@ -95,7 +137,6 @@ test('warm Vue, Sass and theme records respect new bindings and imported variabl
   const query = ['--tokens','theme.json','--bind','tone=--ink']
   const initial = scan(...query)
   assert.deepEqual(scan('--incremental',...query),initial)
-  assert.equal(readdirSync(join(root,'.cache/alloy')).length,6)
   assert.deepEqual(scan('--incremental',...query),initial)
   write('_palette.scss','$other: red;')
   query[3] = 'tone=--other'
@@ -117,9 +158,15 @@ test('watch coalesces rapid replacements and retries interrupted token writes at
   write('theme.json','{"tone":{"$type":"number","$value":1}}')
   assert.deepEqual(JSON.parse((await lines.next()).value),scan(...flags))
   for (let i=0; i<20; i++) write('style.css',`.btn { color:var(--ink${i}) }`)
-  const latest = JSON.parse((await lines.next()).value)
+  // A slow machine can settle between two saves, but not after each of them.
+  let updates = 0, changed, latest
+  do {
+    ({changed,...latest} = JSON.parse((await lines.next()).value))
+    updates++
+  } while (!latest.nodes.includes('--ink19'))
+  assert.ok(updates < 20)
   assert.deepEqual(latest,scan(...flags))
-  assert.ok(latest.nodes.includes('--ink19'))
+  assert.ok(changed.added.includes('--ink19'))
 })
 
 test('warm scans replay incomplete evidence and relink through re-exports after repair', t => {
@@ -128,17 +175,12 @@ test('warm scans replay incomplete evidence and relink through re-exports after 
   write('source.jsx','export const Button = () => <')
   write('Card.vue','<template><b>')
   write('tokens.scss','.btn {')
-  // Only a clean scan says why a file is incomplete, and it lists files in
-  // its own order. Everything else must match.
-  const evidence = ({incomplete,...graph}) => ({...graph,incomplete:incomplete
-    .map(issue => ({...issue,reason:issue.reason.replace(/^incomplete analysis: .*/s,'incomplete analysis')}))
-    .sort((a,b) => JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)})
-  const broken = evidence(scan())
+  const broken = scan()
   assert.ok(broken.incomplete.length >= 3)
-  assert.deepEqual(evidence(scan('--incremental')),broken)
-  assert.deepEqual(evidence(scan('--incremental')),broken)
+  assert.deepEqual(scan('--incremental'),broken)
+  assert.deepEqual(scan('--incremental'),broken)
   write('source.jsx','export const Button = () => <button/>')
   const repaired = scan('--incremental')
-  assert.deepEqual(evidence(repaired),evidence(scan()))
+  assert.deepEqual(repaired,scan())
   assert.ok(repaired.edges.some(edge => edge.type === 'renders' && edge.from.includes('source.jsx')))
 })

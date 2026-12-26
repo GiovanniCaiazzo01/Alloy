@@ -1,8 +1,9 @@
 //! Static analysis of project source files.
 mod classes;
 pub mod graph;
+pub mod index;
 pub mod lint;
-mod modules;
+pub mod modules;
 mod positions;
 pub mod registry;
 mod rows;
@@ -21,18 +22,15 @@ fn scan(
     root: &Path,
     work: impl FnOnce(&[&Json]) -> Result<String, String> + Send,
 ) -> Result<String, String> {
-    analyze(&discover(root, Detail::Sources)?, work)
+    let inventory = discover(root, Detail::Sources)?;
+    deep(|| {
+        let inventory = parse_json(&inventory, 0).map_err(|e| e.message.to_string())?;
+        work(&modules::packages(&inventory))
+    })
 }
 
-/// Analyze the packages in an inventory.
-fn analyze(
-    inventory: &str,
-    work: impl FnOnce(&[&Json]) -> Result<String, String> + Send,
-) -> Result<String, String> {
-    let work = || {
-        let inventory = parse_json(inventory, 0).map_err(|e| e.message.to_string())?;
-        work(&modules::packages(&inventory))
-    };
+/// Run work that follows syntax trees.
+pub fn deep<T: Send>(work: impl FnOnce() -> Result<T, String> + Send) -> Result<T, String> {
     thread::scope(|scope| {
         // Syntax trees of generated code can be deeply nested.
         let worker = thread::Builder::new().stack_size(256 << 20);
