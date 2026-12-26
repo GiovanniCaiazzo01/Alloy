@@ -413,6 +413,7 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
   session.busy = true
   session.timer.refresh()
   const {page} = session
+  const shoot = async () => (await page.screenshot({animations:'disabled'})).toString('base64')
   const dialogs = page.locator('dialog[open]:visible, [role=dialog]:visible, [role=alertdialog]:visible')
   try {
     if (request.action === 'suspend') {
@@ -518,17 +519,26 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
         }
         session.token = value ? name : undefined
         if (value) {
+          const original = await shoot()
           const before = await page.evaluate(key => getComputedStyle(document.documentElement).getPropertyValue(key).trim(),name)
           detail = name+' · '+(before || 'unset')+' → '+value
           session.draft = await page.addStyleTag({content:':root { '+name+': '+value+' !important }'})
           if (!await session.draft.evaluate(style => style instanceof HTMLStyleElement && Boolean(style.sheet)))
             throw Error('Page blocked the draft style.')
+          const scoped = await page.evaluate(name => {
+            const read = (el:Element) => getComputedStyle(el).getPropertyValue(name)
+            const root = read(document.documentElement)
+            return Array.from(document.querySelectorAll('body, body *')).filter(el => read(el) !== root).length
+          },name)
+          if (await shoot() === original) detail += before ? ' · No visible change in this viewport.'
+            : ` · This page has no ${name} at run time. Its CSS may hold a value fixed at build time. Edit the source, rebuild, then select Reload page.`
+          if (scoped) detail += ` · ${scoped} ${scoped === 1 ? 'element keeps its' : 'elements keep their'} own value from a narrower scope.`
         }
         break
       }
       default: return failure(400,'Unknown preview action.')
     }
-    const image = (await page.screenshot({animations:'disabled'})).toString('base64')
+    const image = await shoot()
     const {draftLost} = session
     session.draftLost = undefined
     if (draftLost) detail = ['The page loaded again without the CSS draft. Apply it again to keep comparing.',detail].filter(Boolean).join(' ')
