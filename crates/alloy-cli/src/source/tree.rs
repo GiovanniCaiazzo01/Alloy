@@ -70,6 +70,29 @@ impl Hasher for Fnv {
     }
 }
 
+impl Node {
+    /// A copy whose children have other numbers.
+    fn moved(&self, number: impl Fn(Id) -> Id + Copy) -> Self {
+        fn value_of(value: &Value, number: impl Fn(Id) -> Id + Copy) -> Value {
+            match value {
+                Value::Node(id) => Value::Node(number(*id)),
+                Value::List(items) => {
+                    Value::List(items.iter().map(|item| value_of(item, number)).collect())
+                }
+                other => other.clone(),
+            }
+        }
+        let fields = self.fields.iter();
+        Self {
+            fields: fields
+                .map(|(key, field)| (key.clone(), value_of(field, number)))
+                .collect(),
+            kind: self.kind.clone(),
+            ..*self
+        }
+    }
+}
+
 impl std::ops::Index<Id> for Tree {
     type Output = Node;
     fn index(&self, id: Id) -> &Node {
@@ -99,6 +122,10 @@ impl Tree {
             target: None,
         });
         self.nodes.len() - 1
+    }
+
+    pub fn len(&self) -> usize {
+        self.nodes.len()
     }
 
     /// Share repeated field, type and variable names.
@@ -157,6 +184,21 @@ impl Tree {
         }
         found.retain(|child| !self[*child].kind.is_empty());
         found
+    }
+
+    /// Nodes from `first` on, which must not refer to earlier ones.
+    pub fn copy(&self, first: Id) -> Vec<Node> {
+        let nodes = self.nodes[first..].iter();
+        nodes.map(|node| node.moved(|id| id - first)).collect()
+    }
+
+    /// Add copied nodes and return the first one.
+    pub fn paste(&mut self, nodes: &[Node]) -> Id {
+        let first = self.nodes.len();
+        let nodes = nodes.iter();
+        self.nodes
+            .extend(nodes.map(|node| node.moved(|id| id + first)));
+        first
     }
 
     /// Parse one file and return its `Program`, or the first syntax error.

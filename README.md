@@ -1232,7 +1232,7 @@ dependencies and matching Chromium to exercise this workflow.
 ### Search the component registry
 
 Component searches and [graph queries](#trace-a-token-change) need no Node.js.
-`--suggest`, `--snapshot`, `--incremental` and `--watch` still do. Run
+`--suggest` and `--snapshot` still do. Run
 `cargo run --locked --bin alloy-studio -- analyze . --name Button` or use the
 built binary. The existing `alloy` binary accepts the same command.
 
@@ -1340,8 +1340,8 @@ alloy-studio analyze ./project --graph > graph.json
 alloy-studio analyze ./project --forward token:palette.blue --tokens theme.json --context mode=dark --bind action.fill=--ink
 ```
 
-Add `--incremental` to any graph query to reuse a local index on subsequent
-runs. Use `--watch` for an initial result and one compact JSON line per
+Add `--incremental` to any graph query to reuse the last graph while nothing
+changed. Use `--watch` for an initial result and one compact JSON line per
 settled update. Stop with Ctrl+C.
 
 ```sh
@@ -1349,22 +1349,27 @@ alloy-studio analyze ./project --graph --incremental
 alloy-studio analyze ./project --forward --blue --watch
 ```
 
+After the first line, each one also has `changed`: node IDs that were
+`added` or `removed`, and those `updated` with other incoming edges or gaps.
+An ID contains its position, so a moved definition is removed and added.
+Saving a file without changing it prints nothing.
+
 The watcher polls discovery and input contents every 150 ms between scans.
 It waits for two matching observations, runs one analysis at a time and
 checks the inputs again before printing. Rapid saves can produce one update.
+Unchanged source files stay parsed in memory. Links between files are always
+rebuilt, so moves, deletions and new import targets take effect.
 While configuration or selected token JSON is incomplete, diagnostics go to
 stderr. A stable syntax error in a source file appears as incomplete evidence
 just as it does in a clean scan.
 
-Both flags write disposable records under `.cache/alloy/` in the scanned
-directory. Keep this directory private and out of version control because
-parsed records can include source text. Keys cover file path and content,
-engine and parser versions, aliases and theme options. Each scan reuses
-unchanged file parses and rebuilds cross-file links in discovery order so
-moves, deletions and new import targets take effect. Corrupt records are
-rebuilt on access. Delete the directory to reset the index. Graph queries
-without either flag stay read-only and bypass the cache. They also say why a
-file is incomplete, such as `incomplete analysis: unclosed block`.
+`--incremental` keeps the last graph in `.cache/alloy/graph` in the scanned
+directory. Keep this directory private and out of version control, because the
+graph lists file names and selectors. The record is reused, also for another start node,
+while the files, aliases, theme options and Alloy build are the same. Otherwise
+the project is analyzed again. Alloy replaces the record in one step and ignores
+a damaged one. Delete the directory to reset it. [Measurements](docs/index-research.md)
+explain why it is not a database. Other graph queries stay read-only.
 
 For DTCG, use a discovered project-relative JSON file and repeat
 `--context axis=choice` and `--bind token.path=--property` as needed.

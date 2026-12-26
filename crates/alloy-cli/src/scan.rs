@@ -1,11 +1,14 @@
 //! Commands that discover a workspace and pass the inventory to an analyzer.
 use crate::{
-    discover::{discover, pretty, Detail},
+    discover::{discover, pretty, reprint, Detail},
     node_command, script,
     server::hash::sha256,
     source::{
-        graph::{self, graph},
+        deep,
+        graph::{self, build, Graph},
+        index::Index,
         lint::{self, lint},
+        modules::Parsed,
         registry::{registry, Query},
         styles::styles,
     },
@@ -27,8 +30,6 @@ type Result<T> = std::result::Result<T, String>;
 
 struct Scan {
     root: PathBuf,
-    /// A query that needs no other program.
-    graph: Option<graph::Query>,
     /// The analyzer and everything after its root argument.
     script: PathBuf,
     args: Vec<OsString>,
@@ -56,18 +57,23 @@ pub fn run(command: &OsString, root: PathBuf, args: Vec<OsString>) -> ExitCode {
             Ok(!failed)
         }));
     }
-    let mut graph = None;
+    let has = |flag: &str| text.iter().any(|arg| arg == flag);
+    let (watching, incremental) = (has("--watch"), has("--incremental"));
+    let mut query = None;
     if command == "analyze" {
-        graph = graph::Query::parse(&text);
         if let Some(query) = Query::parse(&text) {
             return finish(registry(&root, &query).and_then(|report| {
                 print(report.as_bytes())?;
                 Ok(true)
             }));
         }
+        let mut text = text.clone();
+        text.retain(|arg| arg != "--watch" && arg != "--incremental");
+        query = graph::Query::parse(&text);
+        if (watching || incremental) && query.is_none() {
+            return finish(Err("--watch and --incremental need one graph query".into()));
+        }
     }
-    let has = |flag: &str| args.iter().any(|arg| arg == flag);
-    let watching = command == "analyze" && has("--watch");
     let studio = env::var_os("ALLOY_STUDIO_SCAN").is_some_and(|value| value == "1");
     let stable = studio || has("--snapshot");
     let Ok(exe) = env::current_exe() else {
@@ -76,27 +82,46 @@ pub fn run(command: &OsString, root: PathBuf, args: Vec<OsString>) -> ExitCode {
     };
     let scan = Scan {
         root,
-        graph,
         script: script("analyze.mjs"),
         args: [exe.into(), command.clone()]
             .into_iter()
             .chain(args)
             .collect(),
     };
-    if watching {
-        return finish(scan.watch());
-    }
-    if stable {
-        return finish(scan.stable(studio));
-    }
-    finish(scan.report().and_then(|report| {
-        if scan.graph.is_none() {
-            let output = scan.analyze(&report, false, false)?;
-            return Ok(output.status.success());
-        }
-        print(&scan.result(&report, false)?.1)?;
-        Ok(true)
-    }))
+    let Some(query) = query else {
+        return finish(if stable {
+            scan.stable(false, |report| {
+                let output = scan.analyze(report, true)?;
+                Ok((output.status.success(), output.stdout))
+            })
+        } else {
+            let output = scan
+                .report()
+                .and_then(|report| scan.analyze(&report, false));
+            output.map(|output| output.status.success())
+        });
+    };
+    finish(if watching {
+        // Parsed files stay on the thread that reads them.
+        deep(|| scan.watch(&query))
+    } else if incremental {
+        scan.incremental(&query)
+    } else if stable {
+        scan.stable(studio, |report| {
+            let graph = scan.graph(report, &query, studio)?;
+            Ok((true, pretty_line(&graph.report(&query))?))
+        })
+    } else {
+        scan.report().and_then(|report| {
+            let graph = scan.graph(&report, &query, false)?;
+            print(&pretty_line(&graph.report(&query))?)?;
+            Ok(true)
+        })
+    })
+}
+
+fn pretty_line(json: &str) -> Result<Vec<u8>> {
+    Ok((reprint(json)? + "\n").into_bytes())
 }
 
 fn finish(result: Result<bool>) -> ExitCode {
@@ -124,22 +149,19 @@ impl Scan {
         discover(&self.root, Detail::SourcesAndJson)
     }
 
-    fn analyze(&self, report: &str, output: bool, errors: bool) -> Result<Output> {
+    /// Run the analyzer that still needs Node.js.
+    fn analyze(&self, report: &str, capture: bool) -> Result<Output> {
         let failed = |error: io::Error| format!("cannot run the analyzer with Node.js: {error}");
-        let pipe = |capture| {
-            if capture {
-                Stdio::piped()
-            } else {
-                Stdio::inherit()
-            }
-        };
         let mut child = node_command()
             .arg(&self.script)
             .arg(&self.root)
             .args(&self.args)
             .stdin(Stdio::piped())
-            .stdout(pipe(output))
-            .stderr(pipe(errors))
+            .stdout(if capture {
+                Stdio::piped()
+            } else {
+                Stdio::inherit()
+            })
             .spawn()
             .map_err(failed)?;
         let mut input = child.stdin.take().unwrap();
@@ -150,15 +172,12 @@ impl Scan {
         })
     }
 
-    /// Whether the analysis succeeded, and its output. Progress goes to stderr.
-    fn result(&self, report: &str, studio: bool) -> Result<(bool, Vec<u8>)> {
-        let Some(query) = &self.graph else {
-            let output = self.analyze(report, true, false)?;
-            return Ok((output.status.success(), output.stdout));
-        };
+    /// Progress for Studio goes to stderr.
+    fn graph(&self, report: &str, query: &graph::Query, studio: bool) -> Result<Graph> {
+        let inventory = parse_json(report, 0).map_err(|e| e.message.to_string())?;
         let show = |found: &str| eprintln!("studio:linking {found}");
         let show: Option<&(dyn Fn(&str) + Sync)> = if studio { Some(&show) } else { None };
-        let graph = graph(&self.root, report, query, show)?;
+        let graph = deep(|| build(&self.root, &inventory, query, show, None))?;
         // Tests interrupt a scan here, or save files before it finishes.
         #[cfg(debug_assertions)]
         if let Some(hold) = env::var_os("ALLOY_TEST_HOLD").filter(|_| studio) {
@@ -167,7 +186,7 @@ impl Scan {
                 thread::sleep(Duration::from_millis(20));
             }
         }
-        Ok((true, (graph + "\n").into_bytes()))
+        Ok(graph)
     }
 
     /// The inventory, and a digest of everything the analyzer will read.
@@ -201,11 +220,15 @@ impl Scan {
     }
 
     /// Discard a result if the workspace changed during analysis.
-    fn stable(&self, studio: bool) -> Result<bool> {
+    fn stable(
+        &self,
+        studio: bool,
+        result: impl Fn(&str) -> Result<(bool, Vec<u8>)>,
+    ) -> Result<bool> {
         for _ in 0..2 {
             let (report, key) = self.snapshot(None)?;
             // Hold back the result, but not the progress.
-            let (success, output) = self.result(&report, studio)?;
+            let (success, output) = result(&report)?;
             if self.snapshot(None)?.1 == key {
                 print(&output)?;
                 return Ok(success);
@@ -214,35 +237,50 @@ impl Scan {
         if studio {
             eprintln!("studio:unstable");
         }
-        Err("workspace changed during analysis".into())
+        Err(CHANGED.into())
+    }
+
+    /// Analyze only when something changed since the last scan.
+    fn incremental(&self, query: &graph::Query) -> Result<bool> {
+        let index = Index::open(&self.root).map_err(|error| format!(".cache/alloy: {error}"))?;
+        for _ in 0..2 {
+            let (report, key) = self.snapshot(query.tokens.as_deref())?;
+            let inputs = sha256(&[&key, query.theme().as_bytes()].concat());
+            let known = index.read(&inputs).and_then(|graph| Graph::parse(&graph));
+            let graph = match known {
+                Some(graph) => graph,
+                None => {
+                    let graph = self.graph(&report, query, false)?;
+                    if self.snapshot(query.tokens.as_deref())?.1 != key {
+                        continue;
+                    }
+                    let written = index.write(&inputs, &graph.json());
+                    written.map_err(|error| format!(".cache/alloy: {error}"))?;
+                    graph
+                }
+            };
+            print(&pretty_line(&graph.report(query))?)?;
+            return Ok(true);
+        }
+        Err(CHANGED.into())
     }
 
     /// Poll the inventory, so that replacements, directory moves and changes to
     /// ignore rules all follow the same path as a clean scan.
-    fn watch(&self) -> Result<bool> {
+    fn watch(&self, query: &graph::Query) -> Result<bool> {
         if !fs::symlink_metadata(&self.root).is_ok_and(|m| m.is_dir()) {
             return Err("expected a workspace directory, not a symlink".into());
         }
-        let args: Vec<_> = self.args.iter().map(|arg| arg.to_string_lossy()).collect();
-        let mut tokens = None;
-        for (i, arg) in args.iter().enumerate() {
-            if arg == "--tokens" {
-                tokens = args.get(i + 1).map(|file| file.as_ref()).or(tokens);
-            } else if let Some(file) = arg.strip_prefix("--tokens=") {
-                tokens = Some(file);
-            }
-        }
-        let (mut previous, mut published, mut warning) = (None, None, None);
+        let mut watch = Watch::default();
+        let mut warning = None;
         loop {
-            match self.settle(tokens, &mut previous, &mut published) {
+            match self.settle(query, &mut watch) {
                 Ok(true) => warning = None,
                 Ok(false) => {}
-                Err(Failure::First(output)) => {
-                    eprint!("{output}");
-                    return Ok(false);
-                }
-                Err(Failure::Retry(error)) => {
-                    previous = None;
+                // The options cannot work, so there is nothing to wait for.
+                Err(Failure::Analysis(error)) if watch.published.is_none() => return Err(error),
+                Err(Failure::Analysis(error) | Failure::Workspace(error)) => {
+                    watch.previous = None;
                     if warning.as_ref() != Some(&error) {
                         eprintln!("Waiting for a stable workspace: {error}");
                         warning = Some(error);
@@ -254,44 +292,51 @@ impl Scan {
     }
 
     /// Analyze once two observations match. Returns whether the published
-    /// result is current. One worker runs at a time.
+    /// result is current.
     fn settle(
         &self,
-        tokens: Option<&str>,
-        previous: &mut Option<[u8; 32]>,
-        published: &mut Option<[u8; 32]>,
+        query: &graph::Query,
+        watch: &mut Watch,
     ) -> std::result::Result<bool, Failure> {
-        let (report, key) = self.snapshot(tokens)?;
-        if *previous == Some(key) && *published != Some(key) {
-            let result = self.analyze(&report, true, true)?;
-            // Never publish a mixed generation.
-            if self.snapshot(tokens)?.1 == key {
-                if !result.status.success() {
-                    let output = String::from_utf8_lossy(&result.stderr).into_owned();
-                    return Err(match published {
-                        None => Failure::First(output),
-                        Some(_) => Failure::Retry(output.trim().into()),
-                    });
+        let tokens = query.tokens.as_deref();
+        let (report, key) = self.snapshot(tokens).map_err(Failure::Workspace)?;
+        let current = |watch: &Watch| watch.published.as_ref().is_some_and(|(k, _)| *k == key);
+        if watch.previous == Some(key) && !current(watch) {
+            let inventory = parse_json(&report, 0);
+            let inventory = inventory.map_err(|e| Failure::Workspace(e.message.into()))?;
+            let parsed = Some(&mut watch.parsed);
+            let graph = build(&self.root, &inventory, query, None, parsed);
+            // Never publish a mixed generation, nor an error caused by one.
+            if self.snapshot(tokens).map_err(Failure::Workspace)?.1 == key {
+                let graph = graph.map_err(Failure::Analysis)?;
+                let mut line = graph.report(query);
+                if let Some((_, before)) = &watch.published {
+                    line.pop();
+                    line += &format!(r#","changed":{}}}"#, graph.changes(before));
                 }
-                print(&result.stdout)?;
-                *published = Some(key);
+                print((line + "\n").as_bytes()).map_err(Failure::Workspace)?;
+                watch.published = Some((key, graph));
             }
         }
-        *previous = Some(key);
-        Ok(*published == Some(key))
+        watch.previous = Some(key);
+        Ok(current(watch))
     }
+}
+
+const CHANGED: &str = "workspace changed during analysis";
+
+/// What a watcher remembers between observations.
+#[derive(Default)]
+struct Watch {
+    previous: Option<[u8; 32]>,
+    published: Option<([u8; 32], Graph)>,
+    parsed: Parsed,
 }
 
 enum Failure {
-    /// The first analysis failed, so there is nothing to keep watching.
-    First(String),
-    Retry(String),
-}
-
-impl From<String> for Failure {
-    fn from(error: String) -> Self {
-        Self::Retry(error)
-    }
+    /// The files are being changed or cannot be read.
+    Workspace(String),
+    Analysis(String),
 }
 
 fn names<'a>(package: &'a Json, key: &str) -> Vec<&'a str> {
