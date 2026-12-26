@@ -49,7 +49,7 @@ export async function evidence(page: Page, masks:string[]): Promise<Evidence> {
 }
 
 async function difference(frames:Buffer[],signal?:AbortSignal) {
-  const child = spawn('cargo',['run','--quiet','--frozen','--bin','alloy-pixels'],{
+  const child = spawn('cargo',['run','--quiet','--locked','--bin','alloy-pixels'],{
     signal,cwd:fileURLToPath(new URL('../../../',import.meta.url)),stdio:['pipe','pipe','inherit'],
   })
   const output:Buffer[] = []

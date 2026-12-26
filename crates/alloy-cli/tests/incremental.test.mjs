@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline'
 import test from 'node:test'
 
 const artifacts = execFileSync('cargo',[
-  'build','--frozen','--bin','alloy-studio','--message-format=json',
+  'build','--locked','--bin','alloy-studio','--message-format=json',
 ],{encoding:'utf8'}).trim().split('\n').map(line => JSON.parse(line))
 const cli = artifacts.find(item => item.target?.name === 'alloy-studio' && item.executable).executable
 

@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 import { realpath } from 'node:fs/promises'
+import { connect } from 'node:net'
 import { join, sep } from 'node:path'
 import { createHash } from 'node:crypto'
 import { type CDPSession, type Browser, type BrowserContext, type ElementHandle, chromium, errors, type Page } from '@playwright/test'
@@ -258,7 +259,8 @@ async function capture(page: Page, selector: string, useStoryCanvas: boolean): P
       }
     }
   }
-  return {url:page.url(),selector,capturedAt:new Date().toISOString(),viewport,dom:outerHTML,computed,tokens,styles,attributes,
+  await session.detach()
+  return {url:page.url(),selector,capturedAt:new Date().toISOString(),viewport:page.viewportSize() ?? viewport,dom:outerHTML,computed,tokens,styles,attributes,
     backgrounds:uncertain ? undefined : backgrounds}
 
   function winningDeclarations(entry: typeof matched) {
@@ -341,7 +343,7 @@ export async function restrictToOrigin(context: BrowserContext, target: URL, dat
 }
 
 // A capability lives only while its frame is mounted. Expire abandoned tabs.
-type Session = {simulation?:CDPSession, history:AuditHistory, token?:string, browser:Browser, page:Page, timer:NodeJS.Timeout, busy:boolean, draftLost?:boolean, draft?:ElementHandle<Node>, opener?:ElementHandle<Element>}
+type Session = {target:URL, paused?:CDPSession, simulation?:CDPSession, history:AuditHistory, token?:string, browser:Browser, page:Page, timer:NodeJS.Timeout, busy:boolean, draftLost?:boolean, draft?:ElementHandle<Node>, opener?:ElementHandle<Element>}
 const sessions = new Map<string,Session>()
 let opening = 0
 
@@ -351,6 +353,22 @@ async function closeFrame(id:string) {
   sessions.delete(id)
   clearTimeout(session.timer)
   await session.browser.close()
+}
+
+async function load(page:Page, target:URL) {
+  const response = await page.goto(target.href,{waitUntil:'load'})
+  if (!response?.ok()) throw Error()
+  if (target.pathname.endsWith('/iframe.html') && target.searchParams.has('id'))
+    await page.locator('#storybook-root > *').first().waitFor({state:'attached'})
+}
+
+/** Connect without sending a request, which could have side effects. */
+function reachable({hostname,port}:URL) {
+  return new Promise<boolean>(resolve => {
+    const socket = connect(Number(port) || 80,hostname.replace(/[[\]]/g,''))
+    socket.setTimeout(2000,() => socket.destroy())
+    socket.on('connect',() => {resolve(true); socket.destroy()}).on('error',() => {}).on('close',() => resolve(false))
+  })
 }
 
 export async function orbit(request:import('../../../src/studioProtocol.ts').OrbitAction, target?:URL) {
@@ -369,11 +387,8 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
     try {
       browser = await chromium.launch()
       const page = await isolatedPage(browser,target,{width:request.width,height:640},request.theme)
-      const response = await page.goto(target.href,{waitUntil:'load'})
-      if (!response?.ok()) throw Error()
-      if (target.pathname.endsWith('/iframe.html') && target.searchParams.has('id'))
-        await page.locator('#storybook-root > *').first().waitFor({state:'attached'})
-      const session:Session = {history:{documents:0},browser,page,busy:false,timer:setTimeout(() => closeFrame(id),300000)}
+      await load(page,target)
+      const session:Session = {target,history:{documents:0},browser,page,busy:false,timer:setTimeout(() => closeFrame(id),300000)}
       // Handles die with their document. Keep the earlier findings for review.
       page.on('domcontentloaded',() => {
         session.history.documents++
@@ -384,8 +399,10 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
       })
       sessions.set(id,session)
     } catch {
-      await browser?.close()
-      return failure(502,'Check the local URL and Playwright Chromium installation.')
+      // The caller explains how to install a missing browser.
+      if (!browser) throw Error('Chromium did not start')
+      await browser.close()
+      return failure(502,'Cannot load the local page. Check the server and URL, then retry.')
     } finally {
       opening--
     }
@@ -398,9 +415,30 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
   const {page} = session
   const dialogs = page.locator('dialog[open]:visible, [role=dialog]:visible, [role=alertdialog]:visible')
   try {
-    let detail, report
+    if (request.action === 'suspend') {
+      if (!session.paused) {
+        // Stop scripts and timers but keep the page as the user left it.
+        session.paused = await page.context().newCDPSession(page)
+        await session.paused.send('Debugger.enable')
+        await session.paused.send('Debugger.pause')
+      }
+      return {code:200,body:{id}}
+    }
+    if (session.paused) {
+      await session.paused.send('Debugger.disable')
+      await session.paused.detach()
+      session.paused = undefined
+    }
+    let detail, report, inspection
+    const stopped = !await reachable(session.target)
     switch (request.action) {
       case 'open': case 'refresh': break
+      case 'reload':
+        // Keep the last page while the server is down. Open the authorized URL
+        // again, since reloading the current page could repeat a submission.
+        if (stopped) break
+        await load(page,session.target)
+        break
       case 'simulate': {
         const {mode} = request
         if (!['none','forced','reduced','protanopia','deuteranopia','tritanopia'].includes(mode))
@@ -451,12 +489,22 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
             session.opener = handle.asElement() ?? undefined
           }
           await page.mouse.click(x,y)
-        } else detail = await page.evaluate(({x,y}) => {
-          const element = document.elementFromPoint(x,y)
-          if (!element) return 'No element'
-          const css = getComputedStyle(element)
-          return [element.localName,element.textContent?.trim().slice(0,80),css.color,css.backgroundColor,css.fontSize].join(' · ')
-        },{x,y})
+        } else {
+          const found = await page.evaluate(({x,y}) => {
+            const element = document.elementFromPoint(x,y)
+            if (!element) return
+            const css = getComputedStyle(element)
+            let selector = ''
+            for (let node:Element|null = element; node; node = node.parentElement) {
+              const place = node.parentElement ? ':nth-child('+(Array.from(node.parentElement.children).indexOf(node)+1)+')' : ''
+              selector = CSS.escape(node.localName)+place+(selector && ' > '+selector)
+            }
+            return {selector,detail:[element.localName,element.textContent?.trim().slice(0,80),
+              css.color,css.backgroundColor,css.fontSize].join(' · ')}
+          },{x,y})
+          detail = found?.detail ?? 'No element'
+          if (found) inspection = await capture(page,found.selector,false)
+        }
         break
       }
       case 'draft': {
@@ -484,7 +532,7 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
     const {draftLost} = session
     session.draftLost = undefined
     if (draftLost) detail = ['The page loaded again without the CSS draft. Apply it again to keep comparing.',detail].filter(Boolean).join(' ')
-    return {code:200,body:{id,image,detail,report,draftLost}}
+    return {code:200,body:{id,image,detail,report,inspection,stopped,draftLost}}
   } catch {
     await closeFrame(id)
     return failure(502,'Preview stopped. Authorize again.')

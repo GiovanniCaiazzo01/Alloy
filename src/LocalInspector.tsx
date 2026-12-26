@@ -84,7 +84,7 @@ function Provenance({ capture, workspace }: EvidenceProps) {
   </>;
 }
 
-function Evidence({ capture, workspace }: EvidenceProps) {
+export function Evidence({ capture, workspace }: EvidenceProps) {
   const { url, selector, capturedAt, viewport, dom, tokens, computed, theme } = capture;
   const reason = conflict(capture);
   return (

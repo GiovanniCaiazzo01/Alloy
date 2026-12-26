@@ -1,17 +1,23 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 
-function scan(files) {
+// Run with an empty PATH, so that Node.js cannot help.
+const messages = execFileSync('cargo', ['build', '--locked', '--bin', 'alloy', '--message-format=json'],
+  {encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'inherit']})
+const alloy = messages.trim().split('\n').map(line => JSON.parse(line)).find(m => m.executable).executable
+
+function scan(files, run = root => execFileSync(alloy, ['styles', root], {encoding: 'utf8', env: {PATH: ''}})) {
   const root = mkdtempSync('target/styles-')
   try {
     for (const [file, text] of Object.entries(files)) {
       mkdirSync(dirname(join(root, file)), { recursive: true })
       writeFileSync(join(root, file), text)
     }
-    return JSON.parse(execFileSync('cargo', ['run', '--quiet', '--frozen', '-p', 'alloy-cli', '--', 'styles', root], { encoding: 'utf8' }))
+    const output = run(resolve(root))
+    return typeof output === 'string' ? JSON.parse(output) : output
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -154,4 +160,40 @@ test('Vue template bindings retain offsets and separate literals from runtime va
     ['Badge','class',"'fixed'",['fixed'],false],
     ['Badge','style','theme',{},true],
   ])
+})
+
+test('an alias leads through a barrel and wrapper to one precise use', () => {
+  const app = `import {Action} from '@/ui'
+    /* é🎨 */ export const Pay = ({size, tone}) => <Action size={size} className={\`x-\${tone}\`}/>`
+  const action = `import {cn, control} from '../lib'
+    export function Action({size}) { return <button className={cn(control({size}), 'ring')}/> }`
+  const files = {
+    'tsconfig.json': '{"compilerOptions":{"paths":{"@/*":["src/*"]}}}',
+    'src/lib/index.ts': "export * from './cn'; export * from './control'",
+    'src/lib/cn.ts': "import {clsx} from 'clsx'\nexport const cn = (...all: string[]) => clsx(all)",
+    'src/lib/control.ts': `import {cva} from 'class-variance-authority'
+      export const control = cva('control', {variants: {size: {sm: 'h-8', lg: 'h-12'}}})`,
+    'src/ui/index.ts': "export {Action} from './Action'",
+    'src/ui/Action.tsx': action,
+    'src/App.tsx': app,
+  }
+  const {styles, composition} = scan(files)
+  assert.deepEqual(composition.map(({file, start, end, component, target}) =>
+    [file, app.slice(start, end), component, target.file, action.slice(target.start, target.end)]),
+  [['src/App.tsx', 'Action', 'Pay', 'src/ui/Action.tsx', 'Action']])
+  const [use, recipe] = styles
+  assert.deepEqual([use.unknown, use.variants, app.slice(use.start, use.end)], [true, [], '`x-${tone}`'])
+  assert.equal(recipe.unknown, false)
+  assert.deepEqual(recipe.origins.map(({file, tokens, variant}) => [file.split('/').at(-1), ...tokens, variant]), [
+    ['control.ts', 'control', undefined], ['control.ts', 'h-8', {size: 'sm'}],
+    ['control.ts', 'h-12', {size: 'lg'}], ['Action.tsx', 'ring', undefined],
+  ])
+})
+
+test('a syntax error names the file and prints no report', () => {
+  const {status, stdout, stderr} = scan({'ok.tsx': 'export const A = 1', 'ui/bad.tsx': 'const = 1'},
+    root => spawnSync(alloy, ['styles', root], {encoding: 'utf8', env: {PATH: ''}}))
+  assert.equal(status, 1)
+  assert.equal(stdout, '')
+  assert.match(stderr, /ui\/bad\.tsx: \S/)
 })
