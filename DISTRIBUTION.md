@@ -28,20 +28,20 @@ No name is reserved, and a missing package does not guarantee that a registry wi
 
 ## Private candidates
 
-Candidates cover Linux x86_64, macOS Apple Silicon and Windows x64. Build
+Candidates cover Linux, macOS and Windows on the five targets below. Build
 each one on its own platform. The builder writes to
 `target/candidates/<target>/`. Keep all artifacts private. Do not tag, publish or redistribute this rehearsal.
 
 | Host | Target directory | Candidate status |
 | --- | --- | --- |
-| Linux x86_64 | `linux-x64` | Native archive, offline npm, Linux Homebrew and Arch PKGBUILD |
-| Linux ARM64 | `linux-arm64` | Definition and recipe tests only. Native qualification pending |
-| macOS Apple Silicon | `darwin-arm64` | Native archive and offline npm. Homebrew formula generated, installation unverified |
+| Linux x86_64 | `linux-x64` | Native archive, offline npm, Homebrew and Arch PKGBUILD |
+| Linux ARM64 | `linux-arm64` | Native archive, offline npm, Homebrew and Arch Linux ARM PKGBUILD |
+| macOS Apple Silicon | `darwin-arm64` | Native archive, offline npm and Homebrew |
+| macOS Intel | `darwin-x64` | Native archive, offline npm and Homebrew |
 | Windows x64 | `win32-x64` | Native archive and offline npm |
-| macOS Intel | `darwin-x64` | Definition and recipe tests only. Unverified |
 
 Windows ARM64, WinGet and a Docker distribution image remain optional follow-ups.
-Docker is used here only for the isolated Arch test. Cargo builds from
+Docker is used here only to install the recipes in isolation. Cargo builds from
 source separately from the four candidate installation channels.
 
 ### Check every platform
@@ -51,17 +51,31 @@ candidate on a GitHub-hosted runner, installs it there and discards it. It
 uploads and publishes nothing. Start it by hand, or open a pull request that
 changes the CLI sources, the locked packages or the packaging scripts.
 
-| Check, run on 2026-12-26 | Linux x64 | macOS Apple Silicon | Windows x64 |
-| --- | --- | --- | --- |
-| Both checksums | Passed | Passed | Passed |
-| Archive, with no tools on PATH | Passed | Passed | Passed |
-| npm install and `npx` from the staged tarball, offline | Passed | Passed | Passed |
-| Cargo installation from source | Passed | Passed | Passed |
+| Check, run on 2026-12-26 | Linux x64 | Linux ARM64 | macOS Apple Silicon | macOS Intel | Windows x64 |
+| --- | --- | --- | --- | --- | --- |
+| Both checksums | Passed | Passed | Passed | Passed | Passed |
+| Archive, with no tools on PATH | Passed | Passed | Passed | Passed | Passed |
+| npm install and `npx` from the staged tarball, offline | Passed | Passed | Passed | Passed | Passed |
+| Cargo installation from source | Passed | Passed | Passed | Passed | Passed |
+| Homebrew install, `--help`, `brew test` and removal | Passed | Passed | Passed | Passed | Not applicable |
+| Arch install, `--help` and removal | Passed | Passed | Not applicable | Not applicable | Not applicable |
 
 Each entry point runs `--help` and `--version`, opens a sample project, then
 previews, applies and undoes a source edit in Chromium. `npx` checks only
-`--version`. The archive and npm checks cannot reach a Rust toolchain.
-Older system versions, Windows without the Visual C++ runtime, Gatekeeper, SmartScreen and antivirus prompts are
+`--version`. The Homebrew and Arch checks open and index the project without a
+browser, so they skip the edit. The archive and npm checks cannot reach a Rust toolchain.
+The runners were Ubuntu 26.04 x86_64, Ubuntu 24.04 ARM64,
+macOS 15 Intel, the current GitHub macOS image for Apple Silicon and the current
+Windows image.
+Both Arch systems ran in containers on Ubuntu. Homebrew ran in the Ubuntu 24.04
+container of Homebrew 7.0.22 on Linux and on the runner itself on macOS.
+Homebrew warns that it no longer supports macOS Intel.
+
+These combinations are untested: other system versions, musl Linux such as
+Alpine, Homebrew on other Linux distributions or for a user who does not own the
+installation, a desktop installation of Arch on
+ARM64, and a recipe that downloads its archive, because no release exists.
+Windows without the Visual C++ runtime, Gatekeeper, SmartScreen and antivirus prompts are
 unverified. The binaries are unsigned, so expect a warning on a downloaded copy.
 
 ### What each installation needs
@@ -88,7 +102,8 @@ Node.js, this checkout and its `node_modules`.
 The operator used separate clean, offline microVMs for the package managers.
 Those runs included a bundled Python, which candidates no longer contain.
 On Ubuntu with glibc 2.35 the Homebrew install correctly failed its check.
-The formula now checks the bundled Node.js instead, and has not been rerun.
+The formula now checks the bundled Node.js instead. It has been rerun only
+where the system is new enough, [as listed above](#check-every-platform).
 
 ### Redistribution rights
 
@@ -219,7 +234,8 @@ trusted `SHA256SUMS` in an empty `target/candidates/linux-x64/` directory.
 Skip the build and rehearsal commands for this checkout. Regenerate only
 the recipes with `python3 scripts/candidate.py --recipes target/candidates/linux-x64`.
 The generator verifies each archive against its unique checksum
-entry and writes a target-specific
+entry. It also reads the headers of the launcher, Node.js and the parser, and
+stops if any was built for another platform. It then writes a target-specific
 `alloy-studio.rb` and, on Linux, `PKGBUILD` beside it. The Arch package
 version follows the manifest, replacing any hyphen with an underscore. The download URL
 retains the exact upstream version. Regenerate after every artifact change.
@@ -228,7 +244,8 @@ For a clean private install check, use a disposable matching system with
 dependencies already installed and network access disabled.
 
 - Homebrew requires a local tap. Copy the generated formula into the tap’s
-  `Formula/alloy-studio.rb`. Stage the verified archive at the path printed by
+  `Formula/alloy-studio.rb` and run
+  `brew trust --formula local/private/alloy-studio`. Stage the verified archive at the path printed by
   `brew --cache --build-from-source local/private/alloy-studio` for a tap named
   `local/private`. With an offline copy of Homebrew’s signed formula index for removal, `HOMEBREW_NO_AUTO_UPDATE=1`, `HOMEBREW_NO_INSTALL_FROM_API=1` and
   `HOMEBREW_NO_ANALYTICS=1`, run
@@ -238,17 +255,21 @@ dependencies already installed and network access disabled.
   an empty directory. Run `makepkg --cleanbuild --install` as a regular user
   with local package installation privileges.
 
-Use that same candidate directory for the Arch check in a disposable Linux x86_64
-Docker environment with the pinned offline image from the test kit.
+Two scripts run these checks on the candidate built for the current machine.
+They need Docker on Linux, with a Homebrew image and an Arch base-devel image
+already pulled. The containers have no network.
 
 ```sh
-docker load -i ~/.ngraph-kit/arch-base-devel.tar.gz &&
-bash scripts/test-arch.sh
+bash scripts/test-homebrew.sh ghcr.io/homebrew/brew:latest &&
+bash scripts/test-arch.sh archlinux:base-devel
 ```
 
-The check regenerates the recipes, verifies both checksums and runs
-`makepkg`, installation, non-owner Studio indexing and removal in an
-offline container.
+Both regenerate the recipes, verify both checksums, install, run `--help`, index a
+project, remove the package and check that nothing is left. The Arch script runs
+Studio as a user who does not own the installation. The `archlinux` image covers x86_64 only. For ARM64 the
+[Release candidates](.github/workflows/candidates.yml) workflow imports the
+signed Arch Linux ARM system. On macOS the Homebrew script changes the machine
+it runs on, so it starts only when `CI` is set.
 
 For each install, confirm `alloy-studio --version` prints `alloy-studio 1.0.0`.
 Run `alloy-studio --help` and `alloy-studio studio .` as a non-owner in

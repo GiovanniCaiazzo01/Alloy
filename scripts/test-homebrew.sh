@@ -29,7 +29,9 @@ if [ "$(uname -s)" = Darwin ]; then
 fi
 
 (cd "$dir" && shasum -a 256 -c SHA256SUMS)
-export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_FROM_API=1 HOMEBREW_NO_ANALYTICS=1
+export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1
+# The offline container includes the core tap. Elsewhere this would clone it.
+[ "$(uname -s)" = Darwin ] || export HOMEBREW_NO_INSTALL_FROM_API=1
 formula=local/private/alloy-studio
 tap=$(brew --repository)/Library/Taps/local/homebrew-private
 mkdir -p "$tap/Formula"
