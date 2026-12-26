@@ -1,57 +1,14 @@
 import { createServer } from 'node:http'
 import assert from 'node:assert/strict'
-import { spawn, execFileSync } from 'node:child_process'
-import { watch, readFileSync, mkdtempSync, renameSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
+import { watch, readFileSync, renameSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
 import { resolve, join } from 'node:path'
-import { createInterface } from 'node:readline'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from '@playwright/test'
-
-execFileSync('npm',['run','portable'])
-const artifacts = execFileSync('cargo',[
-  'build','--frozen','--bin','alloy-studio','--features','studio',
-  '--target-dir','target/studio-tests','--message-format=json',
-],{encoding:'utf8'}).trim().split('\n').map(line => JSON.parse(line))
-const cli = artifacts.find(item => item.target.name === 'alloy-studio' && item.executable).executable
-
-async function studioPage(t) {
-  const browser = await chromium.launch()
-  t.after(() => browser.close())
-  return browser.newPage()
-}
-
-async function listen(t,server) {
-  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve))
-  t.after(() => server.close())
-  return 'http://127.0.0.1:'+server.address().port
-}
-
-async function launch(t, explicit = true, env = process.env) {
-  const root = mkdtempSync(resolve('target/studio-'))
-  const write = (file, data) => writeFileSync(join(root,file), data)
-  write('theme.css', ':root { --ink: blue }')
-  const child = spawn(cli, explicit ? ['studio',root] : [], {
-    env, cwd: explicit ? process.cwd() : root, stdio: ['ignore','pipe','inherit'],
-  })
-  t.after(() => {
-    child.kill()
-    rmSync(root,{recursive:true,force:true})
-  })
-  const {value} = await createInterface({input:child.stdout})[Symbol.asyncIterator]().next()
-  const url = new URL(value)
-  assert.equal(url.hostname,'127.0.0.1')
-  const token = url.hash.slice(1)
-  assert.match(token,/^[a-f0-9]{64}$/)
-  const headers = {authorization:'Bearer '+token}
-  const request = (body, extra = {}) => fetch(url.origin+'/api', {
-    headers:{...headers,...extra}, method:body ? 'POST':'GET', body:body ? JSON.stringify(body) : undefined,
-  })
-  return {url,token,request,root,write}
-}
+import { launch, listen, studioPage } from './launch.mjs'
 
 test('default launch serves offline Studio and protects the selected workspace', {timeout:15000}, async t => {
-  const {url, request,root} = await launch(t,false)
+  const {url, request,root} = await launch(t,{explicit:false})
   assert.match(await (await fetch(url)).text(), /Alloy · Token Studio/)
   assert.equal((await request(null,{authorization:''})).status,401)
   assert.equal((await request(null,{origin:'https://example.invalid'})).status,403)
@@ -256,7 +213,7 @@ test('an iframe fixture without a Storybook canvas still supports inspection', a
 })
 
 test('missing Chromium explains recovery while static indexing stays available', async t => {
-  const {request} = await launch(t,true,{...process.env,PLAYWRIGHT_BROWSERS_PATH:resolve('target/no-browsers')})
+  const {request} = await launch(t,{env:{...process.env,PLAYWRIGHT_BROWSERS_PATH:resolve('target/no-browsers')}})
   const {origin,requests} = await stories(t)
   const response = await request({type:'inspect',authorized:true,url:origin,selector:'button'})
   assert.equal(response.status,503)

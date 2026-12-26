@@ -16,6 +16,7 @@
     "preview": "vite preview",
     "test": "vitest run src",
     "test:cli": "node --test --test-concurrency=2 crates/alloy-cli/tests/*.test.mjs scripts/exchange.test.mjs",
+    "check:integration": "node scripts/check-integration.mjs",
     "visual": "node crates/alloy-cli/src/visual.ts",
     "e2e": "playwright test",
     "storybook": "storybook dev -p 6006",
