@@ -69,6 +69,48 @@ test("invalid import is reversible and clipboard failure is visible", async ({
   await page.getByLabel("Undo").click();
   await expect(page.getByLabel("HEX", { exact: true })).toHaveValue("#FFC404");
 });
+test("inspect a two-brand resolver document by context before importing", async ({ page }) => {
+  await page.getByLabel("Import", { exact: true }).click();
+  await page.getByLabel("JSON file").setInputFiles("examples/brands/tokens.json");
+  await expect(page.getByText("Resolver documents can be inspected but not imported.")).toBeVisible();
+  await expect(page.getByText("Apply import")).toBeDisabled();
+  await page.getByText("Inspect resolved tokens").click();
+  const axis = (name: string) => page.getByRole("dialog").getByRole("combobox", { name });
+  const row = (path: string) => page.getByRole("listitem").filter({ has: page.getByText(path, { exact: true }) });
+
+  await expect(row("action")).toContainText('"components":[0,0,1]');
+  await axis("brand").selectOption("sun");
+  await expect(row("action")).toContainText('"components":[1,0.5,0]');
+  await expect(row("accent")).toContainText('"owner":"sun team"');
+  await axis("mode").selectOption("dark");
+  await expect(row("action")).toContainText('"components":[0.1,0.1,0.2]');
+  await expect(row("accent")).toContainText('"owner":"dark mode"');
+
+  await axis("density").selectOption("compact");
+  await expect(row("space.gap")).toContainText('"{space.unit}"→ {"value":2,"unit":"px"}');
+  await expect(row("space.gap")).toContainText("Type inherited from a group");
+  await axis("contrast").selectOption("high");
+  await expect(row("outline")).toContainText('"style":"double","color":{"colorSpace":"srgb","components":[0.1,0.1,0.2]}');
+  await axis("motion").selectOption("reduce");
+  await expect(row("fade")).toContainText('"value":0');
+  await expect(row("target")).toHaveCount(0);
+  await axis("platform").selectOption("touch");
+  await expect(row("target")).toContainText('"value":44');
+  await axis("platform").selectOption("");
+  await expect(row("target")).toHaveCount(0);
+
+  await expect(page.getByText("5 with problems")).toBeVisible();
+  await expect(row("draft.entry")).toContainText("cycle: draft.entry -> draft.loop -> draft.back -> draft.loop (line 32)");
+  await expect(row("draft.lost")).toContainText("missing value: draft.lost -> palette.moon (line 34)");
+  await expect(row("draft.sizes.ratio")).toContainText("expected dimension, found number (line 37)");
+
+  await page.addScriptTag({ path: "node_modules/axe-core/axe.min.js" });
+  const issues = await page.evaluate(async () => {
+    const axe = (window as unknown as { axe: typeof import("axe-core") }).axe;
+    return (await axe.run("dialog")).violations.map(v => v.id + " " + v.nodes[0].html);
+  });
+  expect(issues).toEqual([]);
+});
 test("swap preset, restore and keep changes across invalid edits", async ({
   page,
 }) => {

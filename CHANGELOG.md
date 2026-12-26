@@ -10,7 +10,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 - Export a [Tailwind v3 preset](README.md#use-the-tailwind-v3-preset) from Studio or with `alloy build --format tailwind-v3`.
 - Build and check private [macOS Apple Silicon and Windows x64 candidates](DISTRIBUTION.md#check-every-platform) alongside Linux x64, including `npx` and Cargo entry points ([#113](../../issues/113)).
 - Open a project in [Studio without Node.js](README.md#open-a-project-without-nodejs) to browse its CSS tokens, and see the checked-out branch and revision in every view ([#74](../../issues/74)).
-
+- [Inspect a DTCG file](README.md#editing-and-recovering-a-studio-session) in Studio’s Import dialog or with the library’s `inspect` request. Choose brand, mode and other contexts, compare authored and resolved values, see where each type comes from and find cycles, missing references and type conflicts by line ([#76](../../issues/76)).
 - `verify_css` names the changed file and both revisions when it rejects a stale request, and deletes its optional local history on request ([#108](../../issues/108)).
 
 ### Changed
@@ -23,6 +23,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 
 ### Fixed
 
+- Source ranges of failed DTCG aliases point to the declaration that closes the cycle, names the missing token or conflicts, not to the first alias that reaches it ([#76](../../issues/76)).
 - Closing a Studio dialog no longer takes focus back from a control you already moved to.
 - `alloy-studio mcp --http` explains when its [loopback port is unavailable](README.md#optional-streamable-http) instead of printing a stack trace ([#110](../../issues/110)).
 - Include third-party license texts in the web app, the standalone file and [private candidates](DISTRIBUTION.md#private-candidates) ([#112](../../issues/112)).
