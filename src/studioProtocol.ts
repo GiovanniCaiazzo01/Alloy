@@ -31,7 +31,7 @@ export type Definition = {
 }
 
 /** HTTP only. Consent applies to one capture and is never part of StudioEvent. */
-export type InspectRequest = { type: 'inspect', authorized: true, url: string, selector: string }
+export type InspectRequest = { type: 'inspect', authorized: true, url: string, selector: string, theme?: 'light' | 'dark' }
 
 export type Inspection = {
   url: string
@@ -42,6 +42,11 @@ export type Inspection = {
   computed: Record<string, string>
   /** Nearest first. Omitted for uncertain paint. */
   backgrounds?: string[]
+  theme: 'light' | 'dark'
+  /** Composited from `backgrounds`. Omitted when they do not settle a color. */
+  computedBackground?: string
+  /** Read from pixels behind the text. Omitted when nothing could be measured. */
+  observedBackground?: string | 'mixed' | 'covered'
   attributes: Record<string, string>
   styles: {
     property: string
@@ -96,11 +101,16 @@ export type Simulation = 'none'|'forced'|'reduced'|'protanopia'|'deuteranopia'|'
 export type OrbitAction =
   | {action:'simulate',id:string,mode:Simulation}
   | {action:'open', authorized:true, url:string, width:number, theme:'light'|'dark'}
-  | {action:'close'|'refresh'|'accessibility'|'escape', id:string}
+  | {action:'close'|'refresh'|'reload'|'suspend'|'accessibility'|'escape', id:string}
   | {action:'click'|'inspect', id:string, x:number, y:number}
   | {action:'draft', id:string, name:string, value:string}
 
-export type OrbitResult = {id:string, image:string, detail?:string, report?:AccessibilityReport, draftLost?:boolean}
+export type OrbitResult = {
+  id:string, image:string, detail?:string, report?:AccessibilityReport, inspection?:Inspection
+  /** The local server refused a connection, so the image can be out of date. */
+  stopped?:boolean
+  draftLost?:boolean
+}
 
 export type AccessibilityReport = {
   impact:AuditItem[]

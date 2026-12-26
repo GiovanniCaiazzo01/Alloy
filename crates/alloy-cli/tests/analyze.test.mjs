@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 
 function workspace(t, files) {
@@ -11,7 +11,7 @@ function workspace(t, files) {
     mkdirSync(dirname(join(root, file)), {recursive:true})
     writeFileSync(join(root, file), text)
   }
-  const run = (...args) => execFileSync('cargo', ['run','--quiet','--frozen','--bin','alloy-studio','--','analyze', root, ...args], {encoding:'utf8'})
+  const run = (...args) => execFileSync('cargo', ['run','--quiet','--locked','--bin','alloy-studio','--','analyze', root, ...args], {encoding:'utf8'})
   run.write = (file, text) => writeFileSync(join(root,file),text)
   return Object.assign(run,{root})
 }
@@ -93,7 +93,7 @@ test('keeps duplicate names separate, handles large Unicode usage lists and repo
   assert.deepEqual(results.map(r => [r.confirmed.definition.file,r.confirmed.consumers.length]),
     [['a/Button.tsx',0],['b/Button.tsx',1000]])
   assert.equal(JSON.parse(run('--json','--usage',name)).components.length,1)
-  assert.match(run('--name','Unmatched'), /No matching components/)
+  assert.equal(run('--name','Unmatched'), 'No matching components\n')
   assert.deepEqual(JSON.parse(workspace(t,{})('--json')).components,[])
 })
 
@@ -586,4 +586,84 @@ test('Next.js global descendants do not become local CSS Module exports', t => {
   const routes = name => JSON.parse(run('--forward',name)).consumers.filter(id => id.startsWith('route:'))
   assert.deepEqual(routes('--nav'),['route:/shop/cart'])
   assert.deepEqual(routes('--label'),['route:/help'])
+})
+
+test('stories explain why a component is present, uncertain or missing', t => {
+  const run = workspace(t,{
+    'Button.tsx':'export const Button = () => <button/>',
+    'Orphan.tsx':'export const Orphan = () => <i/>',
+    'index.ts':"export * from './Button'\nexport {Button as Action} from './Button'",
+    'Button.stories.tsx':"import {Action} from './index'\nexport default {component:Action}",
+  })
+  const [button,orphan] = JSON.parse(run('--json')).components
+  assert.deepEqual(button.confirmed.stories.map(use => [use.file,use.line,use.column]),[['Button.stories.tsx',2,27]])
+  assert.equal(orphan.coverage.stories,'missing')
+
+  run.write('Icons.stories.tsx',`import {Star} from '@acme/icons'
+export default {title:'Icons'}
+export const All = {render:() => <><Star/><Gone/></>}`)
+  run.write('Late.stories.tsx','export default {component:Later}')
+  const report = JSON.parse(run('--json'))
+  assert.deepEqual(report.reasons,{
+    'Icons.stories.tsx':'Star comes from @acme/icons, which is not indexed (line 3, column 37)',
+    'Late.stories.tsx':'Later is not a known component (line 1, column 27)',
+  })
+  assert.deepEqual(report.incomplete,Object.keys(report.reasons))
+  assert.deepEqual(report.components.map(c => c.coverage.stories),['present','unknown'])
+  const search = run('--name','Star')
+  assert.match(search,/^No matching components found, but the search is incomplete\n/)
+  assert.match(search,/Incomplete analysis Late.stories.tsx: Later is not a known component/)
+})
+
+test('dynamic classes on Svelte components are unknown props', t => {
+  const run = workspace(t,{
+    'Card.svelte':'<p>Card</p>',
+    'Page.svelte':"<script>import Card from './Card.svelte'</script>\n<Card class=\"{tone}\"/><Card class=\"wide\"/>",
+  })
+  const [card] = JSON.parse(run('--json','--name','Card')).components
+  assert.equal(card.confirmed.consumers.length,2)
+  assert.deepEqual(card.observed.props,{class:['wide']})
+  assert.deepEqual(card.unknown.filter(reason => reason.startsWith('dynamic prop')),['dynamic prop at Page.svelte:2:13'])
+})
+
+test('component search needs no Node.js', t => {
+  const run = workspace(t,{
+    'Card.vue':`<template><b class="card">x</b></template>
+<style scoped lang="scss">@use 'palette'; .card { color: palette.$ink; border: #{$side} }</style>`,
+    'palette.scss':'$ink: red;',
+  })
+  run()
+  const report = JSON.parse(execFileSync(resolve('target/debug/alloy-studio'),['analyze',run.root,'--json'],{env:{PATH:''},encoding:'utf8'}))
+  const [{inferred:{tokens:[ink]},unknown}] = report.components
+  const [{selector,start,end,...reference}] = ink.references
+  assert.deepEqual(reference,{file:'Card.vue',scoped:true})
+  const source = readFileSync(join(run.root,'Card.vue'),'utf8')
+  assert.deepEqual([source.slice(selector.start,selector.end),source.slice(start,end)],['.card','palette.$ink'])
+  assert.ok(unknown.includes('dynamic style'))
+})
+
+test('a primitive reaches cart and pay through a layout in both themes without Node.js', t => {
+  const page = "export default function Page() { return <p>x</p> }"
+  const run = workspace(t,{
+    'theme.css':`:root { --blue: #00f; --ink: var(--blue) }
+.dark { --ink: var(--blue) }
+.shop { color: var(--ink) }`,
+    'app/(shop)/layout.tsx':'export default function Shop({children}) { return <main className="shop">{children}</main> }',
+    'app/(shop)/cart/page.tsx':page, 'app/(shop)/pay/page.tsx':page, 'app/help/page.tsx':page,
+  })
+  run()
+  const trace = (...args) => JSON.parse(execFileSync(resolve('target/debug/alloy-studio'),['analyze',run.root,...args],{env:{PATH:''},encoding:'utf8'}))
+  const forward = trace('--forward','--blue')
+  assert.deepEqual(forward.consumers.filter(id => id.startsWith('route:')).sort(),['route:/cart','route:/pay'])
+  const from = path => forward.edges[path[0]].to
+  assert.deepEqual([...new Set(forward.paths.map(from))],['--ink','context:.dark:--ink@theme.css:51'])
+  assert.equal(new Set(forward.paths.map(String)).size,4)
+
+  const reverse = trace('--reverse','route:/pay')
+  assert.ok(reverse.consumers.includes('--blue'))
+  assert.ok(!reverse.consumers.some(id => id.includes('cart')))
+  const uses = reverse.edges.find(edge => edge.type === 'uses')
+  assert.equal(uses.evidence,'inferred')
+  assert.equal(uses.source.file,'app/(shop)/layout.tsx')
+  assert.equal(uses.source.selectorReference.file,'theme.css')
 })

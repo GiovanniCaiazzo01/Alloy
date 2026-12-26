@@ -11,7 +11,7 @@ directory. Other rules keep their default warning severity.
 ```
 
 ```sh
-cargo run --quiet --frozen --bin alloy-studio -- lint ./project --config rules.json
+cargo run --quiet --locked --bin alloy-studio -- lint ./project --config rules.json
 ```
 
 The sample defines both custom properties. In the button rule only, replace

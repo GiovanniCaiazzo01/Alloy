@@ -21,7 +21,7 @@ function fixture(t) {
     const input = calls.map((args,id) => JSON.stringify({jsonrpc:'2.0',id,
       ...(args === 'list' ? {method:'tools/list'} :
         {method:'tools/call',params:{name:'verify_css',arguments:args}})})).join('\n')+'\n'
-    const result = spawnSync('cargo',['run','--quiet','--frozen','--bin','alloy-studio','--','mcp',root],{
+    const result = spawnSync('cargo',['run','--quiet','--locked','--bin','alloy-studio','--','mcp',root],{
       input,encoding:'utf8',timeout:30000,
       env:{...process.env,ALLOY_MCP_VERIFY:JSON.stringify({file:'theme.css',...policy})},
     })
@@ -109,6 +109,79 @@ test('every mode keeps its rights and answers with a documented stop reason', t 
   }
 })
 
+test('one real project separates passed, failed, unavailable and denied checks', t => {
+  const {root,run,read,write} = fixture(t)
+  const shop = readFileSync('examples/shop/app/theme.css','utf8')
+  write('theme.css',shop)
+  // The example's home link and checkout button. A script that ran would remove both.
+  write('shop.html',`<!doctype html><html lang="en"><title>Shop</title><main>
+<a href="/checkout" style="color:var(--color-action)">Go to checkout</a>
+<button style="background:var(--color-primary-500)">Pay now</button></main>
+<script>document.body.innerHTML='<img src="x">'</script></html>`)
+  const policy = {mode:'ci',execute:true,html:'shop.html'}
+  const check = {operation:'check',browser:true}
+  const statuses = report => report.results.map(r => [r.check,r.status,r.reason])
+  const [report] = run(policy,check)
+  assert.deepEqual(statuses(report),[['validation','passed',undefined],['lint','failed',undefined],
+    ['accessibility','failed',undefined],['responsive','passed',undefined],['screenshot','unavailable','baseline-required']])
+  assert.deepEqual([...new Set(report.findings.map(f => [f.check,f.rule,f.source.file].join()))],
+    ['lint,unused-token,theme.css','accessibility,color-contrast,shop.html',
+      'accessibility,page-has-heading-one,shop.html'])
+  assert.deepEqual(report.sources.map(s => [s.role,s.file,s.revision]),[['stylesheet','theme.css',hash(shop)],
+    ['html','shop.html',hash(readFileSync(root+'/shop.html'))]])
+  const [denied] = run({...policy,execute:false},check)
+  assert.equal(denied.stop,'execution-denied')
+  assert.deepEqual(statuses(denied),[['validation','passed',undefined],['lint','failed',undefined],
+    ...['accessibility','responsive','screenshot'].map(name => [name,'denied','execution-denied'])])
+  const [missing] = run({...policy,html:'missing.html'},check)
+  assert.deepEqual(statuses(missing).slice(2),
+    ['accessibility','responsive','screenshot'].map(name => [name,'unavailable','fixture-required']))
+  assert.equal(read(),shop)
+})
+
+test('findings are paged against one revision', t => {
+  const {run,write} = fixture(t)
+  const css = ':root{--ink:#123}a{color:var(--ink)}'+Array.from({length:45},(_,i) => `.a${i}{color:#abc}`).join('')
+  write('theme.css',css)
+  const revision = hash(css)
+  const pages = run({mode:'read'},{operation:'check'},{operation:'check',revision,offset:20},
+    {operation:'check',revision,offset:40,limit:50},{operation:'check',revision:hash('old'),offset:20},
+    ...[{offset:-1},{limit:0},{limit:51},{offset:'1'},{revision:'x'}].map(args => ({operation:'check',...args})))
+  assert.deepEqual(pages.slice(0,3).map(p => [p.findings.length,p.total,p.nextOffset,p.revision]),
+    [[20,45,20,revision],[20,45,40,revision],[5,45,null,revision]])
+  const contexts = pages.slice(0,3).flatMap(p => p.findings.map(f => f.context))
+  assert.equal(new Set(contexts).size,45)
+  assert.equal(pages[3].stop,'stale-revision')
+  assert.deepEqual(pages[3].findings,[])
+  for (const page of pages.slice(4)) assert.equal(page.stop,'invalid-arguments')
+  // Long values stop a page at 64 KiB before its item limit.
+  write('theme.css',Array.from({length:6},(_,i) => `.a${i}{margin:1px ${'\\"'.repeat(5000)}}`).join(''))
+  const [large] = run({mode:'read'},{operation:'check'})
+  assert.ok(large.findings.length < large.total && large.nextOffset === large.findings.length,JSON.stringify(large).slice(0,300))
+})
+
+test('a file changed while the browser runs invalidates the evidence', async t => {
+  const {root,write} = fixture(t)
+  const policy = {mode:'ci',file:'theme.css',execute:true,html:'page.html',baseline:'baseline.css'}
+  const {call} = verification({path:realpathSync(root),unchanged:() => true},'target/debug/alloy-studio',policy)
+  const launch = chromium.launch.bind(chromium)
+  for (const file of ['theme.css','page.html','baseline.css']) {
+    write('theme.css',original)
+    write('page.html','<!doctype html><html lang="en"><title>Page</title><main>Text</main></html>')
+    write('baseline.css',original)
+    const before = hash(readFileSync(root+'/'+file))
+    const mock = t.mock.method(chromium,'launch',options => {
+      write(file,'main{color:red}')
+      return launch(options)
+    })
+    const {structuredContent:report} = await call({operation:'check',browser:true},new AbortController().signal)
+    mock.mock.restore()
+    assert.equal(report.stop,'stale-revision')
+    assert.deepEqual(report.conflict,{file,expected:before,actual:hash('main{color:red}')})
+    assert.deepEqual([report.findings,report.checks,report.results,report.sources,report.total],[[],[],[],[],0])
+  }
+})
+
 test('an edit made during verification is reported and never overwritten', async t => {
   const {root,read,write} = fixture(t)
   const path = realpathSync(root)
@@ -118,8 +191,12 @@ exec '${path}/../debug/alloy-studio' "$@"
 `)
   chmodSync(path+'/alloy',0o755)
   const {call} = verification({path,unchanged:() => true},path+'/alloy',
-    {mode:'autonomous',file:'theme.css',write:true})
-  const {structuredContent:report} = await call(patch,new AbortController().signal)
+    {mode:'autonomous',file:'theme.css',write:true,execute:true,html:'page.html'})
+  write('page.html','<!doctype html><title>Page</title>')
+  const launch = t.mock.method(chromium,'launch')
+  const {structuredContent:report} = await call({...patch,browser:true},new AbortController().signal)
+  assert.equal(launch.mock.callCount(),0)
+  assert.deepEqual([report.findings,report.results],[[],[]])
   const actual = hash('main{color:red}')
   assert.equal(report.stop,'stale-revision')
   assert.equal(report.applied,false)

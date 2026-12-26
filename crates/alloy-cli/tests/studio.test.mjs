@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import assert from 'node:assert/strict'
-import { cpSync, mkdtempSync, watch, readFileSync, renameSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
+import { appendFileSync, cpSync, mkdtempSync, watch, readFileSync, renameSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
 import { basename, resolve, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
@@ -24,7 +24,8 @@ test('default launch serves offline Studio and protects the selected workspace',
 })
 
 test('HTTP and WebSocket share cancellation, stale graphs and recovery', {timeout:20000}, async t => {
-  const {request,url,token,write,root} = await launch(t)
+  const {env,pause,resume} = pausedScan(t)
+  const {request,url,token,write,root} = await launch(t,{env})
   write('Button.tsx', "export function Button({tone}: {tone: 'quiet' | 'loud'}) { return <button>{tone}</button> }")
   const page = await studioPage(t)
   await page.goto(url.origin)
@@ -50,10 +51,13 @@ test('HTTP and WebSocket share cancellation, stale graphs and recovery', {timeou
   await page.evaluate(() => window.socket.send(JSON.stringify({type:'index',path:'../other'})))
   assert.match((await next('error')).error,/Outside/)
   assert.equal((await (await request()).json()).status,'idle')
+  pause()
   assert.equal((await (await request({type:'index'})).json()).status,'indexing')
-  await send('cancel')
   await next('indexing')
+  await next('linking')
+  await send('cancel')
   await next('cancelled')
+  resume()
   assert.equal((await (await request()).json()).status,'cancelled')
   await send('index')
   await next('indexing')
@@ -140,6 +144,31 @@ test('embedded palette opens indexed definitions at their source coordinates', {
     const link = page.getByRole('link',{name:'Open in VS Code'})
     assert.equal(await link.getAttribute('href'),'vscode://file'+encodeURI(root)+'/'+location)
   }
+})
+
+test('a renamed export opens at its new position', {timeout:20000}, async t => {
+  const {url,root,write} = await launch(t)
+  write('Icon.tsx','export function Icon() { return <i/> }')
+  write('Page.tsx',"import {Icon} from './Icon'\nexport const Page = () => <Icon/>")
+  const page = await studioPage(t)
+  page.setDefaultTimeout(5000)
+  await page.goto(url.href)
+  await page.getByText(/nodes indexed/).waitFor()
+  const open = async name => {
+    await page.keyboard.press('Control+k')
+    const search = page.getByRole('combobox',{name:/Search commands/})
+    await search.fill(name)
+    await page.getByRole('option',{name:new RegExp(name)}).first().waitFor()
+    await search.press('Enter')
+    return page.getByRole('link',{name:'Open in VS Code'}).getAttribute('href')
+  }
+  const target = 'vscode://file'+encodeURI(root)+'/Icon.tsx:'
+  assert.equal(await open('Icon'),target+'1:17')
+  await page.keyboard.press('Escape')
+  write('Icon.tsx','// Moved\nexport function Glyph() { return <i/> }')
+  write('Page.tsx',"import {Glyph} from './Icon'\nexport const Page = () => <Glyph/>")
+  await page.getByRole('button',{name:'Reindex'}).click()
+  assert.equal(await open('Glyph'),target+'2:17')
 })
 
 async function stories(t) {
@@ -230,6 +259,9 @@ test('missing Chromium explains recovery while static indexing stays available',
   assert.equal(state.status,'ready')
   assert.ok(state.snapshot.nodes.includes('--ink'))
   assert.ok(state.registry.some(item => item.name === '--ink'))
+  const orbit = await request({type:'orbit',action:'open',authorized:true,url:origin,width:360,theme:'light'})
+  assert.equal(orbit.status,503)
+  assert.match((await orbit.json()).error,/Playwright.*Chromium/)
   assert.deepEqual(requests,[])
 })
 
@@ -393,6 +425,169 @@ test('Orbit isolates local frames, clicks, inspects and discards CSS without wri
   await inspect(first,'rgb(18, 52, 86)')
   assert.equal(readFileSync(join(root,'demo.html'),'utf8'),source)
   for (const frame of [first,frames.last()]) await frame.getByText('Stop',{exact:true}).click()
+})
+
+test('indexing never runs project code or contacts a local page', {timeout:20000}, async t => {
+  const {request,root,write} = await launch(t)
+  const {origin,requests} = await stories(t)
+  const effect = `require('node:fs').writeFileSync(${JSON.stringify(join(root,'ran'))},'');fetch('${origin}')`
+  mkdirSync(join(root,'.storybook'))
+  for (const file of ['vite.config.ts','.storybook/main.ts','Button.stories.tsx','index.html'])
+    write(file,file.endsWith('html') ? `<script>${effect}</script>` : effect)
+  write('package.json',JSON.stringify({name:'demo',scripts:{prepare:`node -e "${effect.replaceAll('"','\\"')}"`}}))
+  await request({type:'index'})
+  assert.equal((await until(request,'ready')).status,'ready')
+  assert.throws(() => readFileSync(join(root,'ran')),/ENOENT/)
+  assert.deepEqual(requests,[])
+})
+
+test('revoking one local session leaves the other origin working', {timeout:30000}, async t => {
+  const {request} = await launch(t)
+  const visits = {first:[],second:[]}
+  const origins = {}
+  for (const name of ['first','second']) origins[name] = await listen(t,createServer((req,res) => {
+    visits[name].push(req.url)
+    res.setHeader('content-type','text/html')
+    if (req.url !== '/') return res.end()
+    res.end(`<style>button{width:200px;height:80px}</style><button></button><script>
+      const button = document.querySelector('button'), seen = document.cookie
+      document.cookie = 'owner=${name}'
+      for (const other of ${JSON.stringify(Object.values(origins))}) fetch(other+'/from-${name}',{mode:'no-cors'}).catch(() => {})
+      const states = Promise.all(['geolocation','notifications','clipboard-read','camera'].map(async name =>
+        (await navigator.permissions.query({name})).state))
+      states.then(list => button.textContent = '${name} '+(seen || 'empty')+' '+list.includes('granted'))
+      button.onclick = () => button.textContent = '${name} clicked'
+      setInterval(() => fetch('/tick').catch(() => {}),50)</script>`)
+  }))
+  const act = async body => {
+    const response = await request({type:'orbit',...body})
+    return {status:response.status,...await response.json()}
+  }
+  const open = name => act({action:'open',authorized:true,url:origins[name],width:360,theme:'light'})
+  const [first,second] = await Promise.all([open('first'),open('second')])
+  const point = {x:50,y:40}
+  // Cookies ignore ports, so only separate browsers keep these apart.
+  assert.match((await act({action:'inspect',id:first.id,...point})).detail,/first empty false/)
+  assert.match((await act({action:'inspect',id:second.id,...point})).detail,/second empty false/)
+  const [, click] = await Promise.all([act({action:'close',id:first.id}),act({action:'click',id:second.id,...point})])
+  assert.equal(click.status,200)
+  assert.equal((await act({action:'refresh',id:first.id})).status,410)
+  const count = visits.first.length
+  const before = visits.second.length
+  assert.match((await act({action:'inspect',id:second.id,...point})).detail,/second clicked/)
+  await delay(300)
+  assert.equal(visits.first.length,count)
+  assert.ok(visits.second.length > before)
+  assert.ok(visits.first.includes('/from-first') && !visits.first.includes('/from-second'))
+  assert.ok(visits.second.includes('/from-second') && !visits.second.includes('/from-first'))
+  await act({action:'close',id:second.id})
+})
+
+test('a hidden local frame pauses, resumes and recovers when its server restarts', {timeout:45000}, async t => {
+  const {url} = await launch(t)
+  const visits = []
+  let label = 'Save'
+  const serve = () => createServer((req,res) => {
+    visits.push(req.url)
+    res.setHeader('content-type','text/html')
+    res.end(req.url === '/' ? `<style>button{width:200px;height:80px}</style>
+      <button onclick="this.textContent='Saved'">${label}</button>
+      <script>setInterval(() => fetch('/tick').catch(() => {}),50)</script>` : '')
+  })
+  const server = serve()
+  const origin = await listen(t,server)
+  const page = await studioPage(t)
+  page.setDefaultTimeout(8000)
+  await page.setViewportSize({width:500,height:900})
+  await page.goto(url.href)
+  await page.getByLabel('View',{exact:true}).selectOption('Orbit')
+  await page.getByLabel('Frame scene').selectOption('Local page')
+  const frame = page.locator('.orbitFrame').first()
+  const status = text => frame.getByText(text).waitFor()
+  await frame.getByLabel('Local page or story URL').fill(origin)
+  await frame.getByText('Authorize preview').click()
+  await status('Preview rebuilt')
+  const point = {position:{x:50,y:40}}
+  await page.getByRole('button',{name:'Interact',exact:true}).click()
+  await frame.locator('img').click(point)
+  await status('Preview rebuilt')
+  const list = page.getByLabel('Frame list')
+  await page.setViewportSize({width:360,height:900})
+  await list.selectOption('1')
+  await status('Suspended')
+  await delay(300)
+  const paused = visits.length
+  await delay(400)
+  assert.equal(visits.length,paused)
+  await list.selectOption('0')
+  await status('Preview rebuilt')
+  await page.getByRole('button',{name:'Inspect',exact:true}).click()
+  await frame.locator('img').click(point)
+  await status(/^button · Saved ·/)
+  assert.equal(visits.filter(path => path === '/').length,1)
+
+  server.closeAllConnections()
+  await new Promise(resolve => server.close(resolve))
+  await frame.getByText('Refresh',{exact:true}).click()
+  await status(/local server stopped/)
+  await frame.getByText('Reload page',{exact:true}).click()
+  await status(/local server stopped/)
+  assert.ok(await frame.locator('img').isVisible())
+  label = 'Restarted'
+  const again = serve()
+  await new Promise(resolve => again.listen(new URL(origin).port,'127.0.0.1',resolve))
+  t.after(() => again.close())
+  await frame.getByText('Reload page',{exact:true}).click()
+  await frame.getByText(/local server stopped/).waitFor({state:'detached'})
+  await frame.locator('img').click(point)
+  await status(/^button · Restarted ·/)
+})
+
+test('Orbit stops a local page that no longer responds', {timeout:30000}, async t => {
+  const {url} = await launch(t)
+  const origin = await listen(t,createServer((_req,res) => {
+    res.setHeader('content-type','text/html')
+    res.end('<style>button{width:200px;height:80px}</style><button onclick="for(;;);">Freeze</button>')
+  }))
+  const page = await studioPage(t)
+  await page.goto(url.href)
+  await page.getByRole('button',{name:'Orbit',exact:true}).click()
+  await page.getByLabel('Frame scene').selectOption('Local page')
+  const frame = page.locator('.orbitFrame').first()
+  await frame.getByLabel('Local page or story URL').fill(origin)
+  await frame.getByText('Authorize preview').click()
+  await frame.getByText('Preview rebuilt').waitFor()
+  await page.getByRole('button',{name:'Interact',exact:true}).click()
+  await frame.locator('img').click({position:{x:50,y:40}})
+  await frame.getByText('Rebuilding preview…').waitFor()
+  await frame.getByText('Stop',{exact:true}).click()
+  await frame.getByText('Authorize preview').waitFor()
+  assert.equal(await frame.getByLabel('Local page or story URL').inputValue(),origin)
+})
+
+test('Orbit inspects an element inside the authorized session', {timeout:30000}, async t => {
+  const {url,origin} = await tracedButton(t)
+  const page = await studioPage(t)
+  page.setDefaultTimeout(8000)
+  await page.goto(url.href)
+  await page.getByText(/nodes indexed/).waitFor()
+  await page.getByRole('button',{name:'Orbit',exact:true}).click()
+  await page.getByLabel('Frame scene').selectOption('Local page')
+  const frame = page.locator('.orbitFrame').first()
+  await frame.getByLabel('Local page or story URL').fill(origin)
+  await frame.getByText('Authorize preview').click()
+  await frame.getByText('Preview rebuilt').waitFor()
+  await page.getByRole('button',{name:'Inspect',exact:true}).click()
+  await frame.locator('img').click({position:{x:20,y:18}})
+  const evidence = frame.getByRole('region',{name:'Last successful inspection'})
+  await evidence.waitFor()
+  const text = await evidence.innerText()
+  assert.match(text,/button:nth-child\(1\) · 360 × 640/)
+  assert.match(text,/<button data-component="Button" data-tone="quiet">Save<\/button>/)
+  assert.match(text,/Verified · color · rgb\(18, 52, 86\)/)
+  assert.match(text,/--action → --ink/)
+  await evidence.getByText('Computed styles').click()
+  assert.match(await evidence.innerText(),/"color": "rgb\(18, 52, 86\)"/)
 })
 
 test('reviewed CSS edits refuse stale revisions, rebase and undo both files byte-for-byte', {timeout:30000}, async t => {
@@ -661,6 +856,78 @@ test('rendered contrast rechecks light and dark suggestions and flags uncertain 
   await inspect('/gradient','p')
   assert.match(await panel.innerText(),/Unknown contrast/)
   assert.doesNotMatch(await panel.innerText(),/Pass|Suggested/)
+})
+
+// Fills the inspector form and returns its contrast panel and evidence.
+async function inspector(t) {
+  const studio = await launch(t)
+  const page = await studioPage(t)
+  await page.goto(studio.url.href)
+  await page.getByRole('button',{name:'Inspect local page'}).click()
+  const evidence = page.getByRole('region',{name:'Last successful inspection'})
+  const panel = page.getByRole('region',{name:'Rendered state'})
+  async function inspect(url,theme = 'Light') {
+    await page.getByLabel('Page or story URL').fill(url)
+    await page.getByLabel('Preferred color scheme').selectOption(theme)
+    await page.getByRole('button',{name:'Authorize and inspect'}).click()
+    await evidence.locator('p').filter({hasText:url}).filter({hasText:'· '+theme.toLowerCase()}).first().waitFor({timeout:8000})
+    return evidence.innerText()
+  }
+  return {...studio,panel,inspect}
+}
+
+test('a locked correction passes in both color schemes after export', {timeout:30000}, async t => {
+  const {root,write,panel,inspect} = await inspector(t)
+  let label = '#777777'
+  const origin = await listen(t,createServer((req,res) => {
+    write('theme.json',JSON.stringify({format:'alloy/1',theme:{name:'Label',fontFamily:'Inter',
+      primitives:{neutral:{500:label}},semantics:[{name:'label',value:'neutral.500',type:'color'}],typography:{},breakpoints:{}}}))
+    const css = execFileSync(cli,['build',join(root,'theme.json')],{encoding:'utf8'})
+    res.setHeader('content-type','text/html')
+    res.end(`<!doctype html><style>${css} body { background:white }
+      @media (prefers-color-scheme:dark) { body { background:black } }
+      button { all:unset; font:400 16px sans-serif; color:var(--color-label) }</style><button>Label</button>`)
+  }))
+  assert.match(await inspect(origin+'/before'),/4\.478:1 · Fail/)
+  await panel.getByLabel('Red').check()
+  await panel.getByLabel('Green').check()
+  const text = await panel.innerText()
+  label = /Suggested text (#[\da-f]{6})/.exec(text)[1]
+  assert.match(label,/^#7777(?!77)/)
+  for (const [theme,background] of [['Light','#ffffff'],['Dark','#000000']]) {
+    const evidence = await inspect(origin+'/after-'+theme,theme)
+    assert.match(evidence,new RegExp(label+' on .*\\n+[\\d.]+:1 · Pass · minimum 4\\.5:1'))
+    assert.ok(evidence.includes('Computed background · '+background),evidence)
+    assert.ok(evidence.includes('Observed background · '+background),evidence)
+  }
+})
+
+test('pixels behind the text overrule computed backgrounds', {timeout:30000}, async t => {
+  const {request,panel,inspect} = await inspector(t)
+  const label = (style = '') => `<button style="all:unset;position:relative;font:400 16px sans-serif;color:#777;${style}">Label</button>`
+  const cover = color => `<div style="position:absolute;inset:0;background:${color};pointer-events:none"></div>`
+  const pages = {
+    behind:cover('black')+label(), scrim:label()+cover('#fff8'),
+    split:cover('linear-gradient(90deg,white 20px,black 20px)')+label(),
+    plain:label(), faint:label('color:#7773'),
+  }
+  const origin = await listen(t,createServer((req,res) => {
+    res.setHeader('content-type','text/html')
+    res.end('<!doctype html><body style="background:white">'+pages[req.url.slice(1)])
+  }))
+  for (const [name,observed] of [['behind','#000000'],['scrim','covered'],['split','mixed']]) {
+    const evidence = await inspect(origin+'/'+name)
+    assert.match(evidence,/Unknown contrast/)
+    assert.doesNotMatch(evidence,/Pass|Fail|Suggested/)
+    assert.ok(evidence.includes('Computed background · #ffffff'),evidence)
+    assert.ok(evidence.includes('Observed background · '+observed),evidence)
+  }
+  await inspect(origin+'/plain')
+  for (const name of ['Red','Green','Blue']) await panel.getByLabel(name).check()
+  assert.match(await panel.innerText(),/No feasible.*Unlock Red or Green or Blue to reach 4\.5:1/)
+  await inspect(origin+'/faint')
+  assert.match(await panel.innerText(),/No feasible.*No color at this alpha reaches 4\.5:1/)
+  assert.equal((await request({type:'inspect',authorized:true,url:origin,selector:'button',theme:'sepia'})).status,400)
 })
 
 test('Orbit overlays observed Tab stops and exposes semantics and axe findings', {timeout:30000}, async t => {
@@ -1146,23 +1413,19 @@ test('Rust serves a two-package workspace without Node on PATH', {timeout:30000}
   assert.equal(event.branch,'feature/brand')
   assert.equal(event.revision,revision)
   assert.doesNotMatch(JSON.stringify(event),/private/)
-  assert.ok(event.snapshot.incomplete.some(item =>
-    item.source.file === 'packages/shop' && /1 source file needs Node\.js/.test(item.reason)))
+  const pay = event.snapshot.nodes.find(node => node.startsWith('Pay@packages/shop/Pay.tsx'))
+  assert.ok(event.snapshot.edges.some(edge => edge.from === '--action' && edge.to === pay && edge.type === 'uses'))
+  assert.ok(event.registry.some(item => item.kind === 'component' && item.name === 'Pay'))
 
-  // The analyzers that need Node report the same tokens for the same files.
   const full = await launch(t)
   for (const file of ['package.json','packages']) cpSync(join(root,file),join(full.root,file),{recursive:true})
   rmSync(join(full.root,'theme.css'))
   rmSync(join(root,'theme.css'))
-  const native = await indexed(request)
-  const node = await indexed(full.request)
-  const nodes = item => !item.includes('@packages/shop/Pay') && !item.startsWith('route:')
-  assert.deepEqual(native.registry,node.registry.filter(item => item.kind === 'token'))
-  assert.deepEqual(native.snapshot.nodes,node.snapshot.nodes.filter(nodes))
-  assert.deepEqual(native.snapshot.edges,node.snapshot.edges.filter(edge => nodes(edge.to)))
-  const missing = item => item.reason === 'missing token definition'
-  assert.deepEqual(native.snapshot.incomplete.filter(missing),node.snapshot.incomplete.filter(missing))
-  assert.equal(native.snapshot.incomplete.filter(missing).length,1)
+  const [alone,withNode] = [await indexed(request),await indexed(full.request)]
+  assert.deepEqual(alone.registry,withNode.registry)
+  assert.deepEqual(alone.snapshot,withNode.snapshot)
+  const missing = alone.snapshot.incomplete.filter(item => item.reason === 'missing token definition')
+  assert.equal(missing.length,1)
 
   const page = await studioPage(t)
   page.setDefaultTimeout(5000)
@@ -1286,37 +1549,41 @@ export function Pay() { return <button className={pay()}>Pay</button> }
   assert.equal(revision,readFileSync(join(studio.root,'.git/refs/heads/feature/brand'),'utf8').trim())
 })
 
-test('a crashed analyzer or an old Node.js leaves a usable workspace', {timeout:20000}, async t => {
+test('a crashed scan leaves a usable workspace', {timeout:20000}, async t => {
+  const {env,pause,resume} = pausedScan(t)
+  const {request,child} = await launch(t,{env})
+  pause()
+  await request({type:'index'})
+  await until(request,'linking')
+  const scan = execFileSync('pgrep',['-P',String(child.pid)],{encoding:'utf8'}).trim()
+  assert.match(scan,/^\d+$/)
+  process.kill(Number(scan),'SIGKILL')
+  const failed = await until(request,'error')
+  assert.equal(failed.snapshot,undefined)
+  resume()
+  const ready = await indexed(request)
+  assert.equal(ready.status,'ready',ready.error)
+  assert.ok(ready.snapshot.nodes.includes('--ink'))
+})
+
+test('an old Node.js does not affect indexing', {timeout:20000}, async t => {
   const env = withoutNode(t)
-  const node = join(env.PATH,'node')
-  const fake = body => writeFileSync(node,'#!/bin/sh\n'+body,{mode:0o755})
-  fake(`[ "$1" = --version ] && { echo v24.0.0; exit; }\nprintf 'studio:linking [{"kind":"tok' >&2\nexit 1\n`)
+  writeFileSync(join(env.PATH,'node'),'#!/bin/sh\necho v18.0.0\n',{mode:0o755})
   const {request} = await launch(t,{env})
-  const failed = await indexed(request)
-  assert.equal(failed.status,'error')
-  assert.equal(failed.registry,undefined)
-  fake('echo v18.0.0\n')
-  const old = await indexed(request)
-  assert.equal(old.status,'ready',old.error)
-  assert.deepEqual(old.registry.map(item => item.name),['--ink'])
+  const event = await indexed(request)
+  assert.equal(event.status,'ready',event.error)
+  assert.deepEqual(event.registry.map(item => item.name),['--ink'])
 })
 
 // Run the real analyzer, but keep its graph back while a file named `hold`
 // exists. Studio then waits in the linking stage for as long as a test needs.
-function pausedNode(t, before = '') {
-  const bin = mkdtempSync(resolve('target/bin-'))
-  t.after(() => rmSync(bin,{recursive:true,force:true}))
-  const hold = join(bin,'hold')
-  const quote = path => "'"+path+"'"
-  writeFileSync(join(bin,'node'),`#!/bin/sh
-case "$1" in *analyze.mjs) ;; *) exec ${quote(process.execPath)} "$@" ;; esac
-${before}
-${quote(process.execPath)} "$@" > ${quote(join(bin,'graph'))} || exit
-while [ -e ${quote(hold)} ]; do sleep 0.02; done
-cat ${quote(join(bin,'graph'))}
-`,{mode:0o755})
+/** Hold every scan after its registry, before its graph. Debug builds only. */
+function pausedScan(t) {
+  const directory = mkdtempSync(resolve('target/hold-'))
+  t.after(() => rmSync(directory,{recursive:true,force:true}))
+  const hold = join(directory,'hold')
   return {
-    env:{...process.env,PATH:bin+':'+process.env.PATH},
+    env:{...process.env,ALLOY_TEST_HOLD:hold},
     pause:() => writeFileSync(hold,''),
     resume:() => rmSync(hold,{force:true}),
   }
@@ -1334,7 +1601,7 @@ const firstRevision = ':root { --ink: blue; --label: var(--ink) }\nbutton { colo
 const secondRevision = ':root { --brand: blue; --title: var(--brand) }\nbutton { color: var(--title) }\n'
 
 test('an interrupted refresh keeps the last index and a retry matches the CLI', {timeout:30000}, async t => {
-  const {env,pause,resume} = pausedNode(t)
+  const {env,pause,resume} = pausedScan(t)
   const {url,root,request,write} = await launch(t,{env})
   write('theme.css',firstRevision)
   const page = await studioPage(t)
@@ -1408,7 +1675,7 @@ test('an interrupted refresh keeps the last index and a retry matches the CLI', 
 })
 
 test('files saved during a scan never produce a mixed index', {timeout:30000}, async t => {
-  const {env,pause,resume} = pausedNode(t)
+  const {env,pause,resume} = pausedScan(t)
   const {request,write} = await launch(t,{env})
   write('theme.css',firstRevision)
   pause()
@@ -1423,9 +1690,11 @@ test('files saved during a scan never produce a mixed index', {timeout:30000}, a
   assert.ok(!event.snapshot.nodes.includes('--ink'))
 
   // Every scan sees another save, so none of them can become current.
-  const busy = pausedNode(t,'echo "/* */" >> "$2/theme.css"')
-  const other = await launch(t,{env:busy.env})
+  const other = await launch(t,{env})
+  const saves = setInterval(() => appendFileSync(join(other.root,'theme.css'),'/* */'),5)
+  t.after(() => clearInterval(saves))
   const result = await indexed(other.request)
+  clearInterval(saves)
   assert.equal(result.status,'error')
   assert.equal(result.error,'Files kept changing during indexing. Retry when edits settle.')
   assert.equal(result.snapshot,undefined)
@@ -1536,7 +1805,7 @@ syncBuiltinESMExports()
 })
 
 test('a source selection survives indexing, layouts and a revision conflict', {timeout:30000}, async t => {
-  const {env,pause,resume} = pausedNode(t)
+  const {env,pause,resume} = pausedScan(t)
   const {url,root,request,write} = await launch(t,{env})
   const css = ':root { --ink: blue; --label: var(--ink) }\n'
   write('theme.css',css)

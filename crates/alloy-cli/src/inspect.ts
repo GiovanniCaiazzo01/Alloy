@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 import { realpath } from 'node:fs/promises'
+import { connect } from 'node:net'
 import { join, sep } from 'node:path'
 import { createHash } from 'node:crypto'
 import { type CDPSession, type Browser, type BrowserContext, type ElementHandle, chromium, errors, type Page } from '@playwright/test'
@@ -9,10 +10,10 @@ import {accessibility, type AuditHistory} from './accessibility.ts'
 
 const viewport = {width:1280,height:720}
 
-export async function inspect(target: URL, selector: string) {
+export async function inspect(target: URL, selector: string, theme: 'light' | 'dark' = 'light') {
   const browser = await chromium.launch()
   try {
-    const page = await isolatedPage(browser,target,viewport)
+    const page = await isolatedPage(browser,target,viewport,theme)
     try {
       const response = await page.goto(target.href,{waitUntil:'domcontentloaded'})
       if (!response?.ok()) throw Error()
@@ -32,7 +33,10 @@ export async function inspect(target: URL, selector: string) {
         if (!useStoryCanvas || !(error instanceof errors.TimeoutError) || await canvas.count()) throw error
         useStoryCanvas = false
       }
-      return {code:200,body:await capture(page,selector,useStoryCanvas)}
+      const evidence = await capture(page,selector,useStoryCanvas)
+      const observedBackground = await observe(page,selector,useStoryCanvas).catch(() => undefined)
+      const body: Inspection = {...evidence,theme,computedBackground:flatten(evidence.backgrounds),observedBackground}
+      return {code:200,body}
     } catch {
       return {code:422,body:{error:'Cannot inspect this element. Check the CSS selector and story, then retry.'}}
     }
@@ -41,7 +45,78 @@ export async function inspect(target: URL, selector: string) {
   }
 }
 
-async function capture(page: Page, selector: string, useStoryCanvas: boolean): Promise<Inspection> {
+function flatten(layers?: string[]) {
+  const colors = layers?.map(css => /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/.exec(css)?.slice(1))
+  if (!colors?.length || !colors.every(c => !!c) || colors.at(-1)![3] !== undefined) return
+  const mixed = colors.reduceRight((under,color) => {
+    const alpha = Number(color[3] ?? 1)
+    return under.map((channel,i) => Number(color[i])*alpha+channel*(1-alpha))
+  },[0,0,0])
+  return '#'+mixed.map(n => Math.round(n).toString(16).padStart(2,'0')).join('')
+}
+
+// Computed styles miss overlapping siblings and pseudo-elements. Hide the text to
+// read the pixels behind it, then paint the element's own background to see
+// whether anything else is drawn between that background and the text.
+async function observe(page: Page, selector: string, useStoryCanvas: boolean) {
+  const probe = [255,0,255]
+  const element = await page.evaluateHandle(({selector,useStoryCanvas}) =>
+    (useStoryCanvas ? document.querySelector('#storybook-root')! : document).querySelector<HTMLElement>(selector)!,
+  {selector,useStoryCanvas})
+  const areas = await element.evaluate(root => {
+    root.scrollIntoView({block:'center',inline:'center',behavior:'instant'})
+    for (const el of [root,...root.querySelectorAll<HTMLElement>('*')]) {
+      for (const [name,value] of [['transition','none'],['color','transparent'],
+        ['-webkit-text-fill-color','transparent'],['-webkit-text-stroke-color','transparent'],['text-shadow','none']])
+        el.style.setProperty(name,value,'important')
+    }
+    const range = document.createRange()
+    const areas = []
+    const text = document.createTreeWalker(root,NodeFilter.SHOW_TEXT)
+    while (text.nextNode()) {
+      if (!text.currentNode.textContent?.trim()) continue
+      range.selectNodeContents(text.currentNode)
+      for (const box of range.getClientRects()) {
+        const x = Math.max(0,Math.ceil(box.left)), y = Math.max(0,Math.ceil(box.top))
+        const width = Math.min(innerWidth,Math.floor(box.right))-x, height = Math.min(innerHeight,Math.floor(box.bottom))-y
+        if (width > 0 && height > 0) areas.push({x,y,width,height})
+      }
+    }
+    return areas
+  })
+  if (!areas.length) return
+  const before = await page.screenshot()
+  await element.evaluate((root,color) => {
+    root.style.setProperty('background','rgb('+color+')','important')
+  },probe.join())
+  const after = await page.screenshot()
+  const context = await page.context().browser()!.newContext()
+  try {
+    const reader = await context.newPage()
+    const [behind,painted] = await reader.evaluate(async ({images,areas}) => Promise.all(images.map(async image => {
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(image),c => c.charCodeAt(0))]))
+      const canvas = new OffscreenCanvas(bitmap.width,bitmap.height).getContext('2d')!
+      canvas.drawImage(bitmap,0,0)
+      let color:number[]|undefined
+      for (const {x,y,width,height} of areas) {
+        const {data} = canvas.getImageData(x,y,width,height)
+        color ??= [...data.slice(0,3)]
+        for (let i=0;i<data.length;i+=4)
+          if (data[i] !== color[0] || data[i+1] !== color[1] || data[i+2] !== color[2]) return
+      }
+      return color
+    })),{images:[before,after].map(b => b.toString('base64')),areas})
+    if (!behind) return 'mixed'
+    if (painted?.join() !== probe.join()) return 'covered'
+    return '#'+behind.map(n => n.toString(16).padStart(2,'0')).join('')
+  } finally {
+    await context.close()
+  }
+}
+
+type Evidence = Omit<Inspection,'theme'|'computedBackground'|'observedBackground'>
+
+async function capture(page: Page, selector: string, useStoryCanvas: boolean): Promise<Evidence> {
   const session = await page.context().newCDPSession(page)
   const sheets = new Map<string,{sourceURL:string,startLine:number}>()
   session.on('CSS.styleSheetAdded',({header}) => sheets.set(header.styleSheetId,header))
@@ -184,7 +259,8 @@ async function capture(page: Page, selector: string, useStoryCanvas: boolean): P
       }
     }
   }
-  return {url:page.url(),selector,capturedAt:new Date().toISOString(),viewport,dom:outerHTML,computed,tokens,styles,attributes,
+  await session.detach()
+  return {url:page.url(),selector,capturedAt:new Date().toISOString(),viewport:page.viewportSize() ?? viewport,dom:outerHTML,computed,tokens,styles,attributes,
     backgrounds:uncertain ? undefined : backgrounds}
 
   function winningDeclarations(entry: typeof matched) {
@@ -267,7 +343,7 @@ export async function restrictToOrigin(context: BrowserContext, target: URL, dat
 }
 
 // A capability lives only while its frame is mounted. Expire abandoned tabs.
-type Session = {simulation?:CDPSession, history:AuditHistory, token?:string, browser:Browser, page:Page, timer:NodeJS.Timeout, busy:boolean, draftLost?:boolean, draft?:ElementHandle<Node>, opener?:ElementHandle<Element>}
+type Session = {target:URL, paused?:CDPSession, simulation?:CDPSession, history:AuditHistory, token?:string, browser:Browser, page:Page, timer:NodeJS.Timeout, busy:boolean, draftLost?:boolean, draft?:ElementHandle<Node>, opener?:ElementHandle<Element>}
 const sessions = new Map<string,Session>()
 let opening = 0
 
@@ -277,6 +353,22 @@ async function closeFrame(id:string) {
   sessions.delete(id)
   clearTimeout(session.timer)
   await session.browser.close()
+}
+
+async function load(page:Page, target:URL) {
+  const response = await page.goto(target.href,{waitUntil:'load'})
+  if (!response?.ok()) throw Error()
+  if (target.pathname.endsWith('/iframe.html') && target.searchParams.has('id'))
+    await page.locator('#storybook-root > *').first().waitFor({state:'attached'})
+}
+
+/** Connect without sending a request, which could have side effects. */
+function reachable({hostname,port}:URL) {
+  return new Promise<boolean>(resolve => {
+    const socket = connect(Number(port) || 80,hostname.replace(/[[\]]/g,''))
+    socket.setTimeout(2000,() => socket.destroy())
+    socket.on('connect',() => {resolve(true); socket.destroy()}).on('error',() => {}).on('close',() => resolve(false))
+  })
 }
 
 export async function orbit(request:import('../../../src/studioProtocol.ts').OrbitAction, target?:URL) {
@@ -295,11 +387,8 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
     try {
       browser = await chromium.launch()
       const page = await isolatedPage(browser,target,{width:request.width,height:640},request.theme)
-      const response = await page.goto(target.href,{waitUntil:'load'})
-      if (!response?.ok()) throw Error()
-      if (target.pathname.endsWith('/iframe.html') && target.searchParams.has('id'))
-        await page.locator('#storybook-root > *').first().waitFor({state:'attached'})
-      const session:Session = {history:{documents:0},browser,page,busy:false,timer:setTimeout(() => closeFrame(id),300000)}
+      await load(page,target)
+      const session:Session = {target,history:{documents:0},browser,page,busy:false,timer:setTimeout(() => closeFrame(id),300000)}
       // Handles die with their document. Keep the earlier findings for review.
       page.on('domcontentloaded',() => {
         session.history.documents++
@@ -310,8 +399,10 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
       })
       sessions.set(id,session)
     } catch {
-      await browser?.close()
-      return failure(502,'Check the local URL and Playwright Chromium installation.')
+      // The caller explains how to install a missing browser.
+      if (!browser) throw Error('Chromium did not start')
+      await browser.close()
+      return failure(502,'Cannot load the local page. Check the server and URL, then retry.')
     } finally {
       opening--
     }
@@ -324,9 +415,30 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
   const {page} = session
   const dialogs = page.locator('dialog[open]:visible, [role=dialog]:visible, [role=alertdialog]:visible')
   try {
-    let detail, report
+    if (request.action === 'suspend') {
+      if (!session.paused) {
+        // Stop scripts and timers but keep the page as the user left it.
+        session.paused = await page.context().newCDPSession(page)
+        await session.paused.send('Debugger.enable')
+        await session.paused.send('Debugger.pause')
+      }
+      return {code:200,body:{id}}
+    }
+    if (session.paused) {
+      await session.paused.send('Debugger.disable')
+      await session.paused.detach()
+      session.paused = undefined
+    }
+    let detail, report, inspection
+    const stopped = !await reachable(session.target)
     switch (request.action) {
       case 'open': case 'refresh': break
+      case 'reload':
+        // Keep the last page while the server is down. Open the authorized URL
+        // again, since reloading the current page could repeat a submission.
+        if (stopped) break
+        await load(page,session.target)
+        break
       case 'simulate': {
         const {mode} = request
         if (!['none','forced','reduced','protanopia','deuteranopia','tritanopia'].includes(mode))
@@ -377,12 +489,22 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
             session.opener = handle.asElement() ?? undefined
           }
           await page.mouse.click(x,y)
-        } else detail = await page.evaluate(({x,y}) => {
-          const element = document.elementFromPoint(x,y)
-          if (!element) return 'No element'
-          const css = getComputedStyle(element)
-          return [element.localName,element.textContent?.trim().slice(0,80),css.color,css.backgroundColor,css.fontSize].join(' · ')
-        },{x,y})
+        } else {
+          const found = await page.evaluate(({x,y}) => {
+            const element = document.elementFromPoint(x,y)
+            if (!element) return
+            const css = getComputedStyle(element)
+            let selector = ''
+            for (let node:Element|null = element; node; node = node.parentElement) {
+              const place = node.parentElement ? ':nth-child('+(Array.from(node.parentElement.children).indexOf(node)+1)+')' : ''
+              selector = CSS.escape(node.localName)+place+(selector && ' > '+selector)
+            }
+            return {selector,detail:[element.localName,element.textContent?.trim().slice(0,80),
+              css.color,css.backgroundColor,css.fontSize].join(' · ')}
+          },{x,y})
+          detail = found?.detail ?? 'No element'
+          if (found) inspection = await capture(page,found.selector,false)
+        }
         break
       }
       case 'draft': {
@@ -410,7 +532,7 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
     const {draftLost} = session
     session.draftLost = undefined
     if (draftLost) detail = ['The page loaded again without the CSS draft. Apply it again to keep comparing.',detail].filter(Boolean).join(' ')
-    return {code:200,body:{id,image,detail,report,draftLost}}
+    return {code:200,body:{id,image,detail,report,inspection,stopped,draftLost}}
   } catch {
     await closeFrame(id)
     return failure(502,'Preview stopped. Authorize again.')

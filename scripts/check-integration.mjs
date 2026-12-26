@@ -9,7 +9,7 @@ import { delimiter, join } from 'node:path'
 const steps = [
   ['Install packages','npm',['ci']],
   ['Install Chromium','npx',['playwright','install',...process.env.CI ? ['--with-deps'] : [],'chromium']],
-  ['MCP over stdio and HTTP','cargo',['test','--frozen','-p','alloy-cli','--test','mcp']],
+  ['MCP over stdio and HTTP','cargo',['test','--locked','-p','alloy-cli','--test','mcp']],
   ['CLI fixture and Studio journey','node',['crates/alloy-cli/tests/integration.mjs']],
   ['Library bridge','npm',['run','test:library']],
 ]

@@ -259,7 +259,7 @@ test('selective checks match full findings for shared aliases and dynamic styles
     export function Other() {return <div style={{background:'var(--other)'}}/>}
     export function Dynamic({style}) {return <div style={style}/>}
   `)
-  const graph = JSON.parse(execFileSync('cargo',['run','--quiet','--frozen','--bin','alloy-studio',
+  const graph = JSON.parse(execFileSync('cargo',['run','--quiet','--locked','--bin','alloy-studio',
     '--','analyze',dir,'--graph'],{encoding:'utf8'}))
   const node = story => graph.nodes.find(id => id.startsWith(story+'@'))
   assert.ok(graph.incomplete.some(issue => issue.node === node('Dynamic') && issue.reason === 'dynamic style'),
