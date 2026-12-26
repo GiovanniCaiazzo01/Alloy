@@ -199,6 +199,40 @@ def sha256(file):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def native_platform(header):
+    """Platform named by the header of an ELF, Mach-O or PE file."""
+    if header.startswith(b"\x7fELF"):
+        machine = int.from_bytes(header[18:20], "little")
+        return {62: "linux-x64", 183: "linux-arm64"}.get(machine)
+    if header.startswith(b"\xcf\xfa\xed\xfe"):
+        machine = int.from_bytes(header[4:8], "little")
+        return {0x01000007: "darwin-x64", 0x0100000C: "darwin-arm64"}.get(machine)
+    if header.startswith(b"MZ"):
+        start = int.from_bytes(header[60:64], "little")
+        machine = int.from_bytes(header[start + 4:start + 6], "little")
+        return {0x8664: "win32-x64"}.get(machine)
+    return None
+
+
+def check_architecture(file, root, target):
+    """A checksum proves which bytes were staged, not which platform they run on."""
+    binding = TARGETS[target].binding
+    expected = {f"{root}/{path}" for path in (
+        executable_name(target),
+        "runtime/node.exe" if target.startswith("win32") else "runtime/bin/node",
+        f"node_modules/{BINDINGS[target]}/parser.{binding}.node")}
+    with tarfile.open(file) as tar:
+        for entry in tar:
+            if entry.name not in expected or not entry.isfile():
+                continue
+            found = native_platform(tar.extractfile(entry).read(4096))
+            if found != target:
+                sys.exit(f"{entry.name} in {file.name} is built for {found or 'an unknown platform'}, not {target}")
+            expected.remove(entry.name)
+    if expected:
+        sys.exit(f"{file.name} is missing {', '.join(sorted(expected))}")
+
+
 def generate_recipes(output):
     target = output.name
     if target not in TARGETS:
@@ -214,6 +248,8 @@ def generate_recipes(output):
         if sha256(file) != hashes[0]:
             sys.exit(f"Release checksum mismatch for {file.name}")
         verified[file] = hashes[0]
+    check_architecture(archive, name, target)
+    check_architecture(package, "package", target)
     host = TARGETS[target]
     if not host.brew_system:
         return

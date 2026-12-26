@@ -75,9 +75,10 @@ file, run `npm run portable` and open `portable/index.html`.
 
 ## Private release candidates
 
-Private candidates need no Rust to run. Linux x86_64, macOS Apple Silicon and
-Windows x64 are [checked on native runners](DISTRIBUTION.md#check-every-platform).
-Linux ARM64 and macOS Intel are unverified. See [candidate packages](DISTRIBUTION.md#private-candidates)
+Private candidates need no Rust to run. Linux x86_64, Linux ARM64,
+macOS Apple Silicon, macOS Intel and Windows x64 are
+[checked on native runners](DISTRIBUTION.md#check-every-platform), which also lists
+what is untested. See [candidate packages](DISTRIBUTION.md#private-candidates)
 for archives, offline npm, Homebrew and AUR recipes, checksum verification and uninstall steps.
 
 To install from this checkout with Cargo, use Rust 1.85+ with the wasm32-unknown-unknown target, Node.js 24+
@@ -243,6 +244,8 @@ effects on the local server. Orbit takes a new screenshot after each click.
 Use **Refresh** for delayed updates. **Inspect** reads the element at the
 clicked point without activating it. The frame shows its DOM, computed styles,
 viewport and [token provenance](#inspect-a-local-page) from the open session.
+Studio reads the same element again after each action. If the page removed or
+replaced it, the frame marks its provenance as unknown until you inspect again.
 
 If the local server stops, the frame keeps the last preview and says so.
 Restart the server, then select **Reload page** to open the authorized URL
@@ -271,7 +274,8 @@ can prevent a visible change.
 Moving a frame offscreen pauses its scripts and timers. Bring it back to
 continue from the same state. Dedicated workers keep running while paused.
 Orbit allows six concurrent local sessions, including paused ones. Stop a
-frame, change its settings or leave Orbit to close it. Idle sessions expire
+frame, change its settings or leave Orbit to close it. Following a token to **Graph**
+pauses the frames until you return. Idle sessions expire
 after five minutes. URLs and sessions are never saved with the layout.
 
 ### Check accessibility in Orbit
@@ -390,7 +394,9 @@ unavailable evidence and differences between the served and indexed CSS show
 **Unknown provenance**. Equal colors alone cannot identify a token.
 
 Expand **Open token** to see its definition, indexed alias ranges and VS Code
-link without leaving the capture. A `data-component="Button"` attribute and
+link without leaving the capture. **Show in graph** opens the token in
+**Graph**, where you can also use **Edit source**. **Return to inspected
+element** goes back to the same capture or Orbit frame. A `data-component="Button"` attribute and
 declared variant attributes such as `data-tone="quiet"` can suggest a component
 source. Studio labels these as hints because DOM attributes alone cannot prove
 which component rendered an element.
@@ -1235,7 +1241,7 @@ dependencies and matching Chromium to exercise this workflow.
 ### Search the component registry
 
 Component searches and [graph queries](#trace-a-token-change) need no Node.js.
-`--suggest`, `--snapshot`, `--incremental` and `--watch` still do. Run
+`--suggest` and `--snapshot` still do. Run
 `cargo run --locked --bin alloy-studio -- analyze . --name Button` or use the
 built binary. The existing `alloy` binary accepts the same command.
 
@@ -1343,8 +1349,8 @@ alloy-studio analyze ./project --graph > graph.json
 alloy-studio analyze ./project --forward token:palette.blue --tokens theme.json --context mode=dark --bind action.fill=--ink
 ```
 
-Add `--incremental` to any graph query to reuse a local index on subsequent
-runs. Use `--watch` for an initial result and one compact JSON line per
+Add `--incremental` to any graph query to reuse the last graph while nothing
+changed. Use `--watch` for an initial result and one compact JSON line per
 settled update. Stop with Ctrl+C.
 
 ```sh
@@ -1352,22 +1358,27 @@ alloy-studio analyze ./project --graph --incremental
 alloy-studio analyze ./project --forward --blue --watch
 ```
 
+After the first line, each one also has `changed`: node IDs that were
+`added` or `removed`, and those `updated` with other incoming edges or gaps.
+An ID contains its position, so a moved definition is removed and added.
+Saving a file without changing it prints nothing.
+
 The watcher polls discovery and input contents every 150 ms between scans.
 It waits for two matching observations, runs one analysis at a time and
 checks the inputs again before printing. Rapid saves can produce one update.
+Unchanged source files stay parsed in memory. Links between files are always
+rebuilt, so moves, deletions and new import targets take effect.
 While configuration or selected token JSON is incomplete, diagnostics go to
 stderr. A stable syntax error in a source file appears as incomplete evidence
 just as it does in a clean scan.
 
-Both flags write disposable records under `.cache/alloy/` in the scanned
-directory. Keep this directory private and out of version control because
-parsed records can include source text. Keys cover file path and content,
-engine and parser versions, aliases and theme options. Each scan reuses
-unchanged file parses and rebuilds cross-file links in discovery order so
-moves, deletions and new import targets take effect. Corrupt records are
-rebuilt on access. Delete the directory to reset the index. Graph queries
-without either flag stay read-only and bypass the cache. They also say why a
-file is incomplete, such as `incomplete analysis: unclosed block`.
+`--incremental` keeps the last graph in `.cache/alloy/graph` in the scanned
+directory. Keep this directory private and out of version control, because the
+graph lists file names and selectors. The record is reused, also for another start node,
+while the files, aliases, theme options and Alloy build are the same. Otherwise
+the project is analyzed again. Alloy replaces the record in one step and ignores
+a damaged one. Delete the directory to reset it. [Measurements](docs/index-research.md)
+explain why it is not a database. Other graph queries stay read-only.
 
 For DTCG, use a discovered project-relative JSON file and repeat
 `--context axis=choice` and `--bind token.path=--property` as needed.
@@ -1467,7 +1478,8 @@ JSX, embedded styles and token JSON are outside this editor integration.
 
 ### Lint design rules
 
-Run `alloy-studio lint ./project` for a version 1 JSON report. All rules
+Run `alloy-studio lint ./project` for a version 1 JSON report, or add
+`--format text` for one line per finding. It needs no Node.js. All rules
 default to `warn`. Set individual rules to `off`, `warn` or `error` in a
 project-root JSON file such as `rules.json`.
 

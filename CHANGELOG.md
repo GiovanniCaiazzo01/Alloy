@@ -10,9 +10,11 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 - Filter [Orbit accessibility findings](README.md#check-accessibility-in-orbit) by WCAG level, flag missing focus styles, unnamed dialogs and focus outside a modal dialog, list small targets accepted for their spacing, and measure long RTL text at intermediate widths and in a rotated frame ([#106](../../issues/106)).
 - [Generate a scale around any step](README.md#editing-and-recovering-a-studio-session) in Studio from a hex, Display P3, Lab or OKLCH source, set the lightness of each end, see which steps clip to sRGB or run from dark to light, and hold one step to a minimum contrast ([#77](../../issues/77)).
 - Export a [Tailwind v3 preset](README.md#use-the-tailwind-v3-preset) from Studio or with `alloy build --format tailwind-v3`.
-- Visual reports list [masked regions](README.md#review-visual-changes), and unstable captures name the elements that differed and open in Changes with both visits ([#101](../../issues/101)).
 - Build and check private [macOS Apple Silicon and Windows x64 candidates](DISTRIBUTION.md#check-every-platform) alongside Linux x64, including `npx` and Cargo entry points ([#113](../../issues/113)).
+- Build and check private [Linux ARM64 and macOS Intel candidates](DISTRIBUTION.md#check-every-platform), and install the Homebrew and Arch recipes on each platform they cover. Recipes are refused for an archive built for another platform ([#115](../../issues/115)).
 - Open a project in [Studio without Node.js](README.md#open-a-project-without-nodejs) to browse its CSS tokens, and see the checked-out branch and revision in every view ([#74](../../issues/74)).
+- Visual reports list [masked regions](README.md#review-visual-changes), and unstable captures name the elements that differed and open in Changes with both visits ([#101](../../issues/101)).
+- Follow an inspected element’s token [to the graph and source editor and back](README.md#inspect-a-local-page). Orbit frames mark provenance as unknown when the page removes or replaces the element ([#99](../../issues/99)).
 - [Inspect a DTCG file](README.md#editing-and-recovering-a-studio-session) in Studio’s Import dialog or with the library’s `inspect` request. Choose brand, mode and other contexts, compare authored and resolved values, see where each type comes from and find cycles, missing references and type conflicts by line ([#76](../../issues/76)).
 - `verify_css` names the changed file and both revisions when it rejects a stale request, and deletes its optional local history on request ([#108](../../issues/108)).
 - Preview [one project color role across local Orbit frames](README.md#local-frames), see which frames cannot change without a rebuild, and keep the pan position in saved layouts ([#98](../../issues/98)).
@@ -20,8 +22,11 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 ### Changed
 
 - `verify_css` returns findings in pages of 20 by default. Follow `nextOffset` to read the rest ([#109](../../issues/109)).
+- `alloy analyze` [graph queries](README.md#trace-a-token-change) no longer need Node.js, and explain why each file is incomplete. Studio without Node.js now also shows components and routes. Rust code can follow dependencies with `graph::trace` ([#87](../../issues/87)).
 - Stylesheets built from DTCG tokens warn about omitted `$description`, `$deprecated` and `$extensions`, and fail on negative font sizes and line heights, which browsers discard. [JSON output](README.md#compile-tokens) keeps the metadata ([#78](../../issues/78)).
+- `alloy analyze --watch` [lists the nodes that changed](README.md#trace-a-token-change) with each update and parses only edited files again. `--incremental` keeps one graph instead of a record per file, and answers in a fraction of the time when nothing changed ([#88](../../issues/88)).
 - `alloy build` errors give the [byte range](README.md#compile-tokens) of the declaration, matching the library’s `span`. They ended with `at byte N`, or no position for token errors such as cycles ([#79](../../issues/79)).
+- `alloy lint` [no longer needs Node.js](README.md#lint-design-rules), says why each file is incomplete and prints one line per finding with `--format text`. Existing settings and baselines still work ([#84](../../issues/84)).
 - Alloy is now licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at your option. The private npm candidate is named `alloy-studio` instead of `@alloy/studio` ([#112](../../issues/112)).
 - `alloy styles` [no longer needs Node.js](README.md#map-react-style-expressions) and gives the same report as before. Building from source now downloads the Oxc parser crates once ([#81](../../issues/81)).
 - `alloy analyze` [component searches](README.md#search-the-component-registry), including Vue and SCSS files, no longer need Node.js. They explain why each file is incomplete, and say when an empty result is not certain ([#82](../../issues/82), [#86](../../issues/86)).

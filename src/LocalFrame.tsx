@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import AuditImpact from "./AuditImpact";
 import { Evidence } from "./LocalInspector";
-import type { OrbitAction, OrbitResult, Simulation, AuditItem, StudioEvent } from "./studioProtocol";
+import type { OrbitAction, OrbitResult, Simulation, AuditItem, Inspection, StudioEvent } from "./studioProtocol";
 
 export type RoleDraft = { name: string; value: string };
 
@@ -18,10 +18,11 @@ async function send(token: string, action: OrbitAction): Promise<OrbitResult> {
   return result;
 }
 
-export default function LocalFrame({ token, workspace, shared, visible, width, dark, mode }: {
-  shared?: RoleDraft; token: string; workspace?: StudioEvent; visible: boolean; width: number; dark: boolean; mode: string;
+export default function LocalFrame({ token, workspace, shared, back, visible, width, dark, mode }: {
+  shared?: RoleDraft; back: () => void; token: string; workspace?: StudioEvent; visible: boolean; width: number; dark: boolean; mode: string;
 }) {
   const [paused, pause] = useState(false);
+  const [evidence, trace] = useState<{ capture: Inspection; lost?: boolean }>();
   const [applied, attach] = useState<RoleDraft>();
   const latest = useRef(shared);
   useEffect(() => { latest.current = shared; }, [shared]);
@@ -99,9 +100,12 @@ export default function LocalFrame({ token, workspace, shared, visible, width, d
       if (action.action === "open") {
         simulate("none");
         setDraft("");
+        trace(undefined);
         remember(undefined);
       }
       setResult(next);
+      if (next.inspection) trace({ capture: next.inspection });
+      else if (next.selectionLost) trace(last => last && { ...last, lost: true });
       if (action.action === "draft") setDraft(action.value ? action.name + " " + action.value : "");
       if (next.draftLost) setDraft("");
       if (action.action === "simulate") simulate(action.mode);
@@ -130,7 +134,7 @@ export default function LocalFrame({ token, workspace, shared, visible, width, d
       <label>Local page or story URL
         <input required type="url" value={url} onChange={event => setUrl(event.target.value)} />
       </label>
-      <p>Run a trusted local page in isolated Chromium. Clicks and keyboard checks can change server data. Moving the frame out of view pauses the page. Leaving Orbit closes the session.</p>
+      <p>Run a trusted local page in isolated Chromium. Clicks and keyboard checks can change server data. Moving the frame out of view pauses the page. Leaving Orbit closes the session, unless you follow a token to the graph.</p>
       <button className="solid" disabled={busy}>Authorize preview</button>
     </form> : <>
       <form className="orbitTools" onSubmit={event => {
@@ -196,7 +200,7 @@ export default function LocalFrame({ token, workspace, shared, visible, width, d
         <span key={number} aria-hidden="true" className="orbitMarker"
           style={{left:x/width*100+"%",top:y/640*100+"%"}}>{number}</span>)}
     </div>}
-    {result?.inspection && <Evidence capture={result.inspection} workspace={workspace} />}
+    {result && evidence && <Evidence {...evidence} workspace={workspace} back={back} />}
     {result && !result.report && previous && <section className="orbitReport">
       <b>{simulation === "none" ? "Previous scan · rerun to update"
         : "Previous scan without the simulation · nothing here was checked in this preview"}</b>

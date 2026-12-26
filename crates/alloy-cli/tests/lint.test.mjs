@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import test from 'node:test'
 
 function workspace(t, config) {
@@ -138,4 +139,31 @@ test('read-only analyze cannot initialize a baseline through lint options', t =>
     'analyze',root,'--lint','--init-baseline','debt.json'])
   assert.equal(run.status,1)
   assert.throws(() => readFileSync(root+'/debt.json'),{code:'ENOENT'})
+})
+
+test('fixed debt disappears and fails again when it returns, without Node.js', t => {
+  const {root,write,lint,read} = workspace(t,{rules:{'hardcoded-value':'error'},naming:'^--(?!old)'})
+  lint(0)
+  const css = '.a {color:#abc}\n:root{--old:1px}'
+  write('app.css',css)
+  const run = (...args) => {
+    const {status,stdout} = spawnSync(resolve('target/debug/alloy-studio'),
+      ['lint',root,'--config','rules.json',...args],{env:{PATH:''},encoding:'utf8'})
+    return {status,stdout}
+  }
+  assert.equal(run('--init-baseline','debt.json').status,0)
+  const known = run('--baseline','debt.json','--format','text')
+  assert.deepEqual([known.status,known.stdout.split('\n')],[0,[
+    'app.css@4 known hardcoded-value ["color","#abc"] in .a',
+    'app.css@22 warning naming "--old" in :root',
+    'app.css@22 possible unused-token "--old" in :root',
+    '0 new errors, 2 warnings, 1 known, 0 fixed, 0 excluded','']])
+  write('app.css','')
+  assert.equal(JSON.parse(run('--baseline','debt.json').stdout).retired,1)
+  assert.deepEqual(read('debt.json').entries,[])
+  write('app.css',css)
+  const again = run('--baseline','debt.json','--format=text')
+  assert.equal(again.status,1)
+  assert.match(again.stdout,/^app\.css@4 error hardcoded-value/)
+  assert.equal(run('--format','xml').status,1)
 })
