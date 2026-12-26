@@ -575,11 +575,17 @@ zero or one. Derived neutrals use zero hue. `color.export(Space::Rgb)` and
 excursions beyond a 1e-10 rounding tolerance. `color.to_hex()` does the same
 for sRGB, rounds to bytes and includes alpha for nonopaque inputs.
 
-Set `Scale { light, dark }` with an `Endpoint` on each side. Each specifies
+`Color::parse` also reads `color(display-p3 …)`, `color(srgb …)`, `lab()`,
+`lch()`, `oklab()` and `oklch()` and keeps their coordinates.
+
+Set `Scale { anchor, light, dark, lock }` with an `Endpoint` on each side. Each specifies
 absolute OKLCH `lightness` (0–1), nonnegative `chroma` and signed `hue_shift`
 in degrees relative to the seed. `scale.generate(seed)` interpolates linearly
-toward steps 100 and 900, preserves alpha and returns the original seed at
-[step 500](docs/color-research.md). Export each shade for its clipping report.
+toward steps 50 and 950, preserves alpha and returns the original seed at
+the [`anchor` step](docs/color-research.md). Export each shade for its clipping
+report. An optional `Lock` sets the minimum contrast of one step on an opaque
+background. It changes lightness between the anchor and that end, and
+`ScaleError` gives the best ratio when that is not enough.
 
 ### Portable documents
 
@@ -613,7 +619,14 @@ compatibility scripts. To check the web build, run `npm ci` and `npm run build`.
 
 Drag a color to preview linked roles. Release to commit once or press Escape
 to cancel. **Edit palette** lets you change several shades together or
-generate a scale from step 500. **Apply palette** commits one undo step.
+generate eleven steps from 50 to 950. **Source color** starts as step 500. Choose
+the **Anchor step** that should hold it, or type another color such as
+`color(display-p3 1 0 0 / 0.5)`.
+Studio keeps the typed coordinates while the editor is open, lists steps
+clipped to sRGB, warns when an end reverses the order from light to dark and stores hex when you choose **Apply palette**, which commits
+one undo step. A **Contrast lock** holds one step to a minimum ratio and
+explains when the scale cannot reach it. Saved nine-step scales open unchanged
+and gain 50 and 950 only when you generate shades.
 Use Up and Down on numeric fields, Shift for steps of ten and Alt for tenths.
 Under **Responsive sizes**, set optional minimum-width overrides. For example,
 `"sizes": {"md": "20px"}` on a typography token uses the theme’s md breakpoint.
@@ -663,8 +676,14 @@ filesystem or network. Project scanning stays in the native CLI.
 - `run({ op: 'merge', source, patch })` applies a JSON patch string or
   portable document to a portable source. Patch errors use source index 1.
 - `run({ op: 'palette', source: JSON.stringify('#336699'), hue: 15, chroma: 0.04 })`
-  returns nine hex shades around step 500. Hue shifts the two ends in opposite
+  returns eleven hex shades from 50 to 950. Hue shifts the two ends in opposite
   directions (−180 to 180 degrees). Endpoint chroma ranges from 0 to 0.4.
+  Optional fields are `anchor` (default 500), the `light` and `dark` end
+  lightness (0.96 and 0.24) and `lock`, such as
+  `{ step: 600, background: '#ffffff', minimum: 4.5 }`. The source can also be
+  a CSS `color()`, `lab()`, `lch()`, `oklab()` or `oklch()` value. `warnings`
+  lists steps clipped to sRGB and explains when an end lightness makes steps
+  get lighter instead of darker.
 - Compilation accepts `css`, `tailwind` or `json`. Pass original source
   text to retain error positions. Spans use source index 0 and half-open
   UTF-8 byte offsets. Duplicate declarations include the previous span.

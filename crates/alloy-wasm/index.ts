@@ -1,6 +1,10 @@
 export type Request =
   | { op: 'contrast', source: string, sizePx: number, weight: number, level: 'A' | 'AA' | 'AAA', locks: string }
-  | { op: 'palette', source: string, hue: number, chroma: number }
+  | {
+    op: 'palette', source: string, hue: number, chroma: number,
+    anchor?: number, light?: number, dark?: number,
+    lock?: { step: number, background: string, minimum: number },
+  }
   | { op: 'merge', source: string, patch: string }
   | { op: 'import', source: string }
   | { op: 'compile', source: string, format: 'css' | 'tailwind' | 'tailwind-v3' | 'json' }

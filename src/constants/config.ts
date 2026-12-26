@@ -9,6 +9,7 @@ export function createDefaultTypographyToken() {
 
 export function createDefaultScale(): Record<number, string> {
   return {
+    50: "#fcfcfc",
     100: "#f8f8f8",
     200: "#e8e8e8",
     300: "#d8d8d8",
@@ -18,5 +19,6 @@ export function createDefaultScale(): Record<number, string> {
     700: "#585858",
     800: "#383838",
     900: "#181818",
+    950: "#0c0c0c",
   };
 }
