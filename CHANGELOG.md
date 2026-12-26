@@ -30,6 +30,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 
 ### Fixed
 
+- **Inspect local page** no longer reports a [contrast ratio](README.md#check-text-contrast) when the pixels behind the text disagree with computed styles, can prefer a dark color scheme, and names the locks that make a correction impossible ([#105](../../issues/105)).
 - `verify_css` no longer returns findings from a file that changed while the request ran ([#109](../../issues/109)).
 - [Orbit accessibility comparisons](README.md#compare-accessibility-impact) survive a page load, no longer verify a fix on a different route, leave names and text alternatives for you to decide, and mark simulations as unverified ([#107](../../issues/107)).
 - Source ranges of failed DTCG aliases point to the declaration that closes the cycle, names the missing token or conflicts, not to the first alias that reaches it ([#76](../../issues/76)).
