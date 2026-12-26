@@ -1,11 +1,11 @@
-import { run } from "./engine";
+import { generateShades } from "./engine";
 import { useText } from "./language";
 import { useState, useRef, useEffect, type ReactNode } from "react";
 import { Button } from "@base-ui/react/button";
 import { IconX, IconCopy, IconDownload, IconCheck } from "@tabler/icons-react";
-import { PRESETS } from "./constants";
+import { PRESETS, PRIMITIVE_STEPS } from "./constants";
 import { generateExport, type ExportFormat } from "./utils/export";
-import { parse, steps, type Theme } from "./model";
+import { contrast, parse, steps, type Theme } from "./model";
 
 export function Field({
   label,
@@ -281,40 +281,99 @@ export function Transfer({
   );
 }
 
+const minimums = [3, 4.5, 7];
+
 export function PaletteEditor({ scale, apply }: {
   scale: Record<number, string>;
   apply: (next: Record<number, string>) => void;
 }) {
   const txt = useText();
   const [values, set] = useState(scale);
+  const [anchor, move] = useState(500);
+  // Moving the anchor keeps this color. It stays as authored until export.
+  const [authored, setSource] = useState(scale[500] ?? "");
+  const [light, lighten] = useState(0.96);
+  const [dark, darken] = useState(0.24);
   const [hue, shift] = useState(0);
   const [chroma, adjust] = useState(0.04);
+  const [locked, lock] = useState(0);
+  const [background, back] = useState("#ffffff");
+  const [minimum, demand] = useState(4.5);
+  const [notes, note] = useState<string[]>([]);
   const [problem, warn] = useState("");
+  const source = authored.trim();
+  const ratio = locked && values[locked] ? contrast(values[locked], background) : NaN;
   function generate() {
     try {
-      const shades = run({ op: "palette", source: JSON.stringify(values[500]), hue, chroma });
-      set({ ...values, ...JSON.parse(shades), 500: values[500] });
+      const { shades, warnings } = generateShades({
+        source, anchor, light, dark, hue, chroma,
+        lock: locked ? { step: locked, background: background.trim(), minimum } : undefined,
+      });
+      set({ ...values, ...shades, ...(source.startsWith("#") && { [anchor]: source }) });
+      note(warnings);
       warn("");
     } catch (e) {
-      warn(String(e));
+      note([]);
+      warn(e instanceof Error ? e.message : String(e));
     }
   }
+  const ranges = [
+    ["Light end lightness", light, lighten, 0, 1, 0.01, ""],
+    ["Dark end lightness", dark, darken, 0, 1, 0.01, ""],
+    ["Hue shift", hue, shift, -180, 180, 1, "°"],
+    ["End chroma", chroma, adjust, 0, 0.4, 0.01, ""],
+  ] as const;
   return <>
-    <p>{txt("Generate shades around 500 or edit individual colors.")}</p>
-    <label className="field">{txt("Hue shift")} {hue}°
-      <input type="range" min="-180" max="180" value={hue} onChange={e => shift(+e.target.value)} />
+    <p>{txt("Generate eleven shades around the anchor or edit individual colors.")}</p>
+    <label className="field">{txt("Anchor step")}
+      <select value={anchor} onChange={e => move(+e.target.value)}>
+        {PRIMITIVE_STEPS.map(step => <option key={step}>{step}</option>)}
+      </select>
     </label>
-    <label className="field">{txt("End chroma")} {chroma}
-      <input type="range" min="0" max="0.4" step="0.01" value={chroma} onChange={e => adjust(+e.target.value)} />
+    <label className="field">
+      <span className="row"><i className="chip" style={{ backgroundColor: source }} />{txt("Source color")}</span>
+      <input value={authored} placeholder="oklch(0.6 0.2 30)"
+        onChange={e => setSource(e.target.value)} />
     </label>
-    <button disabled={!values[500]} onClick={generate}>{txt("Generate shades")}</button>
+    {ranges.map(([name, value, change, min, max, step, unit]) => (
+      <label key={name} className="field">{txt(name)} {value}{unit}
+        <input type="range" min={min} max={max} step={step} value={value}
+          onChange={e => change(+e.target.value)} />
+      </label>
+    ))}
+    <label className="field">{txt("Contrast lock")}
+      <select value={locked} onChange={e => lock(+e.target.value)}>
+        <option value={0}>{txt("None")}</option>
+        {PRIMITIVE_STEPS.map(step => <option key={step}>{step}</option>)}
+      </select>
+    </label>
+    {!!locked && <>
+      <label className="field">{txt("Lock background")}
+        <input value={background} onChange={e => back(e.target.value)} />
+      </label>
+      <label className="field">{txt("Minimum contrast")}
+        <select value={minimum} onChange={e => demand(+e.target.value)}>
+          {minimums.map(value => <option key={value} value={value}>{value}:1</option>)}
+        </select>
+      </label>
+    </>}
+    <button disabled={!source} onClick={generate}>{txt("Generate shades")}</button>
     {problem && <p role="alert">{problem}</p>}
+    <div role="status">
+      {notes.map(text => <p key={text}>{text}</p>)}
+      {Number.isFinite(ratio) && <p>{locked} / {background}: {ratio.toFixed(3)}:1</p>}
+    </div>
     <div className="palette-grid">
       {Object.entries(values).map(([step, value]) => (
         <label key={step} className="field">
           <span className="row"><i className="chip" style={{ backgroundColor: value }} />{step}</span>
           <input aria-label={txt("Shade") + " " + step} value={value}
-            onChange={e => set({ ...values, [step]: e.target.value })} />
+            onChange={e => {
+              set({ ...values, [step]: e.target.value });
+              // The notes describe the generated shades.
+              note([]);
+              if (+step === anchor) setSource(e.target.value);
+            }} />
         </label>
       ))}
     </div>

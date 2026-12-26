@@ -26,7 +26,7 @@ fn luminance(rgb: Rgb) -> f64 {
     0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-fn ratio(text: Color, bg: Rgb) -> f64 {
+pub(crate) fn ratio(text: Color, bg: Rgb) -> f64 {
     let a = luminance(over(text, bg)) + 0.05;
     let b = luminance(bg) + 0.05;
     a.max(b) / a.min(b)

@@ -30,6 +30,12 @@ requests.push(
   { op: 'compile', source: studio, format: 'tailwind-v3' },
 )
 
+requests.push(
+  { op: 'palette', source: '"color(display-p3 1 0 0 / 0.5)"', hue: 20, chroma: 0.1, anchor: 600, light: 0.98, dark: 0.2,
+    lock: { step: 400, background: '#000000', minimum: 3 } },
+  { op: 'palette', source: '"#777777"', hue: 0, chroma: 0, lock: { step: 500, background: '#ffffff', minimum: 7 } },
+)
+
 const input = requests.map(r => JSON.stringify(r)).join('\n')
 const native = execFileSync('cargo', ['run', '--quiet', '--frozen', '-p', 'alloy-engine', '--example', 'requests'], { input, encoding: 'utf8' })
   .trim().split('\n').map(line => JSON.parse(line))
@@ -55,9 +61,13 @@ assert.deepEqual(native[16].span, { source: 0, start: 10, end: 16 })
 assert.deepEqual(native[17], native[2])
 assert.equal(JSON.parse(native[18].content).theme.primitives.primary[500], '#abc')
 assert.equal(JSON.parse(native[19].content)[500], '#123456')
-assert.equal(Object.keys(JSON.parse(native[19].content)).length, 9)
+assert.equal(Object.keys(JSON.parse(native[19].content)).length, 11)
 assert.match(native[20].content, /@media \(min-width: 48rem\)[^@]+--text-body: 20px;/)
 assert.match(native[21].content, /"accent": "#123456"/)
+const [moved, impossible] = native.slice(-2)
+assert.equal(JSON.parse(moved.content)[600], '#ff000080')
+assert.match(moved.warnings[0], /Clipped to sRGB: .*600/)
+assert.match(impossible.message, /Step 500 is the anchor and cannot change/)
 console.log('Native fixtures passed')
 
 const wasm = await readFile('target/wasm32-unknown-unknown/release/alloy_wasm.wasm')

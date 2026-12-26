@@ -3,7 +3,7 @@
 //! Pure design token definitions shared by Alloy clients.
 
 /// Ordered shade keys for a primitive color scale.
-pub const PRIMITIVE_STEPS: [u16; 9] = [100, 200, 300, 400, 500, 600, 700, 800, 900];
+pub const PRIMITIVE_STEPS: [u16; 11] = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950];
 
 extern crate alloc;
 mod document;

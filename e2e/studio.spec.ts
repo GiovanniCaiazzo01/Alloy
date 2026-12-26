@@ -224,6 +224,84 @@ test("preview, cancel and apply a palette with manual bulk edits as one action",
   expect(await session()).toEqual(original);
 });
 
+test("move the anchor, explain a contrast lock and repeat a P3 scale after reload", async ({ page }) => {
+  await page.waitForFunction(() => localStorage.getItem("alloy:studio:v1") !== null);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const field = (name: string) => page.getByLabel(name, { exact: true });
+  const choice = (name: string) => page.getByRole("combobox", { name, exact: true });
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("alloy:studio:v1")!).theme.primitives.primary);
+  const original = await saved();
+  expect(Object.keys(original)).toHaveLength(9);
+  const source = "color(display-p3 1 0 0 / 0.5)";
+
+  async function generate() {
+    await button("Edit palette").click();
+    await choice("Anchor step").selectOption("600");
+    await expect(field("Source color")).toHaveValue(original[500]);
+    await field("Source color").fill(source);
+    await page.getByLabel("Light end lightness").fill("0.98");
+    await page.getByLabel("Dark end lightness").fill("0.2");
+    await page.getByLabel("Hue shift").fill("12");
+    await page.getByLabel("End chroma").fill("0.1");
+    await choice("Contrast lock").selectOption("600");
+    await choice("Minimum contrast").selectOption("7");
+    await button("Generate shades").click();
+    await expect(page.getByRole("alert")).toContainText("Step 600 is the anchor and cannot change");
+    await expect(field("Shade 600")).toHaveValue(original[600]);
+    await field("Lock background").fill("#000000");
+    await choice("Contrast lock").selectOption("400");
+    await choice("Minimum contrast").selectOption("3");
+    await button("Generate shades").click();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(page.getByText(/^400 \/ #000000: 3\.\d+:1$/)).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Clipped to sRGB" })).toContainText("600");
+    await expect(field("Source color")).toHaveValue(source);
+    await expect(field("Shade 600")).toHaveValue("#ff000080");
+    await button("Apply palette").click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
+  async function exported() {
+    await button("Export").click();
+    const css = await field("Export output").inputValue();
+    await page.keyboard.press("Escape");
+    return [...css.matchAll(/--color-primary-(\d+): (#\w+)/g)].map(([, step, hex]) => [step, hex]);
+  }
+
+  await generate();
+  const first = await exported();
+  expect(first.map(([step]) => +step).sort((a, b) => a - b))
+    .toEqual([50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950]);
+  expect(first.every(([, hex]) => hex.length === 9 && hex.endsWith("80"))).toBe(true);
+  await page.reload();
+  expect(await exported()).toEqual(first);
+  await button("Undo").click();
+  expect(await saved()).toEqual(original);
+  await page.reload();
+  await generate();
+  expect(await exported()).toEqual(first);
+});
+
+test("generated notes explain a reversed end and clear after a manual edit", async ({ page }) => {
+  const field = (name: string) => page.getByLabel(name, { exact: true });
+  const generate = page.getByRole("button", { name: "Generate shades", exact: true });
+  const reversed = page.getByText(/^Steps 900 to 950 get lighter instead of darker/);
+  const clipped = page.getByText(/^Clipped to sRGB/);
+  await page.getByRole("button", { name: "Edit palette", exact: true }).click();
+  await page.getByRole("combobox", { name: "Anchor step", exact: true }).selectOption("900");
+  await field("Source color").fill("#111111");
+  await generate.click();
+  await expect(reversed).toBeVisible();
+  await page.getByLabel("Dark end lightness").fill("0.17");
+  await generate.click();
+  await expect(reversed).toHaveCount(0);
+  await expect(clipped).toBeVisible();
+  await field("Shade 50").fill("#ffffff");
+  await expect(clipped).toHaveCount(0);
+  await field("Source color").fill("oklch(62.5% 40% 30)");
+  await generate.click();
+  await expect(page.getByRole("alert")).toContainText("Unsupported source color. Use hex,");
+});
+
 test("keyboard increments and breakpoint sizes reach the scene and export", async ({ page }) => {
   const title = page.getByRole("button", { name: "Welcome back" });
   await title.click();
