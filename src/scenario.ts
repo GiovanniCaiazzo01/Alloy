@@ -68,35 +68,36 @@ export function divergence(frame: Element, step: Step): string | undefined {
 }
 
 // Generate only known Dashboard operations. Never serialize DOM text, URLs or layout data.
-function instructions(step:Step): string[] {
+// Each check starts its error with the step name, whichever reporter prints it.
+function instructions(step:Step, label:string): string[] {
   const value = JSON.stringify(step.value);
   switch (step.kind) {
     case "theme": return [
       `await page.getByLabel("Frame theme").selectOption(${value});`,
-      `await expect(frame.locator(":scope > button")).toContainText(${value});`,
+      `await expect(frame.locator(":scope > button"), ${label}).toContainText(${value});`,
     ];
     case "menu": return [
       'await menu.click();',
-      `await expect(menu).toHaveAttribute("aria-expanded", "${step.value}");`,
+      `await expect(menu, ${label}).toHaveAttribute("aria-expanded", "${step.value}");`,
     ];
     case "focus": {
       const locator = step.value==="Report fixture" || step.value==="Report entries"
         ? `frame.getByLabel(${value})` : `button(${value})`;
-      return [`await ${locator}.focus();`,`await expect(${locator}).toBeFocused();`];
+      return [`await ${locator}.focus();`,`await expect(${locator}, ${label}).toBeFocused();`];
     }
     case "report": return [
       `await button(${value}).click();`,
-      `await expect(frame.getByRole("heading", { name: ${value} })).toBeVisible();`,
+      `await expect(frame.getByRole("heading", { name: ${value} }), ${label}).toBeVisible();`,
     ];
     case "fixture": {
       return [
         `await frame.getByLabel("Report fixture").selectOption(${value});`,
-        `await expect(frame).toContainText("${outcome[step.value]}");`,
+        `await expect(frame, ${label}).toContainText("${outcome[step.value]}");`,
       ];
     }
     case "scroll": return [
       `await entries.evaluate(el => el.scrollTop = ${value});`,
-      `await expect.poll(() => entries.evaluate(el => el.scrollTop)).toBe(${value});`,
+      `await expect.poll(() => entries.evaluate(el => el.scrollTop), { message: ${label} }).toBe(${value});`,
     ];
   }
 }
@@ -126,9 +127,12 @@ for (const width of ${JSON.stringify([...new Set(widths)])}) {
     const menu = button("Reports");
     const entries = frame.getByLabel("Report entries");
 
-    ${steps.map((step,i) => `await test.step(${JSON.stringify(name(step,i))}, async () => {
-      ${instructions(step).join("\n      ")}
-    });`).join("\n    ")}
+    ${steps.map((step,i) => {
+      const label = JSON.stringify(name(step,i));
+      return `await test.step(${label}, async () => {
+      ${instructions(step,label).join("\n      ")}
+    });`;
+    }).join("\n    ")}
     expect(blocked).toEqual([]);
   });
 }

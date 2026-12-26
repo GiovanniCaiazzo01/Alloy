@@ -180,7 +180,7 @@ test("replay and the exported scenario name the first step that diverges", async
 
   const start = 'await page.goto("./");';
   await expect(runScenario(script.replace(start,start+`await page.addStyleTag(${JSON.stringify({content})});`),info,baseURL))
-    .rejects.toThrow(new RegExp("Orbit dashboard at 360px › "+step));
+    .rejects.toThrow(new RegExp("Error: "+step));
   const post = 'await page.evaluate(() => fetch("/orders", { method: "POST" }).catch(() => {}));';
   await expect(runScenario(script.replace(start,start+post),info,baseURL)).rejects.toThrow(/POST http.*\/orders/);
 });
