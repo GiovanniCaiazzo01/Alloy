@@ -3,6 +3,8 @@ import AuditImpact from "./AuditImpact";
 import { Evidence } from "./LocalInspector";
 import type { OrbitAction, OrbitResult, Simulation, AuditItem, StudioEvent } from "./studioProtocol";
 
+export type RoleDraft = { name: string; value: string };
+
 async function send(token: string, action: OrbitAction): Promise<OrbitResult> {
   const response = await fetch("/api", {
     method: "POST",
@@ -16,10 +18,13 @@ async function send(token: string, action: OrbitAction): Promise<OrbitResult> {
   return result;
 }
 
-export default function LocalFrame({ token, workspace, visible, width, dark, mode }: {
-  token: string; workspace?: StudioEvent; visible: boolean; width: number; dark: boolean; mode: string;
+export default function LocalFrame({ token, workspace, shared, visible, width, dark, mode }: {
+  shared?: RoleDraft; token: string; workspace?: StudioEvent; visible: boolean; width: number; dark: boolean; mode: string;
 }) {
   const [paused, pause] = useState(false);
+  const [applied, attach] = useState<RoleDraft>();
+  const latest = useRef(shared);
+  useEffect(() => { latest.current = shared; }, [shared]);
   const [simulation, simulate] = useState<Simulation>("none");
   const [previous, remember] = useState<AuditItem[]>();
   const [patch, review] = useState("");
@@ -46,18 +51,24 @@ export default function LocalFrame({ token, workspace, visible, width, dark, mod
     };
   }, [token]);
 
-  // Wait for a running update, then pause the page or continue where it was.
+  // Wait for a running update, then pause the page, continue where it was or
+  // follow the draft shared by all frames.
   const follow = useEffectEvent(() => {
-    if (result) void update({ action: visible ? "refresh" : "suspend", id: result.id });
+    if (!result) return;
+    const { id } = result;
+    const name = (shared ?? applied)?.name;
+    if (!visible) void update({ action: "suspend", id });
+    else if (shared !== applied && name) void update({ action: "draft", id, name, value: shared?.value ?? "" }, { draft: shared });
+    else void update({ action: "refresh", id });
   });
-  const waiting = !busy && !!result && visible === paused;
+  const waiting = !busy && !!result && (visible ? paused || shared !== applied : !paused);
   useEffect(() => {
     if (!waiting) return;
     const timer = setTimeout(follow);
     return () => clearTimeout(timer);
   }, [waiting]);
 
-  async function update(action: OrbitAction) {
+  async function update(action: OrbitAction, role = { draft: applied }) {
     const id = action.action === "open" ? "" : action.id;
     setBusy(true);
     setStatus("Rebuilding preview…");
@@ -81,6 +92,10 @@ export default function LocalFrame({ token, workspace, visible, width, dark, mod
       }
       session.current = next.id;
       pause(false);
+      const kept = action.action === "open" || next.draftLost ? undefined : role.draft;
+      attach(kept);
+      // This image predates a discard. Keep the frame until the next one.
+      if (kept && kept !== latest.current) return;
       if (action.action === "open") {
         simulate("none");
         setDraft("");
@@ -198,6 +213,9 @@ export default function LocalFrame({ token, workspace, visible, width, dark, mod
 
       {!result.report.findings.length && <div>No automated findings.</div>}
 
+      <strong>Small targets accepted for their spacing</strong>
+      {result.report.spaced.map((item,i) => <div key={i}>{item}</div>)}
+      {!result.report.spaced.length && <div>None observed.</div>}
       <strong>Reflow</strong>
       {result.report.reflow.map((item,i) => <div key={i}>{item}</div>)}
       <strong>Human review required</strong>

@@ -7,10 +7,12 @@ import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from '@playwright/test'
+import { orbit } from '../src/inspect.ts'
 import { cli, launch, listen, studioPage } from './launch.mjs'
 
 test('default launch serves offline Studio and protects the selected workspace', {timeout:15000}, async t => {
-  const {url, request,root} = await launch(t,{explicit:false})
+  const {env,pause} = pausedScan(t)
+  const {url, request,root} = await launch(t,{explicit:false,env})
   assert.match(await (await fetch(url)).text(), /Alloy · Token Studio/)
   assert.equal((await request(null,{authorization:''})).status,401)
   assert.equal((await request(null,{origin:'https://example.invalid'})).status,403)
@@ -19,6 +21,7 @@ test('default launch serves offline Studio and protects the selected workspace',
     assert.equal((await request({type:'index',path})).status,403)
   }
   assert.equal((await request()).status,200)
+  pause()
   assert.equal((await request({type:'index'})).status,200)
   assert.equal((await (await request({type:'cancel'})).json()).status,'cancelled')
 })
@@ -590,6 +593,114 @@ test('Orbit inspects an element inside the authorized session', {timeout:30000},
   assert.match(await evidence.innerText(),/"color": "rgb\(18, 52, 86\)"/)
 })
 
+/** Authorize one local page in each Orbit frame, from left to right. */
+async function localFrames(page, urls) {
+  await page.getByRole('button',{name:'Orbit',exact:true}).click()
+  const frames = page.locator('.orbitFrame')
+  for (const [index,url] of urls.entries()) {
+    if (index >= 2) await page.getByText('Add frame',{exact:true}).click()
+    await page.getByLabel('Frame list').selectOption(String(index))
+    await page.getByLabel('Frame scene').selectOption('Local page')
+    await frames.nth(index).getByLabel('Local page or story URL').fill(url)
+    await frames.nth(index).getByText('Authorize preview').click()
+    await frames.nth(index).getByText('Preview rebuilt').waitFor()
+  }
+  return frames
+}
+
+test('one project role previews in two frames and discards without a late repaint', {timeout:60000}, async t => {
+  const {url,root,write} = await launch(t)
+  const css = ':root { --ink: #123456; --action: var(--ink) }\n.dark { --action: #abcdef }\n'
+  write('theme.css',css)
+  const box = 'div{width:200px;height:80px;'
+  const pages = {
+    '/first': box+'background:var(--action)}',
+    '/second': box+'border:9px solid var(--action)}',
+    '/fixed': box+'background:#123456}',
+    '/scoped': box+'background:var(--action)}',
+  }
+  const origin = await listen(t,createServer((req,res) => {
+    res.setHeader('content-type','text/html')
+    const theme = req.url === '/fixed' ? '' : css
+    res.end(`<style>${theme}${pages[req.url] ?? ''}</style><div class="${req.url === '/scoped' ? 'dark' : ''}"></div>`)
+  }))
+  const page = await studioPage(t)
+  await page.setViewportSize({width:1700,height:1000})
+  await page.goto(url.href)
+  await page.getByText(/nodes indexed/).waitFor()
+  const frames = await localFrames(page,Object.keys(pages).map(path => origin+path))
+  await page.getByText('Align row',{exact:true}).click()
+  await page.getByLabel('Zoom out').click()
+  const canvas = page.getByRole('region',{name:'Orbit canvas'})
+  await canvas.evaluate(el => el.scrollTo(30,20))
+  const view = () => page.evaluate(() => [document.querySelector('.orbitWorld').style.zoom,
+    ...[...document.querySelectorAll('.orbitFrame')].map(el => el.style.left+' '+el.style.top),
+    document.querySelector('.orbitCanvas').scrollLeft,document.querySelector('.orbitCanvas').scrollTop])
+  const arrangement = await view()
+  const images = () => frames.locator('img').evaluateAll(all => all.map(img => img.src))
+  const original = await images()
+  const status = (index,text) => frames.nth(index).getByRole('status').filter({hasText:text}).waitFor()
+
+  await page.getByLabel('Project role',{exact:true}).selectOption('--action')
+  await page.getByText('--action → --ink',{exact:false}).waitFor()
+  await page.getByText(/theme\.css:2 · \.dark/).waitFor()
+  await page.getByLabel('Project role color').fill('#028470')
+  await page.getByText('Preview in local frames').click()
+  for (const index of [0,1]) await status(index,/#123456 → #028470$/)
+  await status(2,/no --action at run time.*rebuild.*Reload page/)
+  await status(3,/No visible change.*1 element keeps its own value/)
+  const changed = await images()
+  assert.deepEqual(changed.map((src,i) => src === original[i]),[false,false,true,true])
+  await page.getByText('Discard project draft').click()
+  for (const index of [0,1,2,3]) await frames.nth(index).getByText('Preview rebuilt').waitFor()
+  assert.deepEqual(await images(),original)
+  assert.deepEqual(await view(),arrangement)
+
+  // Hold every update until the draft has been discarded.
+  const held = []
+  let release
+  const discarded = new Promise(resolve => { release = resolve })
+  await page.route('**/api',async route => {
+    if (!route.request().postData()?.includes('#ff0000')) return route.continue()
+    const response = await route.fetch()
+    held.push('data:image/png;base64,'+(await response.json()).image)
+    await discarded
+    await route.fulfill({response})
+  })
+  await page.evaluate(() => {
+    window.painted = []
+    new MutationObserver(() => window.painted.push(...[...document.querySelectorAll('.orbitFrame img')].map(img => img.src)))
+      .observe(document.querySelector('.orbitWorld'),{subtree:true,childList:true,attributes:true,attributeFilter:['src']})
+  })
+  await page.getByLabel('Project role color').fill('#ff0000')
+  await page.getByText('Preview in local frames').click()
+  while (held.length < 4) await delay(20)
+  await page.getByText('Discard project draft').click()
+  release()
+  for (const index of [0,1,2,3]) await frames.nth(index).getByText('Preview rebuilt').waitFor()
+  const drafted = held.filter(src => !original.includes(src))
+  assert.equal(drafted.length,2)
+  const painted = await page.evaluate(() => window.painted)
+  assert.ok(drafted.every(src => !painted.includes(src)))
+  assert.deepEqual(await images(),original)
+  assert.equal(readFileSync(join(root,'theme.css'),'utf8'),css)
+})
+
+test('a saved Orbit layout restores its pan position', {timeout:20000}, async t => {
+  const {url} = await launch(t)
+  const page = await studioPage(t)
+  await page.goto(url.href)
+  await page.getByRole('button',{name:'Orbit',exact:true}).click()
+  const canvas = page.getByRole('region',{name:'Orbit canvas'})
+  await canvas.evaluate(el => el.scrollTo(120,60))
+  await page.getByText('Save layout').click()
+  await page.getByText('Layout saved').waitFor()
+  await page.goto('about:blank')
+  await page.goto(url.href)
+  await canvas.waitFor()
+  assert.deepEqual(await canvas.evaluate(el => [el.scrollLeft,el.scrollTop]),[120,60])
+})
+
 test('reviewed CSS edits refuse stale revisions, rebase and undo both files byte-for-byte', {timeout:30000}, async t => {
   const {url,root,write} = await launch(t)
   const theme = '/* café */\r\n:root { --ink : /* keep */ blue /* note */ ; }\r\n'
@@ -858,6 +969,78 @@ test('rendered contrast rechecks light and dark suggestions and flags uncertain 
   assert.doesNotMatch(await panel.innerText(),/Pass|Suggested/)
 })
 
+// Fills the inspector form and returns its contrast panel and evidence.
+async function inspector(t) {
+  const studio = await launch(t)
+  const page = await studioPage(t)
+  await page.goto(studio.url.href)
+  await page.getByRole('button',{name:'Inspect local page'}).click()
+  const evidence = page.getByRole('region',{name:'Last successful inspection'})
+  const panel = page.getByRole('region',{name:'Rendered state'})
+  async function inspect(url,theme = 'Light') {
+    await page.getByLabel('Page or story URL').fill(url)
+    await page.getByLabel('Preferred color scheme').selectOption(theme)
+    await page.getByRole('button',{name:'Authorize and inspect'}).click()
+    await evidence.locator('p').filter({hasText:url}).filter({hasText:'· '+theme.toLowerCase()}).first().waitFor({timeout:8000})
+    return evidence.innerText()
+  }
+  return {...studio,panel,inspect}
+}
+
+test('a locked correction passes in both color schemes after export', {timeout:30000}, async t => {
+  const {root,write,panel,inspect} = await inspector(t)
+  let label = '#777777'
+  const origin = await listen(t,createServer((req,res) => {
+    write('theme.json',JSON.stringify({format:'alloy/1',theme:{name:'Label',fontFamily:'Inter',
+      primitives:{neutral:{500:label}},semantics:[{name:'label',value:'neutral.500',type:'color'}],typography:{},breakpoints:{}}}))
+    const css = execFileSync(cli,['build',join(root,'theme.json')],{encoding:'utf8'})
+    res.setHeader('content-type','text/html')
+    res.end(`<!doctype html><style>${css} body { background:white }
+      @media (prefers-color-scheme:dark) { body { background:black } }
+      button { all:unset; font:400 16px sans-serif; color:var(--color-label) }</style><button>Label</button>`)
+  }))
+  assert.match(await inspect(origin+'/before'),/4\.478:1 · Fail/)
+  await panel.getByLabel('Red').check()
+  await panel.getByLabel('Green').check()
+  const text = await panel.innerText()
+  label = /Suggested text (#[\da-f]{6})/.exec(text)[1]
+  assert.match(label,/^#7777(?!77)/)
+  for (const [theme,background] of [['Light','#ffffff'],['Dark','#000000']]) {
+    const evidence = await inspect(origin+'/after-'+theme,theme)
+    assert.match(evidence,new RegExp(label+' on .*\\n+[\\d.]+:1 · Pass · minimum 4\\.5:1'))
+    assert.ok(evidence.includes('Computed background · '+background),evidence)
+    assert.ok(evidence.includes('Observed background · '+background),evidence)
+  }
+})
+
+test('pixels behind the text overrule computed backgrounds', {timeout:30000}, async t => {
+  const {request,panel,inspect} = await inspector(t)
+  const label = (style = '') => `<button style="all:unset;position:relative;font:400 16px sans-serif;color:#777;${style}">Label</button>`
+  const cover = color => `<div style="position:absolute;inset:0;background:${color};pointer-events:none"></div>`
+  const pages = {
+    behind:cover('black')+label(), scrim:label()+cover('#fff8'),
+    split:cover('linear-gradient(90deg,white 20px,black 20px)')+label(),
+    plain:label(), faint:label('color:#7773'),
+  }
+  const origin = await listen(t,createServer((req,res) => {
+    res.setHeader('content-type','text/html')
+    res.end('<!doctype html><body style="background:white">'+pages[req.url.slice(1)])
+  }))
+  for (const [name,observed] of [['behind','#000000'],['scrim','covered'],['split','mixed']]) {
+    const evidence = await inspect(origin+'/'+name)
+    assert.match(evidence,/Unknown contrast/)
+    assert.doesNotMatch(evidence,/Pass|Fail|Suggested/)
+    assert.ok(evidence.includes('Computed background · #ffffff'),evidence)
+    assert.ok(evidence.includes('Observed background · '+observed),evidence)
+  }
+  await inspect(origin+'/plain')
+  for (const name of ['Red','Green','Blue']) await panel.getByLabel(name).check()
+  assert.match(await panel.innerText(),/No feasible.*Unlock Red or Green or Blue to reach 4\.5:1/)
+  await inspect(origin+'/faint')
+  assert.match(await panel.innerText(),/No feasible.*No color at this alpha reaches 4\.5:1/)
+  assert.equal((await request({type:'inspect',authorized:true,url:origin,selector:'button',theme:'sepia'})).status,400)
+})
+
 test('Orbit overlays observed Tab stops and exposes semantics and axe findings', {timeout:30000}, async t => {
   const {url} = await launch(t)
   const target = await listen(t,createServer((req,res) => {
@@ -957,6 +1140,85 @@ test('Orbit distinguishes restored focus from an empty keyboard path', async t =
   assert.equal((await run('escape')).detail,'Focus returned to the opener.')
   const empty = await localPreview(t,'<main>Jo</main>')
   assert.deepEqual((await empty('accessibility')).report.stops,[])
+})
+
+test('Orbit reports missing focus styles, names and containment in a faulty dialog', async t => {
+  const run = await localPreview(t,`<style>button { transition:outline-color .2s,box-shadow .2s }
+      .plain:focus { outline:none } .ring:focus { outline:none; box-shadow:0 0 0 3px blue }
+      .wrap:focus-within { background:yellow }</style>
+    <button onclick="document.querySelector('[role=dialog]').hidden=false">Open</button>
+    <div role="dialog" aria-modal="true" hidden>
+      <button class="plain">Silent</button><button class="ring">Ring</button>
+      <span class="wrap"><button class="plain">Wrapped</button></span><input class="plain" aria-label="Name">
+    </div><button>Behind</button>`)
+  await run('click',{x:18,y:16})
+  const {report} = await run('accessibility')
+  const at = name => report.stops.findIndex(stop => stop.startsWith('button · '+name))+1
+  const keyboard = report.impact.filter(row => row.rule === 'Keyboard')
+  const styles = keyboard.filter(row => /ocus style/.test(row.help))
+  assert.deepEqual(styles.map(row => [row.help,row.level,row.status]),
+    [[`Review · No focus style change observed at stop ${at('Silent')}.`,'AA','Manual review']])
+  assert.ok(keyboard.some(row => row.help === `Review · Stop ${at('Behind')} is outside the open modal dialog.` && row.level === 'A'))
+  // axe lists this as a best practice, without a WCAG level.
+  assert.ok(report.impact.some(row => row.rule === 'aria-dialog-name' && !row.level))
+  const native = await localPreview(t,`<button onclick="document.querySelector('dialog').showModal()">Open</button>
+    <dialog><button>Dismiss</button></dialog>`)
+  await native('click',{x:18,y:16})
+  const findings = (await native('accessibility')).report.findings.join('\n')
+  assert.match(findings,/Open dialog has no accessible name/)
+  assert.doesNotMatch(findings,/No focus style change|outside/)
+})
+
+test('Orbit compares spaced targets and measures long RTL text at more sizes', async t => {
+  const run = await localPreview(t,`<style>button { all:unset; width:18px; height:18px; background:gray }
+      p { white-space:nowrap; overflow:hidden; width:max-content; max-width:none }
+      @media (min-width:481px) { #wide { width:60px } }
+      @media (orientation:portrait) and (min-width:600px) { #turned { width:60px } }</style>
+    <main><button aria-label="Spaced" style="margin:30px"></button><br>
+      <button aria-label="First"></button><button aria-label="Second"></button>
+      <p id="wide">إعدادات الحساب</p><p id="turned">تعديل</p></main>`)
+  const before = await run('refresh')
+  const {report} = await run('accessibility')
+  assert.deepEqual(report.spaced,['button[aria-label="Spaced"] · 18 × 18px'])
+  const failing = report.impact.filter(row => row.rule === 'target-size')
+  assert.deepEqual(failing.map(row => row.target),['button[aria-label="First"]','button[aria-label="Second"]'])
+  assert.ok(failing.every(row => row.level === 'AA' && row.help.endsWith('18 × 18px')))
+  const line = start => report.reflow.find(item => item.startsWith(start))
+  assert.doesNotMatch(line('Long RTL text · 480px'),/#wide/)
+  assert.match(line('Long RTL text · 900px'),/#wide “إعدادات الحساب إعدادات الحساب”/)
+  assert.match(line('Rotated long RTL text · 640px'),/#turned “تعديل تعديل”/)
+  assert.doesNotMatch(line('Long RTL text · 900px'),/#turned/)
+  assert.equal((await run('refresh')).image,before.image)
+})
+
+test('Orbit filters findings and manual checks by WCAG level', async t => {
+  const {url} = await launch(t)
+  const target = await listen(t,createServer((req,res) => {
+    res.setHeader('content-type','text/html')
+    res.end(`<!doctype html><html lang="en"><title>Levels</title><main style="background:white">
+      <h1>Levels</h1><p style="color:#aaa">Low</p><p style="color:#767676">Middle</p><img src="data:,"></main>`)
+  }))
+  const page = await studioPage(t)
+  page.setDefaultTimeout(8000)
+  await page.goto(url.href)
+  await page.getByRole('button',{name:'Orbit',exact:true}).click()
+  await page.getByLabel('Frame scene').selectOption('Local page')
+  const frame = page.locator('.orbitFrame').first()
+  await frame.getByLabel('Local page or story URL').fill(target)
+  await frame.getByText('Authorize preview').click()
+  await frame.getByText('Check accessibility',{exact:true}).click()
+  const impact = frame.getByRole('region',{name:'Accessibility impact'})
+  const level = impact.getByLabel('WCAG 2.2 level')
+  await level.waitFor()
+  assert.equal(await level.inputValue(),'AA')
+  const rules = ['image-alt','color-contrast ·','color-contrast-enhanced','Pointer gestures','Dragging movements','Animation from interactions']
+  for (const [value,hidden] of [['A',2],['AA',1],['AAA',0]]) {
+    await level.selectOption(value)
+    const text = await impact.innerText()
+    const wanted = {A:['image-alt','Pointer gestures'],AA:rules.filter(rule => !/enhanced|Animation/.test(rule)),AAA:rules}[value]
+    assert.deepEqual(rules.filter(rule => text.includes(rule)),wanted)
+    assert.equal(text.includes(hidden+' above this level hidden'),hidden > 0)
+  }
 })
 
 async function tracedButton(t) {
@@ -1103,7 +1365,7 @@ test('Orbit verifies a reviewed token draft across components and retains missin
   const draft = await run('draft',{name:'--ink',value:'#111111'})
   assert.match(draft.detail,/--ink.*#aaaaaa.*#111111/)
   const rows = (await run('accessibility')).report.impact
-  assert.deepEqual(rows.filter(row => row.status === 'Verified fixes').map(row => row.component).sort(),['Banner','Receipt'])
+  assert.deepEqual(rows.filter(row => row.status === 'Verified fixes' && row.rule === 'color-contrast').map(row => row.component).sort(),['Banner','Receipt'])
   assert.ok(rows.some(row => row.component === 'Badge' && row.change === 'New' && row.token === '--ink'))
   assert.ok(rows.some(row => row.component === 'Independent' && row.rule === 'color-contrast' && !row.token))
   assert.ok(rows.some(row => row.rule === 'button-name' && row.change === 'Existing' && !row.token))
@@ -1162,6 +1424,47 @@ test('Orbit keeps earlier findings open after navigation', async t => {
   assert.deepEqual(loaded.rows,[['Suggested changes','Checked'],['Manual review','Missing']])
 })
 
+test('Orbit captures the new page when documents switch during a capture', {timeout:30000}, async t => {
+  const url = new URL(await listen(t,createServer((req,res) => {
+    if (req.url === '/empty') return res.writeHead(204).end()
+    res.setHeader('content-type','text/html')
+    res.end(`<!doctype html><title>Page</title><body style="margin:0;background:${req.url === '/next' ? 'blue':'red'}">
+      <a href="/empty" style="display:block;height:40px"></a>`)
+  })))
+  const {id,image} = (await orbit({action:'open',authorized:true,url:url.href,width:768,theme:'light'},url)).body
+  t.after(() => orbit({action:'close',id}))
+  // Chromium rejects only when the switch lands inside the capture, so force that order.
+  const browser = await chromium.launch()
+  const prototype = Object.getPrototypeOf(await browser.newPage())
+  await browser.close()
+  const {screenshot} = prototype
+  t.after(() => { prototype.screenshot = screenshot })
+  function interrupt(during) {
+    prototype.screenshot = async function() {
+      prototype.screenshot = screenshot
+      await during(this)
+      throw Error('Protocol error (Page.captureScreenshot): Unable to capture screenshot')
+    }
+  }
+  interrupt(async page => {
+    const loaded = page.waitForEvent('domcontentloaded')
+    await page.evaluate(() => { location.href = '/next' })
+    await loaded
+  })
+  const switched = await orbit({action:'refresh',id})
+  assert.equal(switched.code,200)
+  assert.notEqual(switched.body.image,image)
+  assert.equal((await orbit({action:'refresh',id})).body.image,switched.body.image)
+  // A link that loads no page must not leave later captures waiting.
+  const start = Date.now()
+  assert.equal((await orbit({action:'click',id,x:10,y:10})).code,200)
+  assert.equal((await orbit({action:'refresh',id})).code,200)
+  assert.ok(Date.now()-start < 5000)
+  // Without a new page the failure is real and ends the session.
+  interrupt(async () => {})
+  assert.equal((await orbit({action:'refresh',id})).code,502)
+})
+
 test('Orbit previews media preferences and color vision and restores the frame', async t => {
   const run = await localPreview(t,`<style>body{background:#ff5511}
     @media (prefers-reduced-motion:reduce){body{background:#123456}}
@@ -1211,6 +1514,8 @@ test('Orbit groups draft impact and keeps simulation limitations visible', {time
   await page.setViewportSize({width:320,height:844})
   await frame.evaluate(el => {el.dir='rtl'; document.documentElement.style.fontSize='200%'})
   assert.ok(await impact.evaluate(el => el.scrollWidth <= el.clientWidth))
+  // The toolbars fill a small screen, which pauses the frame below them.
+  await page.getByText('Locate',{exact:true}).click()
   const preview = frame.getByLabel('Preview simulation')
   await preview.selectOption('forced')
   await frame.getByText(/system palettes/).waitFor()

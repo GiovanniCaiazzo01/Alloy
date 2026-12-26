@@ -31,7 +31,7 @@ export type Definition = {
 }
 
 /** HTTP only. Consent applies to one capture and is never part of StudioEvent. */
-export type InspectRequest = { type: 'inspect', authorized: true, url: string, selector: string }
+export type InspectRequest = { type: 'inspect', authorized: true, url: string, selector: string, theme?: 'light' | 'dark' }
 
 export type Inspection = {
   url: string
@@ -42,6 +42,11 @@ export type Inspection = {
   computed: Record<string, string>
   /** Nearest first. Omitted for uncertain paint. */
   backgrounds?: string[]
+  theme: 'light' | 'dark'
+  /** Composited from `backgrounds`. Omitted when they do not settle a color. */
+  computedBackground?: string
+  /** Read from pixels behind the text. Omitted when nothing could be measured. */
+  observedBackground?: string | 'mixed' | 'covered'
   attributes: Record<string, string>
   styles: {
     property: string
@@ -113,6 +118,8 @@ export type AccessibilityReport = {
   others:string[]
   findings:string[]
   reflow:string[]
+  /** Targets under 24 × 24 CSS px that axe accepts for their spacing. */
+  spaced:string[]
   markers:{number:number,x:number,y:number}[]
 }
 
@@ -136,6 +143,8 @@ export type AuditItem = {
   change:'Baseline'|'New'|'Existing'
   coverage:'Checked'|'Incomplete'|'Missing'
   component:string
+  /** Absent for best practices and checks without one WCAG level. */
+  level?:'A'|'AA'|'AAA'
   token?:string
   severity:string
   target:string
