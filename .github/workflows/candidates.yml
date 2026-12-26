@@ -83,7 +83,8 @@ jobs:
             pacman-key --init
             pacman-key --populate archlinuxarm
             pacman -R --noconfirm linux-aarch64
-            pacman -Syu --noconfirm --needed base-devel
+            # Docker blocks the download sandbox. Package signatures are still checked.
+            pacman -Syu --noconfirm --needed --disable-sandbox base-devel
           '
           docker commit setup alloy-arch
       - name: Arch package
