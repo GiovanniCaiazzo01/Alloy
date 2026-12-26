@@ -19,7 +19,7 @@ tar cf - package.json examples/studio/theme.css scripts/release-tag.mjs scripts/
     chown -R builder:builder /work
     cd "target/candidates/$target"
     runuser -u builder -- makepkg --cleanbuild --noconfirm
-    pacman -U --noconfirm ./*.pkg.tar.zst
+    pacman -U --noconfirm ./*.pkg.tar.*
     pacman -Q alloy-studio-bin
     cd /work
     runuser -u builder -- alloy-studio --version
