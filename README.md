@@ -242,15 +242,23 @@ page or direct story URL per frame. Use different story URLs for component
 states. Chromium uses the selected viewport and preferred color scheme.
 Each session follows the network restrictions below. Clicks can cause side
 effects on the local server. Orbit takes a new screenshot after each click.
-Use **Refresh** for delayed updates. **Inspect** reads text and computed
-colors and font size at the clicked point without activating the element.
+Use **Refresh** for delayed updates. **Inspect** reads the element at the
+clicked point without activating it. The frame shows its DOM, computed styles,
+viewport and [token provenance](#inspect-a-local-page) from the open session.
+
+If the local server stops, the frame keeps the last preview and says so.
+Restart the server, then select **Reload page** to open the authorized URL
+again. **Stop** closes a session at any time, even while the page is busy.
+Other frames keep their own browser, storage and origin.
 
 **Apply CSS draft** adds a temporary root custom property in that browser.
 Scoped overrides or page security policies can prevent a visible change.
 **Discard CSS draft** removes the override without editing any source file.
-Orbit allows six concurrent local sessions. Stop a frame, move it offscreen,
-change its settings or leave Orbit to close it. Idle sessions expire after
-five minutes. URLs and sessions are never saved with the layout.
+Moving a frame offscreen pauses its scripts and timers. Bring it back to
+continue from the same state. Dedicated workers keep running while paused.
+Orbit allows six concurrent local sessions, including paused ones. Stop a
+frame, change its settings or leave Orbit to close it. Idle sessions expire
+after five minutes. URLs and sessions are never saved with the layout.
 
 ### Check accessibility in Orbit
 

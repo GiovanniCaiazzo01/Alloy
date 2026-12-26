@@ -23,6 +23,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 - `alloy styles` [no longer needs Node.js](README.md#map-react-style-expressions) and gives the same report as before. Building from source now downloads the Oxc parser crates once ([#81](../../issues/81)).
 - Repository analysis [no longer needs Python](README.md#discover-a-frontend-workspace), and private candidates no longer include it. Discovery finds the same files as before. In `alloy.toml`, multi-line strings and arrays of tables are now errors ([#80](../../issues/80)).
 - Generated scales have eleven steps, adding 50 and 950, and new scales start with them. Saved scales keep their steps until you generate shades. The `palette` operation now places its end colors at 50 and 950 instead of 100 and 900, so shades other than the anchor differ from 1.0.0. In Rust, `Scale` has new `anchor` and `lock` fields and `generate` returns a `Result`. Set `anchor: 500` and `lock: None` to migrate ([#77](../../issues/77)).
+- Local [Orbit frames](README.md#local-frames) pause when they move offscreen and continue from the same state, instead of closing. **Inspect** shows the DOM, computed styles, viewport and token provenance of the open session. Frames report a stopped server, **Reload page** opens the authorized URL again, and **Stop** works while a page is busy ([#97](../../issues/97)).
 
 ### Fixed
 
@@ -34,6 +35,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 - Include third-party license texts in the web app, the standalone file and [private candidates](DISTRIBUTION.md#private-candidates) ([#112](../../issues/112)).
 - Cancelling or failing a refresh in Studio [keeps the last complete index](README.md#launch-local-studio) instead of pairing new definitions with the older graph, and saving files during a scan no longer mixes two versions ([#75](../../issues/75)).
 - Selected definitions [stay selected](README.md#launch-local-studio) after they move in the file, command palette results keep their highlight during indexing, and Studio explains what to do if VS Code does not open ([#94](../../issues/94)).
+- Orbit explains how to install a missing Chromium instead of asking you to check the page URL ([#97](../../issues/97)).
 
 ### Security
 
