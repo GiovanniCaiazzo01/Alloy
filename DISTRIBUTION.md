@@ -51,7 +51,7 @@ source separately from the four candidate installation channels.
 The [Release candidates](.github/workflows/candidates.yml) workflow builds each
 candidate on a GitHub-hosted runner, installs it there and discards it. It
 uploads and publishes nothing. Start it by hand, or open a pull request that
-changes the launcher or the packaging scripts.
+changes the CLI sources, the locked packages or the packaging scripts.
 
 | Check, run on 2026-12-26 | Linux x64 | macOS Apple Silicon | Windows x64 |
 | --- | --- | --- | --- |
