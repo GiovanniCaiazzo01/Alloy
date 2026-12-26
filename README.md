@@ -511,8 +511,10 @@ fixture.impact = {graph, story: "Card@src/Card.tsx:3:1", changed: ["--brand"]}
 
 Alloy follows dependencies back from that consumer. A matching path,
 unknown node, incomplete analysis (including dynamic styles), cycle or
-uncertain dependency keeps the capture. Check the JSON `reason` and the
-Changes report for inclusion evidence. Missing and unstable results keep
+uncertain dependency keeps the capture. The JSON `reason` and the Changes
+report name the path, node or edge responsible. Routes below a shared
+layout are always captured, because the layout's global CSS can restyle a
+page without an edge in the graph. Missing and unstable results keep
 this evidence in `inclusion`. An unaffected story returns
 `skipped` with exit 0 without visiting the URL. Record ignores `impact`.
 Omit `impact` for full checks, especially when the graph or change list

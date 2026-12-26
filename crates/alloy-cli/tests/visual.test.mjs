@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
-import { readFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -15,7 +15,7 @@ async function fixture(t) {
     if (req.url.startsWith('/story/')) {
       requests++
       const dynamic = req.url.endsWith('Dynamic')
-      const token = req.url.endsWith('Other') ? '--other' : '--accent'
+      const token = /(Other|Icon|about)$/.test(req.url) ? '--other' : '--accent'
       return res.writeHead(200,{'Content-Type':'text/html'}).end(`<style>
         :root {--brand:${color};--accent:var(--brand);--other:black}
         #tile {background:${dynamic ? "none" : "var("+token+")"};height:20px}
@@ -248,9 +248,10 @@ test('a semantic change can require review without changing pixel color', async 
   assert.deepEqual(review.findings[0].tokens,{'--accent':['red','#ff0000']})
 })
 
-test('selective checks match full findings for shared aliases and dynamic styles', async t => {
+test('selective checks match a full run with two uncertain stories and an unrelated route', async t => {
   const {dir,run,url,change,requests} = await fixture(t)
-  const stories = ['Other','Card','Badge','Dynamic']
+  const stories = ['Other','Card','Badge','Dynamic','Icon','about','nested']
+  const unrelated = ['Other','about']
   await writeFile(join(dir,'package.json'),'{"name":"fixture"}')
   await writeFile(join(dir,'theme.css'),':root {--brand:blue;--accent:var(--brand);--other:black}')
   await writeFile(join(dir,'index.tsx'), `
@@ -258,31 +259,49 @@ test('selective checks match full findings for shared aliases and dynamic styles
     export function Badge() {return <div style={{background:'var(--accent)'}}/>}
     export function Other() {return <div style={{background:'var(--other)'}}/>}
     export function Dynamic({style}) {return <div style={style}/>}
+    export function Icon() {return <Remote/>}
   `)
+  await mkdir(join(dir,'pages'))
+  await writeFile(join(dir,'pages/about.tsx'),
+    `export default function About() {return <div style={{background:'var(--other)'}}/>}`)
+  // The same page below a layout, whose global CSS the graph cannot see.
+  await mkdir(join(dir,'app/nested'),{recursive:true})
+  await writeFile(join(dir,'app/layout.tsx'),`export default function Layout({children}) {return <main>{children}</main>}`)
+  await writeFile(join(dir,'app/nested/page.tsx'),
+    `export default function Nested() {return <div style={{background:'var(--other)'}}/>}`)
   const graph = JSON.parse(execFileSync('cargo',['run','--quiet','--locked','--bin','alloy-studio',
     '--','analyze',dir,'--graph'],{encoding:'utf8'}))
-  const node = story => graph.nodes.find(id => id.startsWith(story+'@'))
+  const node = story => graph.nodes.find(id => id.startsWith(story+'@') || id === 'route:/'+story)
   assert.ok(graph.incomplete.some(issue => issue.node === node('Dynamic') && issue.reason === 'dynamic style'),
     JSON.stringify(graph))
   const fixtureFor = story => ({url:url+'story/'+story,masks:[]})
   for (const story of stories) await run('record','recorded',fixtureFor(story))
   change()
+  const reasons = {Card:/^--brand → --accent → Card@/,Badge:/^--brand → --accent → Badge@/,
+    Dynamic:/^Dynamic@\S+ · dynamic style$/,Icon:/^Icon@\S+ · unresolved component$/,
+    nested:/^route:\/nested · Layout@\S+ → Nested@\S+ · uncertain layout$/}
   for (const story of stories) {
     const options = fixtureFor(story)
     const impact = {graph,story:node(story),changed:['--brand']}
     const before = requests()
-    const selected = await run('check',story === 'Other' ? 'skipped' : 'changed',{...options,impact})
-    if (story === 'Other') {
+    const expected = unrelated.includes(story) ? 'skipped' : story === 'Icon' ? 'passed' : 'changed'
+    const selected = await run('check',expected,{...options,impact})
+    if (unrelated.includes(story)) {
       assert.equal(requests(),before)
       await run('check','passed',options)
       continue
     }
-    assert.match(selected.reason,story === 'Dynamic' ? /dynamic style/ : /--brand.*--accent/)
-    const full = await run('check','changed',options)
+    assert.match(selected.reason,reasons[story])
+    const full = await run('check',expected,options)
+    if (expected === 'passed') continue
     const findings = async result => JSON.parse(await readFile(result.report,'utf8')).findings
     const actual = await findings(selected)
     assert.deepEqual(actual[0].tokens,{'--accent':['red','blue']})
     assert.deepEqual(actual,await findings(full))
+    if (story !== 'Card') continue
+    const [{confidence,path,ranges}] = actual[0].causes
+    assert.deepEqual([confidence,path,ranges.length],['confirmed',['--accent','--brand'],3])
+    assert.equal(JSON.parse(await readFile(selected.report,'utf8')).reason,selected.reason)
   }
 })
 
