@@ -49,8 +49,9 @@ assert(execFileSync('cargo', [...cargo, 'build', '-'], { input: source }).includ
 assert(run('build', 'crates/alloy-cli/tests/fixtures/composites.json', '--format', 'tailwind').includes('@theme'))
 assert(execFileSync(process.execPath, ['--input-type=module'], { input: block('api', 'js') }).includes(css))
 
-mkdirSync('test-results', { recursive: true })
-const root = mkdtempSync('test-results/guides-')
+// Playwright clears test-results when another run starts.
+mkdirSync('target', { recursive: true })
+const root = mkdtempSync('target/guides-')
 try {
   const styles = [...block('recipes', 'sh').matchAll(/'([^']+)'/g)].slice(1).map(match => match[1]).join('\n')
   const file = join(root, 'theme.css')

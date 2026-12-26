@@ -7,6 +7,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 ### Added
 
 - [Generate a scale around any step](README.md#editing-and-recovering-a-studio-session) in Studio from a hex, Display P3, Lab or OKLCH source, set the lightness of each end, see which steps clip to sRGB and hold one step to a minimum contrast ([#77](../../issues/77)).
+- Export a [Tailwind v3 preset](README.md#use-the-tailwind-v3-preset) from Studio or with `alloy build --format tailwind-v3`.
 
 ### Changed
 

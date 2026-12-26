@@ -48,6 +48,20 @@ test("Tailwind compiles every preset and emits role bindings", async () => {
     );
   }
 });
+test("Tailwind v3 presets load with every alias resolved", async () => {
+  for (const t of PRESETS) {
+    const source = generateExport(t, "tailwind-v3");
+    const { default: preset } = await import(
+      /* @vite-ignore */ "data:text/javascript," + encodeURIComponent(source)
+    );
+    const { screens, extend } = preset.theme;
+    for (const { name } of t.semantics) {
+      expect(extend.colors[name]).toBe(color(t, name));
+    }
+    expect(Object.keys(extend.fontSize)).toEqual(Object.keys(t.typography));
+    expect(Object.keys(screens).sort()).toEqual(Object.keys(t.breakpoints).sort());
+  }
+});
 test("rejects invalid units and malformed portable data", () => {
   expect(() => check({ ...base, breakpoints: { sm: "bad" } })).toThrow();
   expect(() =>

@@ -20,8 +20,9 @@ and that browser already installed, use `npm ci --offline --ignore-scripts`.
 | Run | Indicative target | What runs |
 | --- | --- | --- |
 | Local `npm run check` | 30 seconds | Frozen Rust workspace tests and Vitest |
-| Normal CI | 3 minutes | Parallel Rust and web jobs in [Studio checks](.github/workflows/checks.yml) |
-| Full `npm run check:full` | 5 minutes | Both CI jobs locally in sequence, including the production build and Chromium journeys |
+| CLI suites `npm run test:cli` | 5 minutes | Analysis, local Studio and visual checks with matching Chromium and Firefox |
+| Normal CI | 3 minutes | Parallel Rust, web and CLI jobs in [Studio checks](.github/workflows/checks.yml) |
+| Full `npm run check:full` | 5 minutes | The Rust and web CI jobs locally in sequence, including the production build and Chromium journeys |
 
 These are planning targets. Keep checks focused and avoid fixed coverage
 gates, nightly runs and soak tests. As the engine gains graph and color

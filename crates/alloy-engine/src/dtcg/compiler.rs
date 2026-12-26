@@ -8,12 +8,14 @@ use alloc::{
     vec::Vec,
 };
 use core::fmt::Write;
+use library::quote;
 pub use library::request;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     Css,
     Tailwind,
+    TailwindV3,
     Scss,
     Json,
 }
@@ -67,10 +69,12 @@ fn resolver(root: Node) -> Result<super::Resolver> {
 }
 
 mod scss;
+mod tailwind_v3;
 
 #[derive(Default)]
 struct Sheet {
     scss: Option<scss::Variables>,
+    preset: Option<tailwind_v3::Preset>,
     names: BTreeSet<String>,
     declarations: String,
     utilities: String,
@@ -81,6 +85,7 @@ impl Sheet {
     fn new(format: Format) -> Self {
         Self {
             scss: (format == Format::Scss).then(scss::Variables::default),
+            preset: (format == Format::TailwindV3).then(tailwind_v3::Preset::default),
             tailwind: format == Format::Tailwind,
             ..Self::default()
         }
@@ -94,6 +99,13 @@ impl Sheet {
         }
         if !self.names.insert(name.into()) {
             return Err(format!("duplicate CSS variable --{name}"));
+        }
+        if let Some(preset) = &mut self.preset {
+            if !preset.insert(name, value) {
+                self.warnings
+                    .insert(format!("--{name}: no Tailwind v3 theme key, token omitted"));
+            }
+            return Ok(());
         }
         writeln!(self.declarations, "  --{name}: {value};").unwrap();
         Ok(())
@@ -114,6 +126,15 @@ impl Sheet {
         if self.scss.is_some() {
             return Ok(());
         }
+        if let Some(preset) = &mut self.preset {
+            if family != "var(--font-sans)" {
+                self.warnings.insert(format!(
+                    "{base}: Tailwind v3 font sizes omit the font family, add a font-* utility"
+                ));
+            }
+            preset.typography(name, size, line, spacing, weight);
+            return Ok(());
+        }
         let prefix = if self.tailwind { "@utility " } else { "." };
         writeln!(self.utilities,"{prefix}type-{name} {{\n  font-family: {family};\n  font-size: var(--{base});\n  line-height: var(--{base}--line-height);\n  letter-spacing: var(--{base}--letter-spacing);\n  font-weight: {weight};\n}}").unwrap();
         Ok(())
@@ -122,6 +143,12 @@ impl Sheet {
         if let Some(vars) = self.scss {
             return Ok(Output {
                 content: vars.render()?,
+                warnings: self.warnings.into_iter().collect(),
+            });
+        }
+        if let Some(preset) = self.preset {
+            return Ok(Output {
+                content: preset.render()?,
                 warnings: self.warnings.into_iter().collect(),
             });
         }
@@ -216,9 +243,8 @@ fn portable(doc: &Document, format: Format) -> Result<Output> {
             }
         }
     }
-    let mut output = sheet.render(Some(font))?;
     if format == Format::Scss {
-        return Ok(output);
+        return sheet.render(Some(font));
     }
     let theme = field(&doc.root, "theme")?;
     let mut overrides = Vec::new();
@@ -226,16 +252,23 @@ fn portable(doc: &Document, format: Format) -> Result<Output> {
         if let Some(sizes) = token.find("sizes") {
             for (at, size) in sizes.object().map_err(diagnostic)? {
                 let width = text(field(field(theme, "breakpoints")?, text(at)?)?)?;
-                // Match Studio's 16px media-query baseline for em and rem.
-                let n = width.trim_end_matches(|c: char| c.is_ascii_alphabetic());
-                let factor = if width.ends_with("px") { 1.0 } else { 16.0 };
-                let px = n.parse::<f64>().map_err(|_| "invalid width")? * factor;
-                overrides.push((px, width, text(name)?, text(size)?));
+                overrides.push(tailwind_v3::Override {
+                    px: pixels(width)?,
+                    width: width.into(),
+                    name: text(name)?.into(),
+                    size: text(size)?.into(),
+                });
             }
         }
     }
-    overrides.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for (_, width, name, size) in overrides {
+    overrides.sort_by(|a, b| a.px.total_cmp(&b.px));
+    if let Some(preset) = &mut sheet.preset {
+        preset.overrides = overrides;
+        return sheet.render(Some(font));
+    }
+    let mut output = sheet.render(Some(font))?;
+    for o in overrides {
+        let (width, name, size) = (o.width, o.name, o.size);
         writeln!(
             output.content,
             "@media (min-width: {width}) {{
@@ -245,6 +278,13 @@ fn portable(doc: &Document, format: Format) -> Result<Output> {
         .unwrap();
     }
     Ok(output)
+}
+
+// Match Studio's 16px media-query baseline for em and rem.
+fn pixels(width: &str) -> Result<f64> {
+    let n = width.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    let factor = if width.ends_with("px") { 1.0 } else { 16.0 };
+    Ok(n.parse::<f64>().map_err(|_| "invalid width")? * factor)
 }
 
 mod composite;
@@ -460,6 +500,12 @@ fn dtcg(resolver: super::Resolver, format: Format, span: &mut crate::Span) -> Re
     for (path, (ty, raw, v)) in resolved {
         *span = tokens.definitions[&path].1.span;
         let key = &names[&path];
+        // A version 3 theme takes literals, so every alias uses its resolved value.
+        let raw = if format == Format::TailwindV3 {
+            v.clone()
+        } else {
+            raw
+        };
         if key.starts_with("opacity-") && !(0.0..=1.0).contains(&number(&v)?) {
             return Err(format!("{path}: opacity must be between 0 and 1"));
         }
