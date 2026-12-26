@@ -2,7 +2,9 @@
 use super::{
     modules::{files, Modules},
     positions::Positions,
+    rows::{Place, Row},
     sass::{self, word, Rules, Source},
+    tree::Value,
 };
 use crate::{
     server::hash::{hex, sha256},
@@ -24,9 +26,22 @@ pub struct Binding {
     pub value: (String, usize, usize),
 }
 
+/// A `var()` in a stylesheet.
+pub struct Mention {
+    pub name: String,
+    /// The innermost selector.
+    pub context: String,
+    pub source: Source,
+    pub name_start: usize,
+    pub fallback: bool,
+}
+
 #[derive(Default)]
 pub struct Tokens {
     pub bindings: Vec<Binding>,
+    pub mentions: Vec<Mention>,
+    /// Every declaration.
+    pub rows: Vec<Row>,
     pub definitions: HashMap<String, Vec<Source>>,
     pub selectors: Selectors,
     /// Selectors of each CSS Module, which match only through an import.
@@ -66,7 +81,8 @@ fn normal(text: &str) -> String {
 }
 
 impl Tokens {
-    fn sheet(&mut self, file: &str, css: &str, editor: bool) {
+    /// Add one stylesheet.
+    pub fn sheet(&mut self, file: &str, css: &str, editor: bool) {
         let mut index = Index::default();
         index.add("input.css", css);
         let local = file.ends_with(".module.css");
@@ -89,17 +105,24 @@ impl Tokens {
         }
         let first = self.bindings.len();
         for declaration in &index.declarations {
+            let source = source(declaration.span);
+            let context = normal(&declaration.context.join(" "));
+            self.rows.push(Row {
+                place: Place::Css(source.clone()),
+                context: context.clone(),
+                property: declaration.name.into(),
+                value: Value::Text(declaration.value.into()),
+            });
             if !declaration.name.starts_with("--") {
                 continue;
             }
-            let source = source(declaration.span);
             let found = self.definitions.entry(declaration.name.into()).or_default();
             found.push(source.clone());
             let start = declaration.value.as_ptr() as usize - css.as_ptr() as usize;
             let end = start + declaration.value.len();
             self.bindings.push(Binding {
                 name: declaration.name.into(),
-                context: normal(&declaration.context.join(" ")),
+                context,
                 source,
                 references: Vec::new(),
                 value: (declaration.value.into(), start, end),
@@ -110,6 +133,16 @@ impl Tokens {
             // Both lists are in source order. A reference inside a custom
             // property belongs to the alias, not directly to its selector.
             let start = reference.span.start;
+            let mut contexts = reference.context.iter().rev();
+            let selector = contexts.find(|context| !context.starts_with('@'));
+            let selector = selector.unwrap_or(&"");
+            self.mentions.push(Mention {
+                name: reference.name.into(),
+                context: normal(selector),
+                source: source(reference.span),
+                name_start: reference.name.as_ptr() as usize - css.as_ptr() as usize,
+                fallback: reference.fallback.is_some(),
+            });
             while self
                 .bindings
                 .get(owner)
@@ -124,9 +157,7 @@ impl Tokens {
                     continue;
                 }
             }
-            let mut contexts = reference.context.iter().rev();
-            let selector = contexts.find(|context| !context.starts_with('@'));
-            for class in classes(selector.unwrap_or(&""), local) {
+            for class in classes(selector, local) {
                 let uses = selectors.entry(class.into()).or_default();
                 match uses.iter_mut().find(|(name, _)| *name == item.0) {
                     Some(known) => known.1 = item.1.clone(),

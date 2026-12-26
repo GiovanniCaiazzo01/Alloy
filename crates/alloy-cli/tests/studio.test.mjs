@@ -701,6 +701,92 @@ test('a saved Orbit layout restores its pan position', {timeout:20000}, async t 
   assert.deepEqual(await canvas.evaluate(el => [el.scrollLeft,el.scrollTop]),[120,60])
 })
 
+test('a selected element survives a trip to the graph and reports when it changes', {timeout:60000}, async t => {
+  const {url,write} = await launch(t)
+  const css = ':root { --ink: #123456; --action: var(--ink); }\nbutton { color: var(--action); }'
+  write('theme.css',css)
+  const visits = []
+  const origin = await listen(t,createServer((req,res) => {
+    visits.push(req.url)
+    if (req.url === '/theme.css') {
+      res.setHeader('Content-Type','text/css')
+      return res.end(css)
+    }
+    res.setHeader('Content-Type','text/html')
+    res.end(`<link rel="stylesheet" href="/theme.css"><style>body{margin:0}button{display:block;width:200px;height:50px}</style>
+      <button id="alias">Alias</button><button style="color:#123456">Inline</button>
+      <button onclick="document.querySelector('#alias').style.color='red'">Override</button>
+      <button onclick="const old = document.querySelector('#alias'); old.replaceWith(old.cloneNode(true))">Replace</button>`)
+  }))
+  const page = await studioPage(t)
+  await page.goto(url.href)
+  await page.getByText(/nodes indexed/).waitFor()
+  const frame = (await localFrames(page,[origin])).first()
+  const button = name => page.getByRole('button',{name,exact:true})
+  const click = row => frame.locator('img').click({position:{x:50,y:25+50*row}})
+  const evidence = frame.getByRole('region',{name:'Last successful inspection'})
+  await page.getByLabel('Zoom out').click()
+  await page.getByLabel('Zoom in').click()
+  await button('Inspect').click()
+  await click(1)
+  await evidence.getByText('Inline style #123456 overrides var(--action).').waitFor()
+  await click(0)
+  await evidence.getByText(/Verified · color/).waitFor()
+
+  await evidence.getByText('Open token --action').click()
+  await evidence.getByText('Show in graph').first().click()
+  await page.getByRole('heading',{name:'Graph'}).waitFor()
+  assert.equal(await page.getByLabel('Start node').inputValue(),'--action')
+  assert.match(await page.getByRole('region',{name:'Selected source'}).getByRole('link').getAttribute('href'),/theme\.css:1:25$/)
+  await button('Edit source').click()
+  await page.getByLabel(/^--action in theme\.css/).waitFor()
+  await page.keyboard.press('Escape')
+  await button('Return to inspected element').click()
+  await evidence.getByText(/Verified · color/).waitFor()
+  assert.match(await evidence.innerText(),/<button id="alias">Alias<\/button>/)
+  assert.equal(visits.filter(path => path === '/').length,1)
+
+  await button('Interact').click()
+  await click(2)
+  await evidence.getByText('Inline style red overrides var(--action).').waitFor()
+  await click(3)
+  await evidence.getByText(/removed or replaced/).waitFor()
+  assert.match(await evidence.innerText(),/Unknown provenance · color/)
+  assert.doesNotMatch(await evidence.innerText(),/Verified/)
+
+  await button('Inspect').click()
+  await click(1)
+  await evidence.getByText('Inline style #123456 overrides var(--action).').waitFor()
+  await frame.getByText('Reload page',{exact:true}).click()
+  await evidence.getByText(/removed or replaced/).waitFor()
+
+  // Only the trip to the graph keeps the session. Other views still close it.
+  await evidence.getByText('Show in graph').first().click()
+  await button('Overview').click()
+  await button('Orbit').click()
+  await frame.getByText('Suspended').waitFor({state:'hidden'})
+  assert.equal(await frame.locator('img').count(),0)
+})
+
+test('the local page inspector returns from the graph with its capture', {timeout:30000}, async t => {
+  const {url,origin} = await tracedButton(t)
+  const page = await studioPage(t)
+  await page.goto(url.href)
+  await page.getByText(/nodes indexed/).waitFor()
+  await page.getByRole('button',{name:'Inspect local page'}).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Page or story URL').fill(origin)
+  await dialog.getByRole('button',{name:'Authorize and inspect'}).click()
+  await dialog.getByText('Open token --ink').click()
+  const captured = await dialog.getByRole('region',{name:'Last successful inspection'}).locator('p').first().innerText()
+  await dialog.getByText('Show in graph').last().click()
+  await dialog.waitFor({state:'hidden'})
+  assert.equal(await page.getByLabel('Start node').inputValue(),'--ink')
+  await page.getByRole('button',{name:'Return to inspected element'}).click()
+  await dialog.waitFor()
+  assert.equal(await dialog.getByRole('region',{name:'Last successful inspection'}).locator('p').first().innerText(),captured)
+})
+
 test('reviewed CSS edits refuse stale revisions, rebase and undo both files byte-for-byte', {timeout:30000}, async t => {
   const {url,root,write} = await launch(t)
   const theme = '/* café */\r\n:root { --ink : /* keep */ blue /* note */ ; }\r\n'

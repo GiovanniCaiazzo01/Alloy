@@ -2,7 +2,7 @@
 //! discovered files are read, and nothing is executed.
 use super::{
     template,
-    tree::{node, Id, Name, Tree, Value},
+    tree::{node, Id, Name, Node, Tree, Value},
 };
 use crate::workspace_file;
 use alloy_engine::JsonNode as Json;
@@ -129,6 +129,22 @@ pub fn read(root: &Path, file: &str) -> Result<String> {
 /// Parse and link every source file. Syntax errors stop a `strict` load, and
 /// are otherwise listed as incomplete.
 pub fn load(root: &Path, packages: &[&Json], strict: bool) -> Result<Modules> {
+    load_with(root, packages, strict, None)
+}
+
+/// Syntax trees by file, for repeated scans in one process.
+#[derive(Default)]
+pub struct Parsed(HashMap<String, (String, Vec<Node>)>);
+
+/// Like [`load`], but do not parse files again whose text is in `parsed`.
+pub fn load_with(
+    root: &Path,
+    packages: &[&Json],
+    strict: bool,
+    mut parsed: Option<&mut Parsed>,
+) -> Result<Modules> {
+    // Files that are gone, or have new text, are not carried over.
+    let mut kept = HashMap::new();
     let mut modules = Modules::default();
     for file in files(packages, "sources") {
         let source = read(root, file)?;
@@ -138,7 +154,18 @@ pub fn load(root: &Path, packages: &[&Json], strict: bool) -> Result<Modules> {
         } else {
             SourceType::from_path(file).map_err(|error| format!("{file}: {error}"))?
         };
-        let program = modules.tree.parse(&source, kind);
+        let first = modules.tree.len();
+        let known = parsed.as_mut().and_then(|parsed| parsed.0.remove(file));
+        let known = known.filter(|(text, _)| *text == source);
+        let program = match &known {
+            Some((_, nodes)) => Ok(modules.tree.paste(nodes)),
+            None => modules.tree.parse(&source, kind),
+        };
+        if parsed.is_some() && program.is_ok() {
+            let nodes = known.map(|(_, nodes)| nodes);
+            let nodes = nodes.unwrap_or_else(|| modules.tree.copy(first));
+            kept.insert(file.to_string(), (source.clone(), nodes));
+        }
         let program = match program {
             Ok(program) => program,
             Err(error) if strict => return Err(format!("{file}: {error}")),
@@ -169,6 +196,9 @@ pub fn load(root: &Path, packages: &[&Json], strict: bool) -> Result<Modules> {
     aliases.sort_by_key(|alias| std::cmp::Reverse(alias.folder.len()));
     for module in 0..modules.list.len() {
         modules.link(module, &aliases);
+    }
+    if let Some(parsed) = parsed {
+        parsed.0 = kept;
     }
     Ok(modules)
 }

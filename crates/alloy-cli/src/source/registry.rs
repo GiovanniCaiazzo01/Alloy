@@ -146,17 +146,17 @@ pub struct Component {
     pub confirmed: Evidence,
     pub inferred: Evidence,
     observed: Choices,
-    stories: Coverage,
+    pub stories: Coverage,
     tests: Coverage,
     pub unknown: Vec<String>,
 }
 
 #[derive(Default)]
-struct Coverage {
+pub struct Coverage {
     confirmed: Vec<Use>,
     /// Files that only match by name.
     inferred: Vec<String>,
-    status: &'static str,
+    pub status: &'static str,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -995,6 +995,10 @@ impl Rule {
 }
 
 impl Source {
+    pub fn address(&self) -> String {
+        format!("{}@{}", self.file, self.start)
+    }
+
     pub fn json(&self) -> String {
         let place = self.place.map_or(String::new(), |(line, column)| {
             format!(r#","line":{line},"column":{column}"#)

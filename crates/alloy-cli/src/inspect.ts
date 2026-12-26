@@ -343,7 +343,7 @@ export async function restrictToOrigin(context: BrowserContext, target: URL, dat
 }
 
 // A capability lives only while its frame is mounted. Expire abandoned tabs.
-type Session = {target:URL, paused?:CDPSession, simulation?:CDPSession, history:AuditHistory, token?:string, browser:Browser, page:Page, timer:NodeJS.Timeout, busy:boolean, draftLost?:boolean, loading?:Promise<unknown>, draft?:ElementHandle<Node>, opener?:ElementHandle<Element>}
+type Session = {target:URL, paused?:CDPSession, simulation?:CDPSession, history:AuditHistory, token?:string, browser:Browser, page:Page, timer:NodeJS.Timeout, busy:boolean, draftLost?:boolean, loading?:Promise<unknown>, draft?:ElementHandle<Node>, opener?:ElementHandle<Element>, selected?:ElementHandle<Element>}
 const sessions = new Map<string,Session>()
 let opening = 0
 
@@ -353,6 +353,21 @@ async function closeFrame(id:string) {
   sessions.delete(id)
   clearTimeout(session.timer)
   await session.browser.close()
+}
+
+/** Undefined when the element left the page or its document closed. */
+function locate(element:ElementHandle<Element>) {
+  return element.evaluate(element => {
+    if (!element.isConnected) return
+    const css = getComputedStyle(element)
+    let selector = ''
+    for (let node:Element|null = element; node; node = node.parentElement) {
+      const place = node.parentElement ? ':nth-child('+(Array.from(node.parentElement.children).indexOf(node)+1)+')' : ''
+      selector = CSS.escape(node.localName)+place+(selector && ' > '+selector)
+    }
+    return {selector,detail:[element.localName,element.textContent?.trim().slice(0,80),
+      css.color,css.backgroundColor,css.fontSize].join(' · ')}
+  }).catch(() => undefined)
 }
 
 // Chromium cannot capture a page while it switches documents. When a new one
@@ -455,7 +470,7 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
       session.paused = undefined
     }
     await session.loading
-    let detail, report, inspection
+    let detail, report, inspection, selectionLost
     const stopped = !await reachable(session.target)
     switch (request.action) {
       case 'open': case 'refresh': break
@@ -516,20 +531,10 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
           }
           await page.mouse.click(x,y)
         } else {
-          const found = await page.evaluate(({x,y}) => {
-            const element = document.elementFromPoint(x,y)
-            if (!element) return
-            const css = getComputedStyle(element)
-            let selector = ''
-            for (let node:Element|null = element; node; node = node.parentElement) {
-              const place = node.parentElement ? ':nth-child('+(Array.from(node.parentElement.children).indexOf(node)+1)+')' : ''
-              selector = CSS.escape(node.localName)+place+(selector && ' > '+selector)
-            }
-            return {selector,detail:[element.localName,element.textContent?.trim().slice(0,80),
-              css.color,css.backgroundColor,css.fontSize].join(' · ')}
-          },{x,y})
-          detail = found?.detail ?? 'No element'
-          if (found) inspection = await capture(page,found.selector,false)
+          await session.selected?.dispose()
+          const handle = await page.evaluateHandle(({x,y}) => document.elementFromPoint(x,y),{x,y})
+          session.selected = handle.asElement() ?? undefined
+          detail = session.selected ? (await locate(session.selected))?.detail : 'No element'
         }
         break
       }
@@ -563,11 +568,21 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
       }
       default: return failure(400,'Unknown preview action.')
     }
+    if (session.selected) {
+      // Read the same node again, since any action can restyle or replace it.
+      const found = await locate(session.selected)
+      // A page can also replace the node or its document during this capture.
+      if (found) inspection = await capture(page,found.selector,false).catch(() => undefined)
+      if (!inspection) {
+        selectionLost = true
+        session.selected = undefined
+      }
+    }
     const image = await shoot()
     const {draftLost} = session
     session.draftLost = undefined
     if (draftLost) detail = ['The page loaded again without the CSS draft. Apply it again to keep comparing.',detail].filter(Boolean).join(' ')
-    return {code:200,body:{id,image,detail,report,inspection,stopped,draftLost}}
+    return {code:200,body:{id,image,detail,report,inspection,selectionLost,stopped,draftLost}}
   } catch {
     await closeFrame(id)
     return failure(502,'Preview stopped. Authorize again.')
