@@ -9,7 +9,7 @@ extern crate alloc;
 mod document;
 mod json;
 pub use document::*;
-pub use json::{parse as parse_json, Error, Node as JsonNode, Span};
+pub use json::{parse as parse_json, parse_config, Error, Node as JsonNode, Span};
 pub mod css;
 mod dtcg;
 pub use dtcg::{Resolved, ResolvedExport, Resolver};

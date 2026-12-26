@@ -1,4 +1,4 @@
-//! Stop an analyzer together with the Python and Node processes it started.
+//! Stop an analyzer together with the Node process it started.
 use std::process::Command;
 
 #[cfg(unix)]

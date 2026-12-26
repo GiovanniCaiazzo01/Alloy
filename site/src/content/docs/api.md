@@ -39,6 +39,7 @@ Every operation accepts a `source` string. Select an operation with `op`.
 | `compile` | `format` of `css`, `tailwind`, `tailwind-v3` or `json` | Generate an artifact |
 | `import` | None | Validate and compact a document |
 | `resolve` | `path`, optional `context` and `viewportPx` | Follow a [reference](/concepts/#tokens-and-aliases) |
+| `inspect` | Optional `context` and `viewportPx` | List every token of one context with its value or problem |
 | `merge` | `patch` string | Update a portable document |
 | `palette` | Numeric `hue` and `chroma`, optional `anchor`, `light`, `dark` and `lock` | Generate eleven shades from a JSON-encoded color |
 | `contrast` | `sizePx`, `weight`, `level` and `locks` string | Check text contrast |

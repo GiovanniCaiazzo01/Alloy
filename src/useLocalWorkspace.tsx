@@ -87,7 +87,8 @@ export function useLocalWorkspace() {
           {running ? "Cancel indexing" : event?.status === "error" ? "Retry indexing" : "Reindex"}
         </button>
       )}
-      <LocalInspector token={token} workspace={offline ? undefined : event} />
+      {/* The first event replaces this toolbar, which would close an open dialog. */}
+      {event && <LocalInspector token={token} workspace={offline ? undefined : event} />}
     </section>
   );
   const editor = event && <SourceEditor key={event.id} offline={offline} event={event} token={token}

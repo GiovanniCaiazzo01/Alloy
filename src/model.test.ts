@@ -64,6 +64,9 @@ test("Tailwind v3 presets load with every alias resolved", async () => {
 });
 test("rejects invalid units and malformed portable data", () => {
   expect(() => check({ ...base, breakpoints: { sm: "bad" } })).toThrow();
+  for (const wrong of [{ size: "16ms" }, { lineHeight: "2deg" }, { letterSpacing: "1s" }]) {
+    expect(() => check({ ...base, typography: { body: { ...base.typography.body, ...wrong } } })).toThrow("invalid dimension");
+  }
   expect(() =>
     parse(
       JSON.stringify({

@@ -80,8 +80,8 @@ Windows x64 are [checked on native runners](DISTRIBUTION.md#check-every-platform
 Linux ARM64 and macOS Intel are unverified. See [candidate packages](DISTRIBUTION.md#private-candidates)
 for archives, offline npm, Homebrew and AUR recipes, checksum verification and uninstall steps.
 
-To install from this checkout with Cargo, use Rust 1.85+ with the wasm32-unknown-unknown target, Node.js 24+,
-Python 3.11+ and npm. Keep the checkout and its
+To install from this checkout with Cargo, use Rust 1.85+ with the wasm32-unknown-unknown target, Node.js 24+
+and npm. Keep the checkout and its
 dependencies in place for analysis. Ensure Cargo’s install bin directory is on PATH.
 
 ```sh
@@ -93,7 +93,7 @@ alloy-studio --help
 
 ## Launch local Studio
 
-Use Node.js 24+, Python 3.11+ and the Rust toolchain below. From the trusted
+Use Node.js 24+ and the Rust toolchain below. From the trusted
 Alloy checkout, build the single-file editor and
 embed it in the native launcher.
 
@@ -118,7 +118,7 @@ not run Git, hooks or project scripts.
 ### Open a project without Node.js
 
 If Node.js 24+ is not on PATH, Studio still opens and indexes CSS custom properties
-and their aliases across every package. Discovery needs Python 3.11+.
+and their aliases across every package.
 **Activity** counts the source files in each package that need Node.js for
 component and route analysis. **Edit source** and page inspection also need
 it. After installing Node.js, restart Studio and select **Reindex**.
@@ -166,7 +166,10 @@ result, or Escape to return focus. During linking, definitions are searchable
 before the graph is ready. Expand **Activity** for incomplete analysis and
 name conflicts. Use the file path to distinguish matching names. Select
 **Open in VS Code** to open an indexed definition at its line and column.
-This requires a local VS Code URL handler with access to the same paths.
+This requires a local VS Code URL handler with access to the same paths. If
+nothing opens, use **Copy location** and go to it in another editor. After you
+edit and reindex, Studio keeps the selection and updates its position unless
+the file has several definitions with the same name and context.
 Cancelling a scan keeps the selected source visible.
 
 In **Graph**, select a token from the palette or choose a start node.
@@ -575,8 +578,7 @@ WebAssembly. The browser runs it without a Rust installation.
   dependency-free `no_std` library keeps browser access and file I/O out of
   the domain code.
 - `crates/alloy-cli` builds the `alloy` binary. It compiles tokens and discovers frontend
-  workspaces. Discovery and its integration tests require a trusted Python
-  3.11+ interpreter on PATH as `python3`.
+  workspaces.
 
 Run these commands from the repository root. Cargo’s `--frozen` flag uses
 the committed lockfile and disables network access.
@@ -668,6 +670,9 @@ clipped to sRGB, warns when an end reverses the order from light to dark and sto
 one undo step. A **Contrast lock** holds one step to a minimum ratio and
 explains when the scale cannot reach it. Saved nine-step scales open unchanged
 and gain 50 and 950 only when you generate shades.
+In **Import**, open **Inspect resolved tokens** to read a DTCG file for one brand,
+mode or other context without importing it. Broken tokens show the reason and
+line, and the rest keep their values. Try [two brands](examples/brands/tokens.json).
 Use Up and Down on numeric fields, Shift for steps of ten and Alt for tenths.
 Under **Responsive sizes**, set optional minimum-width overrides. For example,
 `"sizes": {"md": "20px"}` on a typography token uses the theme’s md breakpoint.
@@ -714,6 +719,10 @@ filesystem or network. Project scanning stays in the native CLI.
   `tokenType` and resolved JSON text in `content`. For resolver manifests
   pass a `context` such as `{ mode: 'dark' }`. Expressions use `viewportPx`
   (default 1280).
+- `run({ op: 'inspect', source, context })` returns the context axes and
+  every DTCG token as JSON text in `content`, with its authored and resolved
+  value, extensions and where its type comes from. A token that fails has a
+  `message` and an `at` span instead of a value.
 - `run({ op: 'merge', source, patch })` applies a JSON patch string or
   portable document to a portable source. Patch errors use source index 1.
 - `run({ op: 'palette', source: JSON.stringify('#336699'), hue: 15, chroma: 0.04 })`
@@ -745,7 +754,7 @@ if (!result.ok) {
 
 Run `npm run test:library` with matching Playwright Chromium installed to
 compare valid and invalid requests across native Rust, Node and offline Chromium.
-Compilations also run through the `alloy` binary, which must give the same output,
+It then runs the [stylesheet checks](#compile-tokens). Compilations also run through the `alloy` binary, which must give the same output,
 warnings, messages and source ranges.
 
 ### Compile tokens
@@ -828,8 +837,10 @@ gradient in the default CSS direction.
 Stylesheets retain supported aliases as `var()` references. Warnings
 identify flattened component pointers, Tailwind breakpoint references
 (media queries need literal widths), default resolver context selection
-and expressions evaluated at a fixed 1280px viewport. Use JSON to keep
-the authored calculations and alternative contexts.
+and expressions evaluated at a fixed 1280px viewport. They also list tokens
+whose `$description`, `$deprecated` or `$extensions` is left out. Use JSON to keep
+the authored calculations, alternative contexts and metadata.
+Negative font sizes and line heights fail because browsers discard them.
 
 Run `node crates/alloy-cli/tests/build.mjs` with the project dependencies
 and matching Playwright Chromium installed to compare repeated builds,
@@ -898,8 +909,7 @@ grammar. Markup matches are candidates and may include examples in comments.
 
 From the Alloy checkout, run `cargo run --frozen -p alloy-cli -- discover ./path/to/project`.
 The built binary accepts `alloy discover [DIRECTORY]` and defaults to the current
-directory. It runs the embedded scanner in isolated mode with the Python
-standard library. It does not install dependencies, invoke package managers,
+directory, which can be the repository root or one package. It does not install dependencies, invoke package managers,
 import project modules or evaluate scripts and configuration files as code.
 
 The JSON report lists the package manager from `packageManager` or pnpm,
@@ -917,14 +927,15 @@ The scanner uses a simple block or inline `packages` list in
 Nested manifests start new package boundaries. The scanner skips symlinks,
 nested Git repositories, dependency directories and common generated trees.
 Nested `.gitignore`, `.ignore` and `.alloyignore` rules support directory
-patterns, root anchoring, wildcards and `!` exceptions.
+patterns, root anchoring, wildcards and `!` exceptions. Links are never followed.
 
 Optionally place `alloy.toml` at the scan root. Paths use forward slashes.
 `*`, `?` and character classes match within a segment, and `**` spans
 segments. Roots replace workspace patterns and select directories with a
 package.json. Use `.` to include the root itself. Exclusions are relative to
 the scan root. Per-package entry patterns replace detection for that field
-and match only visible files inside the package.
+and match only visible files inside the package. The file accepts tables, strings
+and arrays. Multi-line strings and arrays of tables are reported as errors.
 
 ```toml
 roots = ["apps/*", "packages/*"]
@@ -943,7 +954,7 @@ storybook = ["docs/.storybook/main.ts", "docs/**/*.stories.tsx"]
 
 From the Alloy checkout, install the locked dependencies with `npm ci --ignore-scripts`
 and run `cargo run --frozen -p alloy-cli -- styles ./path/to/project`. This command
-requires Python 3.11+, Node.js 24+ and the build checkout with its Node dependencies.
+requires Node.js 24+ and the build checkout with its Node dependencies.
 It defaults to the current directory and uses the same workspace selection and
 ignore rules as discovery. Oxc parses JS (including JSX), JSX, TS and TSX without
 executing the scanned code. A syntax error fails the scan with a file diagnostic.
@@ -1007,8 +1018,7 @@ to assess compliance.
 Run `cargo run --quiet --frozen --bin alloy-studio -- mcp ./project` from
 the build checkout, or configure a local stdio client to launch the built
 `alloy-studio` binary with arguments `mcp` and the workspace directory.
-The server uses the same static analyzer as the registry (Python 3.11+,
-Node.js 24+ and the checkout with installed npm dependencies). It needs no
+The server uses the same static analyzer as the registry (Node.js 24+ and the checkout with installed npm dependencies). It needs no
 provider key, network connection or write access to the project.
 
 Stdio is the default and uses the current directory if omitted. Each valid
@@ -1035,9 +1045,10 @@ export ALLOY_MCP_ACCESS="$(node -e 'const grant = root => ({root, token: require
 
 Keep these values out of logs and source control. Give each trusted client
 only its own token. Use 32–256 characters from letters, digits and `._~-`.
-Missing or invalid grants prevent startup. The server rejects nested workspace
-directories to keep grants separate. Restart the server after replacing a
-workspace directory. HTTP is for local use only.
+Missing or invalid grants prevent startup. If the port is taken or loopback
+is blocked, the command exits with a message. Stdio still works. The server
+rejects nested workspace directories to keep grants separate. Restart the
+server after replacing a workspace directory. HTTP is for local use only.
 
 POST one JSON-RPC message per request with `Authorization: Bearer TOKEN`,
 `Content-Type: application/json` and `Accept: application/json, text/event-stream`.
@@ -1113,13 +1124,16 @@ cannot supply permissions, paths, commands or URLs.
 2. Call `{"operation":"suggest"}` for matching `:root` color substitutions.
    Preview a whole-file replacement with `{"operation":"suggest","revision":"…","css":"…"}`.
    Inspect the exact CSS and the returned `approval`, the SHA-256 hex digest
-   of UTF-8 `JSON.stringify([file,revision,css])`.
+   of UTF-8 `JSON.stringify([root,file,revision,css])`. The `root` is the
+   workspace directory with symbolic links resolved, so consent given for one
+   workspace never applies to a copy elsewhere.
 3. For assisted editing, restart with the reviewed digest in the host policy,
    e.g. `{"mode":"assisted","file":"theme.css","write":true,"approval":"…"}`.
    Send the same proposal with `operation` set to `apply`. All findings,
    including warnings, stop replacement. On success check `applied:true`
    and run `check` again against the new revision. For `stale-revision`,
-   inspect the current file and preview again. Never blindly retry.
+   `conflict` names the changed `file` with its `expected` and `actual`
+   revisions. Inspect the current file and preview again. Never blindly retry.
 
 For optional browser verification set `"execute":true,"html":"members.html"`
 in an eligible host policy and pass `"browser":true` on each desired call.
@@ -1142,8 +1156,10 @@ Correct `invalid-arguments` against the tool schema. Check the fixture
 configuration and installed browser on `fixture-required`, `browser-failed`
 or `verification-failed`. With host `"history":true`, call
 `{"operation":"history"}` for the last 50 operation names, stop codes,
-applied flags and finding counts in this process only. History is discarded
-on exit and otherwise returns `history-disabled`.
+applied flags and finding counts in this process only. Delete them with
+`{"operation":"clear-history"}`. Requests still running are recorded when they
+finish. History is also discarded on exit. Without the host setting, both
+operations return `history-disabled`.
 
 Run `node --test crates/alloy-cli/tests/verify.test.mjs` with the checkout
 dependencies and matching Chromium to exercise this workflow.
@@ -1332,7 +1348,7 @@ for (const path of causes.paths) console.log(path.map(i => causes.edges[i]))
 ### CSS language server
 
 Run `alloy-studio lsp` over standard input and output for one local workspace.
-Build from the checkout with Node.js 24 and Python 3.11+ on PATH.
+Build from the checkout with Node.js 24 on PATH.
 Run these commands from the Alloy repository.
 
 ```sh

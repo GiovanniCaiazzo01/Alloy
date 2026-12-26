@@ -127,10 +127,21 @@ pub(crate) fn unique(names: &mut BTreeMap<String, Span>, name: String, span: Spa
 }
 
 pub fn parse(text: &str, source: usize) -> Result<Node> {
+    document(text, source, false)
+}
+
+/// Parse a configuration file written for JavaScript tools, which accept a
+/// repeated key and use its last value. Documents need [`parse`] instead.
+pub fn parse_config(text: &str) -> Result<Node> {
+    document(text, 0, true)
+}
+
+fn document(text: &str, source: usize, replace: bool) -> Result<Node> {
     let mut p = Parser {
         text,
         source,
         pos: 0,
+        replace,
     };
     let root = p.value(0)?;
     p.space();
@@ -144,6 +155,8 @@ struct Parser<'a> {
     text: &'a str,
     source: usize,
     pos: usize,
+    /// Whether a repeated key replaces the earlier one.
+    replace: bool,
 }
 impl Parser<'_> {
     fn span(&self, start: usize) -> Span {
@@ -279,7 +292,12 @@ impl Parser<'_> {
                     loop {
                         self.space();
                         let key = self.string()?;
-                        unique(&mut names, key.text()?.into(), key.span)?;
+                        let repeated = unique(&mut names, key.text()?.into(), key.span);
+                        if !self.replace {
+                            repeated?;
+                        } else if repeated.is_err() {
+                            fields.retain(|(k, _): &(Node, Node)| k.text().ok() != key.text().ok());
+                        }
                         self.space();
                         if !self.eat(b':') {
                             return Err(self.invalid());
