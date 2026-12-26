@@ -114,7 +114,12 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
 }
 
 pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    bytes
+        .iter()
+        .flat_map(|byte| [byte >> 4, byte & 15])
+        .map(|digit| DIGITS[usize::from(digit)] as char)
+        .collect()
 }
 
 pub fn base64(bytes: &[u8]) -> String {
@@ -125,10 +130,10 @@ pub fn base64(bytes: &[u8]) -> String {
             .iter()
             .chain([&0; 2])
             .take(3)
-            .fold(0usize, |sum, byte| sum << 8 | usize::from(*byte));
+            .fold(0usize, |sum, byte| (sum << 8) | usize::from(*byte));
         for i in 0..4 {
             out.push(if i <= chunk.len() {
-                ALPHABET[group >> (18 - 6 * i) & 63] as char
+                ALPHABET[(group >> (18 - 6 * i)) & 63] as char
             } else {
                 '='
             });

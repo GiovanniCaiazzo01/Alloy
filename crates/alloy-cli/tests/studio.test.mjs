@@ -1186,3 +1186,61 @@ test('source edits stop when another branch is checked out', {timeout:20000}, as
   git('symbolic-ref','HEAD','refs/heads/feature/brand')
   await post({type:'apply',id:review.id},200)
 })
+
+test('an interrupted apply rolls back an edit it could not verify', {timeout:20000}, async t => {
+  const studio = await launch(t,{detached:true})
+  const css = ':root { --ink: blue; --label: var(--ink) }'
+  studio.write('theme.css',css)
+  const read = () => readFileSync(join(studio.root,'theme.css'),'utf8')
+  const {edits,post} = await patchClient(studio,name => name === '--ink' ? 'var(--missing)' : undefined)
+  const review = await post({type:'preview',edits:edits.filter(edit => edit.after)},200)
+  const applied = post({type:'apply',id:review.id},200).catch(() => {})
+  while (!read().includes('--missing')) await delay(1)
+  process.kill(-studio.child.pid,'SIGINT')
+  await applied
+  while (read() !== css) await delay(20)
+})
+
+test('unusual text and later commits do not break source edits', {timeout:20000}, async t => {
+  const studio = await launch(t)
+  const {git,sentinel} = twoPackages(studio)
+  t.after(() => rmSync(sentinel,{force:true}))
+  studio.write('packages/shop/Pay.tsx',`import { cva } from 'class-variance-authority'
+export const pay = cva('pay',{variants:{tone:{"\\ud83d":'pay'}}})
+export function Pay() { return <button className={pay()}>Pay</button> }
+`)
+  studio.write('theme.css',':root { --quote: "a\u2028b"; --ink: blue }')
+  await indexed(studio.request)
+  const event = await (await studio.request()).json()
+  assert.equal(event.status,'ready',event.error)
+  const {name,context,source,range} = event.registry.find(item => item.name === '--ink')
+  const edit = {name,context,file:source.file,revision:range.revision,before:range.value,after:'red'}
+  const post = async body => {
+    const response = await fetch(studio.url.origin+'/patch',{method:'POST',signal:AbortSignal.timeout(8000),
+      headers:{authorization:'Bearer '+studio.token},body:JSON.stringify(body)})
+    const result = await response.json()
+    assert.equal(response.status,200,result.error)
+    return result
+  }
+  const {id} = await post({type:'rebase',edits:[edit]})
+  git('commit','--allow-empty','-qm','second')
+  await post({type:'apply',id})
+  const {revision} = await (await studio.request()).json()
+  assert.notEqual(revision,event.revision)
+  assert.equal(revision,readFileSync(join(studio.root,'.git/refs/heads/feature/brand'),'utf8').trim())
+})
+
+test('a crashed analyzer or an old Node.js leaves a usable workspace', {timeout:20000}, async t => {
+  const env = withoutNode(t)
+  const node = join(env.PATH,'node')
+  const fake = body => writeFileSync(node,'#!/bin/sh\n'+body,{mode:0o755})
+  fake(`[ "$1" = --version ] && { echo v24.0.0; exit; }\nprintf 'studio:linking [{"kind":"tok' >&2\nexit 1\n`)
+  const {request} = await launch(t,{env})
+  const failed = await indexed(request)
+  assert.equal(failed.status,'error')
+  assert.equal(failed.registry,undefined)
+  fake('echo v18.0.0\n')
+  const old = await indexed(request)
+  assert.equal(old.status,'ready',old.error)
+  assert.deepEqual(old.registry.map(item => item.name),['--ink'])
+})

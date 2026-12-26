@@ -10,10 +10,12 @@ mod system {
         fn raise(signal: i32) -> i32;
         fn signal(number: i32, handler: usize) -> usize;
     }
+    const SIGHUP: i32 = 1;
     const SIGINT: i32 = 2;
     const SIGKILL: i32 = 9;
     const SIGTERM: i32 = 15;
     const DEFAULT: usize = 0;
+    const IGNORE: usize = 1;
 
     /// The running analyzer group, for the signal handler. Zero means none.
     static RUNNING: AtomicI32 = AtomicI32::new(0);
@@ -31,8 +33,8 @@ mod system {
         RUNNING.store(0, Ordering::SeqCst);
     }
 
-    /// The analyzer has its own process group, so a terminal's Ctrl+C or a
-    /// SIGTERM sent to Studio alone would leave it running.
+    /// The analyzer has its own process group, so closing the
+    /// terminal, Ctrl+C or a SIGTERM would leave it running.
     extern "C" fn exit(number: i32) {
         let group = RUNNING.load(Ordering::SeqCst);
         // SAFETY: kill, signal and raise are async-signal-safe.
@@ -46,9 +48,14 @@ mod system {
     }
 
     pub fn stop_on_exit() {
-        for number in [SIGINT, SIGTERM] {
+        for number in [SIGHUP, SIGINT, SIGTERM] {
             // SAFETY: the handler only makes async-signal-safe calls.
-            unsafe { signal(number, exit as extern "C" fn(i32) as usize) };
+            unsafe {
+                // Keep signals that the parent asked to ignore, as `nohup` does.
+                if signal(number, exit as extern "C" fn(i32) as usize) == IGNORE {
+                    signal(number, IGNORE);
+                }
+            }
         }
     }
 }

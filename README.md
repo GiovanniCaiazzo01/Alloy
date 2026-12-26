@@ -117,7 +117,7 @@ not run Git, hooks or project scripts.
 
 ### Open a project without Node.js
 
-If Node.js is not on PATH, Studio still opens and indexes CSS custom properties
+If Node.js 24+ is not on PATH, Studio still opens and indexes CSS custom properties
 and their aliases across every package. Discovery needs Python 3.11+.
 **Activity** counts the source files in each package that need Node.js for
 component and route analysis. **Edit source** and page inspection also need

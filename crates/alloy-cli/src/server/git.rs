@@ -64,7 +64,12 @@ pub fn checkout(root: &Path) -> Checkout {
         .iter()
         .find_map(|base| object(&line(&base.join(name))?))
         .or_else(|| {
-            let packed = fs::read_to_string(common.join("packed-refs")).ok()?;
+            let path = common.join("packed-refs");
+            // Opening a pipe would block.
+            if !fs::metadata(&path).ok()?.is_file() {
+                return None;
+            }
+            let packed = fs::read_to_string(path).ok()?;
             packed.lines().find_map(|entry| {
                 let (id, reference) = entry.split_once(' ')?;
                 (reference == name).then(|| object(id))?

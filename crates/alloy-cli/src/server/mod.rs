@@ -243,12 +243,12 @@ impl Workspace {
 
     fn scan(self: &Arc<Self>, number: u64) -> Result<(Option<String>, String), String> {
         let failed = || "Indexing failed. Check workspace configuration and retry.".to_string();
-        let (native, mut command) = if responds(node_command()) {
+        let (native, mut command) = if supported(node_command(), (24, 0)) {
             let mut command = Command::new(env::current_exe().map_err(|_| failed())?);
             command.arg("analyze").arg(&self.root).arg("--graph");
             (false, command)
         } else {
-            if !responds(python_command()) {
+            if !supported(python_command(), (3, 11)) {
                 return Err("Indexing needs Python 3.11 or newer. Install it, then retry.".into());
             }
             let mut command = Command::new(env::current_exe().map_err(|_| failed())?);
@@ -277,15 +277,22 @@ impl Workspace {
         let stderr = BufReader::new(child.stderr.take().unwrap());
         let workspace = self.clone();
         let progress = thread::spawn(move || {
+            let mut readable = true;
             for line in stderr.lines().map_while(Result::ok) {
                 if let Some(registry) = line.strip_prefix(LINKING) {
-                    workspace.linking(number, registry.into());
+                    // An analyzer that stops early can leave part of a line.
+                    let registry = well_formed(registry);
+                    readable = parse_json(&registry, 0).is_ok();
+                    if readable {
+                        workspace.linking(number, registry);
+                    }
                 }
             }
+            readable
         });
         let mut output = String::new();
         let read = child.stdout.take().unwrap().read_to_string(&mut output);
-        let _ = progress.join();
+        let readable = progress.join().unwrap_or(false);
         // The group id is only safe to signal until the child is reaped.
         if let Some(mut state) = self.active(number) {
             state.job = Some(Job {
@@ -298,7 +305,11 @@ impl Workspace {
         if read.is_err() || !status.success() {
             return Err(failed());
         }
+        if !readable {
+            return Err("Cannot read the registry. Retry indexing.".into());
+        }
         if !native {
+            let output = well_formed(&output);
             parse_json(&output, 0).map_err(|_| failed())?;
             return Ok((None, output));
         }
@@ -341,6 +352,7 @@ impl Workspace {
             state.snapshot = raw("snapshot");
             state.sequence += 1;
             state.error = None;
+            state.checkout = git::checkout(&self.root);
             self.broadcast(&mut state);
         }
         answer(&reply)
@@ -364,24 +376,64 @@ impl Workspace {
             let helper = slot.as_mut()?;
             helper.sent += 1;
             let id = helper.sent;
-            lock(&helper.waiting).insert(id, sender);
+            // The helper can stop between the check above and this request.
+            lock(&helper.waiting).as_mut()?.insert(id, sender);
             // One message per line. JSON strings escape line breaks, so any that
-            // remain are only formatting.
-            let message = message.replace(['\n', '\r'], " ");
+            // remain are only formatting. Node also splits lines on these two
+            // separators, which JSON allows only inside strings.
+            let message = message
+                .replace(['\n', '\r'], " ")
+                .replace('\u{2028}', "\\u2028")
+                .replace('\u{2029}', "\\u2029");
             writeln!(helper.input, r#"{{"id":{id},{message}}}"#).ok()?;
         }
         receiver.recv().ok()
     }
 }
 
-fn responds(mut command: Command) -> bool {
-    command
-        .arg("--version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+/// Whether a tool runs and reports at least this major and minor version.
+fn supported(mut command: Command, minimum: (u32, u32)) -> bool {
+    let Ok(output) = command.arg("--version").stdin(Stdio::null()).output() else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    // Node.js prints `v24.1.0` and Python prints `Python 3.11.2`.
+    let version = text
+        .trim()
+        .trim_start_matches(|c: char| !c.is_ascii_digit());
+    let mut parts = version.split('.').map_while(|part| part.parse().ok());
+    output.status.success() && (parts.next(), parts.next()) >= (Some(minimum.0), Some(minimum.1))
+}
+
+/// Replace lone UTF-16 surrogates, which JavaScript escapes but text cannot hold.
+/// `JSON.stringify` writes paired surrogates as plain characters.
+fn well_formed(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    let mut rest = json;
+    while let Some(at) = rest.find('\\') {
+        let (before, escape) = rest.split_at(at);
+        out += before;
+        let bytes = escape.as_bytes();
+        let unit = |from: usize| {
+            let digits = escape.get(from..from + 4)?;
+            (bytes[from - 2..from] == *b"\\u")
+                .then(|| u16::from_str_radix(digits, 16).ok())
+                .flatten()
+        };
+        let size = match (unit(2), bytes.get(6..8).and_then(|_| unit(8))) {
+            (Some(0xd800..=0xdbff), Some(0xdc00..=0xdfff)) => 12,
+            (Some(0xd800..=0xdfff), _) => {
+                out += "\\ufffd";
+                rest = &escape[6..];
+                continue;
+            }
+            // Take both bytes, so that an escaped backslash cannot start an escape.
+            _ => 1 + escape[1..].chars().next().map_or(0, char::len_utf8),
+        };
+        out += &escape[..size];
+        rest = &escape[size..];
+    }
+    out + rest
 }
 
 fn answer(reply: &Json) -> (u16, String) {
@@ -390,7 +442,8 @@ fn answer(reply: &Json) -> (u16, String) {
     (code.unwrap_or(500), body.unwrap_or_else(|| "{}".into()))
 }
 
-type Waiting = Arc<Mutex<HashMap<u64, mpsc::Sender<Json>>>>;
+/// Requests without a reply yet, or none once the helper stops answering.
+type Waiting = Arc<Mutex<Option<HashMap<u64, mpsc::Sender<Json>>>>>;
 
 /// The Node process that edits CSS files and drives a browser. It keeps the
 /// reviewed batch, the undo batch and open preview frames between requests.
@@ -417,20 +470,22 @@ impl Helper {
             .ok()?;
         let input = child.stdin.take()?;
         let output = BufReader::new(child.stdout.take()?);
-        let waiting = Waiting::default();
+        let waiting: Waiting = Arc::new(Mutex::new(Some(HashMap::new())));
         let pending = waiting.clone();
         thread::spawn(move || {
             for line in output.lines().map_while(Result::ok) {
-                let Ok(reply) = parse_json(&line, 0) else {
-                    continue;
+                // Without a readable id, there is no telling whose reply this is.
+                let Ok(reply) = parse_json(&well_formed(&line), 0) else {
+                    break;
                 };
                 let id = reply.find("id").and_then(|id| id.raw.parse().ok());
-                if let Some(sender) = id.and_then(|id: u64| lock(&pending).remove(&id)) {
+                let sender = id.and_then(|id: u64| lock(&pending).as_mut()?.remove(&id));
+                if let Some(sender) = sender {
                     let _ = sender.send(reply);
                 }
             }
             // Dropping the senders releases every request still waiting.
-            lock(&pending).clear();
+            *lock(&pending) = None;
         });
         Some(Self {
             child,
@@ -441,7 +496,14 @@ impl Helper {
     }
 
     fn stopped(&mut self) -> bool {
-        !matches!(self.child.try_wait(), Ok(None))
+        lock(&self.waiting).is_none() || !matches!(self.child.try_wait(), Ok(None))
+    }
+}
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -499,4 +561,40 @@ pub fn serve(root: &Path, html: &[u8]) -> io::Result<()> {
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_lone_surrogates_are_replaced() {
+        for (json, expected) in [
+            (r#""a\ud83d""#, r#""a\ufffd""#),
+            (r#""\udE00é""#, r#""\ufffdé""#),
+            (r#""\ud83d\ud83d\ude00""#, r#""\ufffd\ud83d\ude00""#),
+            (r#""\\ud83d \n\u0041 \"""#, r#""\\ud83d \n\u0041 \"""#),
+            (r#""\ud83dé""#, r#""\ufffdé""#),
+            ("\\", "\\"),
+            (r"\ud8", r"\ud8"),
+        ] {
+            assert_eq!(well_formed(json), expected);
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn tool_versions_are_compared_by_number() {
+        let reports = |text: &str| {
+            let mut command = Command::new("sh");
+            command.args(["-c", &format!("echo '{text}'")]);
+            command
+        };
+        assert!(supported(reports("v24.0.0"), (24, 0)));
+        assert!(!supported(reports("v18.20.1"), (24, 0)));
+        assert!(supported(reports("Python 3.11.2"), (3, 11)));
+        assert!(!supported(reports("Python 3.9.2"), (3, 11)));
+        assert!(!supported(reports(""), (24, 0)));
+        assert!(!supported(Command::new("/missing/tool"), (24, 0)));
+    }
 }

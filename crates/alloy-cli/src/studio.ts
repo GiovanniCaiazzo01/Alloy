@@ -13,6 +13,11 @@ const [, cli, root, origin, inspector] = process.argv
 const selected = statSync(root,{bigint:true})
 let state: StudioEvent
 
+// Ctrl+C reaches every process in the terminal. Finish or roll back an edit
+// that is being verified. Closing standard input then ends this process.
+for (const signal of ['SIGHUP','SIGINT','SIGTERM'] as const) process.on(signal,() => {})
+process.stdout.on('error',() => process.exit())
+
 createInterface({input:process.stdin}).on('line', async line => {
   const {id,type,...message} = JSON.parse(line)
   const reply = type === 'patch' ? edit(message.request,message.state) : await inspection(message.request)
