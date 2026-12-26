@@ -12,7 +12,7 @@ npm run build && npm run e2e -- e2e/demo.spec.ts
 
 Leave port 4173 free. The test starts its own preview, checks the alias,
 downloads JSON and reopens it offline. For engine examples, run
-`npm run test:library` to compare native, Node and browser results.
+`npm run test:library` to compare CLI, Node and browser results.
 
 Edit articles under `site/src/content/docs/` and register new pages in
 `site/astro.config.mjs`. Build the site using `site/README.md`, follow links

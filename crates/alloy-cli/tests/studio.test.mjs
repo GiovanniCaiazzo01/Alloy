@@ -1479,3 +1479,118 @@ syncBuiltinESMExports()
   await page.waitForFunction(() => document.querySelector('[aria-label="HEX"]')?.value.toLowerCase() !== '#123456')
   assert.deepEqual(files.map(read),[before[0],external])
 })
+
+test('a source selection survives indexing, layouts and a revision conflict', {timeout:30000}, async t => {
+  const {env,pause,resume} = pausedNode(t)
+  const {url,root,request,write} = await launch(t,{env})
+  const css = ':root { --ink: blue; --label: var(--ink) }\n'
+  write('theme.css',css)
+  pause()
+  const page = await studioPage(t)
+  page.setDefaultTimeout(5000)
+  await page.route('https://**', route => route.abort())
+  // Record the editor link instead of handing it to the operating system.
+  await page.addInitScript(() => addEventListener('click',e => {
+    const link = e.target.closest?.('a[href^="vscode:"]')
+    if (link) { e.preventDefault(); window.editorLink = link.href }
+  }))
+  await page.goto(url.href)
+  await until(request,'linking')
+  const toolbar = page.getByRole('region',{name:'Local workspace'}).first()
+  const search = page.getByRole('combobox',{name:/Search commands/})
+  const focused = locator => locator.evaluate(el => el === document.activeElement)
+  // Colemak has K where QWERTY has N, so only the reported key identifies it.
+  const press = (key,code,shiftKey = false) => page.evaluate(init =>
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown',init)),
+  {key,code,ctrlKey:true,shiftKey,bubbles:true,cancelable:true})
+  const opener = page.getByRole('button',{name:'Graph',exact:true})
+  await opener.focus()
+  await press('e','KeyK')
+  assert.equal(await search.count(),0)
+  // Without any new frame, the search field must already have focus.
+  await page.evaluate(() => {
+    window.frames_ = window.requestAnimationFrame
+    window.requestAnimationFrame = () => 0
+  })
+  await press('k','KeyN')
+  await search.waitFor()
+  assert.ok(await focused(search))
+  await page.evaluate(() => { window.requestAnimationFrame = window.frames_ })
+  await page.keyboard.press('Escape')
+  await search.waitFor({state:'detached'})
+  // The palette returns focus one frame after it closes.
+  const returned = () => page.waitForFunction(() => document.activeElement?.textContent.includes('Graph'))
+  await returned()
+
+  // Open a partial result, and check that its position names the declaration.
+  await press('k','KeyN')
+  await search.fill('--label')
+  await search.press('Enter')
+  const selected = page.getByRole('region',{name:'Selected source'})
+  // The first index has no graph yet, but the selected source is already usable.
+  const {registry} = await (await request()).json()
+  const label = registry.find(item => item.name === '--label')
+  const bytes = readFileSync(join(root,'theme.css'))
+  assert.equal(bytes.toString('utf8',label.range.start,label.range.end).trim(),'var(--ink)')
+  assert.equal(css.slice(label.source.column-1).startsWith('--label'),true)
+  await selected.getByText('theme.css:1:22',{exact:true}).waitFor()
+  const link = selected.getByRole('link',{name:'Open in VS Code'})
+  await returned()
+  await link.focus()
+  await page.keyboard.press('Enter')
+  await selected.getByText(/If nothing opened, install VS Code/).waitFor()
+  assert.equal(await page.evaluate(() => window.editorLink),'vscode://file'+encodeURI(root)+'/theme.css:1:22')
+  assert.ok(await focused(link))
+
+  // Cancel and retry from the keyboard without moving focus.
+  const scan = toolbar.getByRole('button',{name:/^(Cancel indexing|Reindex)$/})
+  await scan.focus()
+  await page.keyboard.press('Enter')
+  await toolbar.getByText(/Indexing cancelled/).waitFor()
+  assert.ok(await focused(scan))
+  resume()
+  await page.keyboard.press('Enter')
+  await toolbar.getByText(/nodes indexed/).waitFor()
+  assert.ok(await focused(scan))
+
+  // New rows arriving above it must not change the highlighted result.
+  await page.keyboard.press('Control+k')
+  await search.fill('theme.css')
+  const active = page.locator('[role=option][aria-selected=true]')
+  while (!(await active.innerText()).startsWith('--label')) await search.press('ArrowDown')
+  write('theme.css',':root { --before: red; --ink: blue; --label: var(--ink) }\n')
+  await request({type:'index'})
+  await page.locator('.results').getByRole('option',{name:/--before/}).waitFor()
+  assert.match(await active.innerText(),/^--label/)
+  assert.ok(await focused(search))
+
+  // Remap the shortcut. The old one stops working.
+  await page.locator('.shortcut select').selectOption('Shift+J')
+  await page.keyboard.press('Escape')
+  await search.waitFor({state:'detached'})
+  await page.keyboard.press('Control+k')
+  assert.equal(await search.count(),0)
+  await press('J','KeyY',true)
+  await search.fill('--label')
+  await search.press('Enter')
+
+  // Another editor moves the declaration after the review.
+  await until(request,'ready')
+  const button = name => page.getByRole('button',{name,exact:true})
+  await button('Edit source').click()
+  await page.getByLabel('--label in theme.css').fill('green')
+  await button('Preview changes').click()
+  await button('Apply reviewed changes').waitFor()
+  const external = '/* moved */\n:root { --before: red; --ink: blue;\n  --label: var(--ink) }\n'
+  write('theme.css',external)
+  await button('Apply reviewed changes').click()
+  const editor = page.getByRole('dialog',{name:'Edit CSS source'})
+  await editor.getByText(/changed/i).first().waitFor()
+  assert.equal(readFileSync(join(root,'theme.css'),'utf8'),external)
+  await button('Rebase draft').click()
+  await button('Apply reviewed changes').click()
+  await editor.getByText('Changes verified').waitFor()
+  await editor.getByRole('button',{name:'Close'}).click()
+  assert.equal(readFileSync(join(root,'theme.css'),'utf8'),external.replace('var(--ink)','green'))
+  await selected.getByText('theme.css:3:3',{exact:true}).waitFor()
+})
