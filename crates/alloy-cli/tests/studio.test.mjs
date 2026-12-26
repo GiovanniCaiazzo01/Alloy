@@ -722,6 +722,12 @@ test('a selected element survives a trip to the graph and reports when it change
   assert.match(await evidence.innerText(),/Unknown provenance · color/)
   assert.doesNotMatch(await evidence.innerText(),/Verified/)
 
+  await button('Inspect').click()
+  await click(1)
+  await evidence.getByText('Inline style #123456 overrides var(--action).').waitFor()
+  await frame.getByText('Reload page',{exact:true}).click()
+  await evidence.getByText(/removed or replaced/).waitFor()
+
   // Only the trip to the graph keeps the session. Other views still close it.
   await evidence.getByText('Show in graph').first().click()
   await button('Overview').click()

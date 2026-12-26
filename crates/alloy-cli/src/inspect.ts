@@ -472,8 +472,9 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
     if (session.selected) {
       // Read the same node again, since any action can restyle or replace it.
       const found = await locate(session.selected)
-      if (found) inspection = await capture(page,found.selector,false)
-      else {
+      // A page can also replace the node or its document during this capture.
+      if (found) inspection = await capture(page,found.selector,false).catch(() => undefined)
+      if (!inspection) {
         selectionLost = true
         session.selected = undefined
       }
