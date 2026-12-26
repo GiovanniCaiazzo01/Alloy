@@ -2,7 +2,7 @@ use crate::{json, Span};
 use alloc::{format, string::String, vec::Vec};
 use core::fmt::Write;
 
-fn quote(text: &str) -> String {
+pub(super) fn quote(text: &str) -> String {
     let mut out = String::from("\"");
     for c in text.chars() {
         match c {
@@ -61,6 +61,7 @@ fn execute(input: &str) -> json::Result<String> {
         "compile" => match req.get("format")?.text()? {
             "css" => Format::Css,
             "tailwind" => Format::Tailwind,
+            "tailwind-v3" => Format::TailwindV3,
             "json" => Format::Json,
             _ => return Err(root.span.error("unknown format")),
         },

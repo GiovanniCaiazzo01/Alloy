@@ -700,6 +700,7 @@ cargo run --quiet --frozen -p alloy-cli -- build crates/alloy-cli/tests/fixtures
 - `tailwind` writes Tailwind v4 imports, `@theme` and `@utility type-*`.
   Portable `alloy/1` themes include Studio’s Google Fonts import. The
   compiler makes no network requests.
+- `tailwind-v3` writes a [Tailwind v3 preset](#use-the-tailwind-v3-preset).
 - `json` validates and compacts the input document, retaining the original
   format, references, layers and extension metadata.
 
@@ -761,6 +762,32 @@ the authored calculations and alternative contexts.
 Run `node crates/alloy-cli/tests/build.mjs` with the project dependencies
 and matching Playwright Chromium installed to compare repeated builds,
 check Studio parity and verify computed CSS and Tailwind styles locally.
+
+### Use the Tailwind v3 preset
+
+Choose **Export → Tailwind v3** in Studio or compile a file.
+
+```sh
+alloy build theme.json --format tailwind-v3 > alloy.tailwind.js
+```
+
+Load the module from an existing Tailwind 3.3+ configuration.
+
+```js
+import alloy from "./alloy.tailwind.js";
+
+export default { presets: [alloy], content: ["./src/**/*.{html,js,jsx,ts,tsx}"] };
+```
+
+Class names match the v4 output, such as `bg-primary-500`. Use `text-body`
+where v4 uses `type-body`. It sets size, line height, letter spacing and weight.
+
+- Aliases become literal values. Export again after changing a primitive.
+- Theme breakpoints replace Tailwind’s default screens and are sorted by width.
+  Other sections extend the defaults.
+- Responsive text sizes need `@tailwind base`, which sets their variables.
+- Load web fonts separately. A preset cannot import a font stylesheet.
+- The CLI warns about tokens without a v3 theme key, such as borders.
 
 ### Index CSS and Tailwind v4
 
@@ -1497,12 +1524,11 @@ uses the same analysis and defaults to read-only stdio.
 
 | Available in this checkout | Where |
 | --- | --- |
-| Tailwind v4 CSS and Alloy JSON | Studio |
-| CSS, Tailwind v4, JSON, SCSS, JS, TS and Style Dictionary | [CLI compiler](#compile-tokens) |
+| Tailwind v4 CSS, Tailwind v3 preset and Alloy JSON | Studio |
+| CSS, Tailwind v4, Tailwind v3, JSON, SCSS, JS, TS and Style Dictionary | [CLI compiler](#compile-tokens) |
 
-Tailwind v3 configuration export is planned. Bidirectional Figma Variables
-sync is an idea. Neither ships in this checkout. Public distribution and
-licensing remain under review.
+Bidirectional Figma Variables sync is an idea and does not ship in this
+checkout. Public distribution and licensing remain under review.
 
 ---
 

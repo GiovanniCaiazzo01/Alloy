@@ -241,6 +241,9 @@ test("keyboard increments and breakpoint sizes reach the scene and export", asyn
   await expect(size).toHaveValue("35px");
   await page.getByLabel("Export", {exact: true}).click();
   await expect(page.getByLabel("Export output")).toHaveValue(/@media \(min-width: 46.5rem\)[^@]+--text-title-large: 35px/);
+  await page.getByRole("button", { name: "Tailwind v3", exact: true }).click();
+  await expect(page.getByLabel("Export output")).toHaveValue(/"@media \(min-width: 46.5rem\)"[^@]+"--text-title-large": "35px"/);
+  await expect(page.getByRole("link", { name: "Download" })).toHaveAttribute("download", "alloy.tailwind.js");
 });
 
 test("existing v1 session keeps its distinct origin, aliases and theme through export", async ({ page }) => {
