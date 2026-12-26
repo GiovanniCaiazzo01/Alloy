@@ -7,6 +7,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 ### Added
 
 - Export a [Tailwind v3 preset](README.md#use-the-tailwind-v3-preset) from Studio or with `alloy build --format tailwind-v3`.
+- Build and check private [macOS Apple Silicon and Windows x64 candidates](DISTRIBUTION.md#check-every-platform) alongside Linux x64, including `npx` and Cargo entry points ([#113](../../issues/113)).
 
 ## [1.0.0] - 2026-12-20
 

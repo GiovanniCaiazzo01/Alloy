@@ -171,10 +171,14 @@ def main():
     name, archive, package = release_files(output)
     stage = output / name
     run("node", "node_modules/vite/bin/vite.js", "build", "--outDir", "portable", SINGLE="1")
+    build_env = {**os.environ, "ALLOY_BUNDLE": "1"}
+    if target == "win32-x64":
+        # A clean Windows may lack the Visual C++ runtime.
+        build_env["RUSTFLAGS"] = "-C target-feature=+crt-static"
     artifacts = subprocess.check_output([
         "cargo", "build", "--frozen", "--release", "--features", "studio",
         "--bin", BINARY, "--target-dir", "target/candidate-build", "--message-format=json",
-    ], env={**os.environ, "ALLOY_BUNDLE": "1"}, text=True)
+    ], env=build_env, text=True)
     executable, = [item["executable"] for item in map(json.loads, artifacts.splitlines())
                    if item.get("executable")]
     subprocess.run([executable, "--help"], check=True, stdout=subprocess.DEVNULL)

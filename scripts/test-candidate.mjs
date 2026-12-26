@@ -4,7 +4,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { statSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, symlinkSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
@@ -210,8 +210,9 @@ test('verified native archive serves Studio and indexes offline without PATH too
   verify(archive)
   const dir = mkdtempSync(resolve('target/native-'))
   t.after(() => remove(dir))
-  // GNU tar reads a drive letter as a remote host, so keep both paths relative.
-  execFileSync('tar',['-xzpf',relative('.',join(output,archive)),'-C',relative('.',dir)])
+  // Git for Windows puts a tar on PATH that rejects drive letters. Use the system one.
+  const tar = windows ? join(process.env.SystemRoot,'System32','tar.exe') : 'tar'
+  execFileSync(tar,['-xzpf',join(output,archive),'-C',dir])
   for (const tool of windows ? [] : [binary,'runtime/bin/node','runtime/bin/python3']) {
     const mode = statSync(join(dir,name,tool)).mode & 0o777
     assert.equal(mode,0o755,tool + ' must run for non-owner users after installation')
