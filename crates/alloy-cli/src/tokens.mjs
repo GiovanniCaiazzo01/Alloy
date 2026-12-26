@@ -36,7 +36,8 @@ export function cssIndex(executable, packages, read, styles) {
       if (kind === 'style') {
         const value = input.subarray(Number(from),Number(to)).toString()
         lastStyleRange = {value, revision, start:Number(from), end:Number(to)}
-        styles?.push({file, block, byteStart:Number(start), byteEnd:Number(end), context:selector, property:name, value})
+        styles?.push({file, block, byteStart:Number(start), byteEnd:Number(end), context:selector, property:name, value,
+          ...(studioScan && {range:{start:Number(from),end:Number(to)}})})
       } else if (kind === 'def') {
         const binding = {name,context:selector,source,refs:[]}
         if (studioScan) binding.range = lastStyleRange

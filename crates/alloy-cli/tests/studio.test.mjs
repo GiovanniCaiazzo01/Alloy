@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import assert from 'node:assert/strict'
-import { appendFileSync, cpSync, mkdtempSync, watch, readFileSync, renameSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
+import { appendFileSync, cpSync, mkdtempSync, watch, readFileSync, readdirSync, renameSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
 import { basename, resolve, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
@@ -2246,4 +2246,111 @@ test('a source selection survives indexing, layouts and a revision conflict', {t
   await editor.getByRole('button',{name:'Close'}).click()
   assert.equal(readFileSync(join(root,'theme.css'),'utf8'),external.replace('var(--ink)','green'))
   await selected.getByText('theme.css:3:3',{exact:true}).waitFor()
+})
+
+test('repeated values become a token only for the selected uses', {timeout:45000}, async t => {
+  const {url,root,write} = await launch(t)
+  rmSync(join(root,'theme.css'))
+  const base = '@import "./card.css";\n/* é */ .nav { background: #0a7; padding: 8px }\n'
+  const card = '.card { background: rgb(0 170 119); padding: 8px }\n.promo { background: #00aa77 }\n.danger { background: #0a7 }\n.soft { background: #0a8 }\n'
+  write('base.css',base)
+  write('card.css',card)
+  write('Save.tsx','export const Save = ({tone,label}) => <button><b>{label}</b></button>')
+  write('Delete.tsx','export const Delete = ({tone,label}) => <button><b>{label}</b></button>')
+  write('Page.tsx',`import {Save} from './Save'; import {Delete} from './Delete'
+export const Page = () => <main style={{background:'#0a7'}}><Save tone="a" label="Save"/><Delete tone="b" label="Delete"/></main>`)
+  const git = (...args) => execFileSync('git',['-C',root,'-c','user.name=t','-c','user.email=t@localhost',...args],{encoding:'utf8'})
+  git('init','-q')
+  git('add','-A')
+  git('commit','-qm','start')
+  const read = file => readFileSync(join(root,file),'utf8')
+  const page = await studioPage(t)
+  page.setDefaultTimeout(8000)
+  await page.goto(url.href)
+  await page.getByText(/nodes indexed/).waitFor()
+  const dialog = page.getByRole('dialog',{name:'Review token candidates'})
+  const click = name => dialog.getByRole('button',{name,exact:true}).click()
+  const open = async () => {
+    await page.getByRole('button',{name:'Find candidates'}).click()
+    await dialog.getByRole('region',{name:/^surface · /}).first().waitFor()
+  }
+  await open()
+  const titles = await dialog.getByRole('heading',{level:3}).allInnerTexts()
+  // Most used first. The same color stays separate for a danger surface.
+  assert.match(titles[0],/^surface · /)
+  assert.ok(titles.includes('surface.danger · #0a7'),titles.join())
+  const surface = dialog.getByRole('region',{name:titles[0],exact:true})
+  assert.match(await surface.innerText(),/4 uses in 4 contexts/)
+  assert.match(await surface.innerText(),/Similar: surface\.danger · #0a7 \(ΔEOK 0\.000\), surface · #0a8/)
+  assert.equal(await surface.getByRole('link',{name:'base.css:2'}).getAttribute('href'),
+    'vscode://file'+encodeURI(root)+'/base.css:2:28')
+  // The inline style is evidence, but only stylesheets can be edited.
+  assert.equal(await surface.getByRole('link',{name:/^Page\.tsx:/}).count(),1)
+  assert.equal(await surface.getByRole('checkbox').count(),3)
+  const similar = dialog.getByRole('region',{name:'Similar components'})
+  assert.match(await similar.innerText(),/(Save \/ Delete|Delete \/ Save) · 2 uses/)
+  assert.equal(await similar.getByRole('checkbox').count(),0)
+
+  const select = async () => {
+    await surface.getByRole('checkbox',{name:/^\.nav /}).check()
+    await surface.getByRole('checkbox',{name:/^\.card /}).check()
+    await surface.getByLabel(/^Token name/).fill('--brand')
+    await click('Preview changes')
+    await dialog.getByRole('region',{name:'Change --brand in base.css'}).waitFor()
+  }
+  await select()
+  await click('Cancel')
+  assert.equal(git('status','--porcelain'),'')
+  await open()
+  assert.equal(await surface.getByRole('checkbox',{checked:true}).count(),0)
+
+  // A file that changed after the preview is never overwritten.
+  await select()
+  write('card.css',card+'.new {}\n')
+  await click('Apply reviewed changes')
+  await dialog.getByText(/Source changed/).waitFor()
+  assert.equal(read('card.css'),card+'.new {}\n')
+  assert.equal(read('base.css'),base)
+  write('card.css',card)
+  await click('Cancel')
+
+  await open()
+  await select()
+  await click('Apply reviewed changes')
+  await dialog.getByText(/Changes verified/).waitFor()
+  const literal = read('base.css').match(/--brand: (.*);/)[1]
+  assert.ok(['#0a7','rgb(0 170 119)'].includes(literal))
+  assert.equal(read('base.css'),base.replace('#0a7','var(--brand)')+`\n:root {\n  --brand: ${literal};\n}\n`)
+  assert.equal(read('card.css'),card.replace('rgb(0 170 119)','var(--brand)'))
+  await click('Cancel')
+  await page.getByRole('button',{name:'Edit source'}).click()
+  await page.getByRole('button',{name:'Undo source changes'}).click()
+  await page.getByText('Undo verified').waitFor()
+  assert.equal(git('status','--porcelain'),'')
+})
+
+test('candidate requests cannot add names, files or uses that were not offered', {timeout:15000}, async t => {
+  const local = await launch(t)
+  local.write('a.css','.a { color: #123 }\n.b { color: #123 }\n.a, .b { gap: 8px !important }\n.c { gap: 8px !important }\nh1, h2 { font-size: 2rem; line-height: 1 }\nh3 { font-size: 2rem; line-height: 1 }\n')
+  local.write('b.module.css','.c { color: #123 }\n')
+  const {post} = await patchClient(local,() => 'red')
+  const {id,candidates,files} = await post({type:'candidates'},200)
+  assert.deepEqual(files,['a.css'])
+  assert.equal(candidates[0].uses.length,3)
+  const important = candidates.findIndex(({kind}) => kind === 'spacing')
+  assert.deepEqual(candidates[important].uses.map(use => use.editable),[false,false])
+  const type = candidates.findIndex(({kind}) => kind === 'typography')
+  assert.equal(candidates[type].value,'font-size: 2rem; line-height: 1')
+  assert.deepEqual(candidates[type].uses.map(use => [use.line,use.editable]),[[5,false],[6,false]])
+  const pick = {candidate:0,name:'--text',uses:[0,1]}
+  const extract = (change,status,request) =>
+    post({type:'extract',id,file:'a.css',picks:[{...pick,...change}],...request},status)
+  for (const change of [{name:'--ink'},{name:'--x: red; --y'},{name:'x'},{uses:[]},{uses:[0,0]},{uses:[9]},{candidate:7},{candidate:important},{candidate:type}])
+    await extract(change,409)
+  await extract({},409,{file:'../a.css'})
+  await extract({},409,{file:'b.module.css'})
+  await extract({},409,{id:'other'})
+  await extract({},409,{picks:[pick,pick]})
+  assert.equal((await extract({},200)).edits.length,3)
+  assert.deepEqual(readdirSync(local.root).sort(),['a.css','b.module.css','theme.css'])
 })
