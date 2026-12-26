@@ -217,6 +217,9 @@ export default function LocalFrame({ token, workspace, shared, back, visible, wi
 
       {!result.report.findings.length && <div>No automated findings.</div>}
 
+      <strong>Small targets accepted for their spacing</strong>
+      {result.report.spaced.map((item,i) => <div key={i}>{item}</div>)}
+      {!result.report.spaced.length && <div>None observed.</div>}
       <strong>Reflow</strong>
       {result.report.reflow.map((item,i) => <div key={i}>{item}</div>)}
       <strong>Human review required</strong>

@@ -343,7 +343,7 @@ export async function restrictToOrigin(context: BrowserContext, target: URL, dat
 }
 
 // A capability lives only while its frame is mounted. Expire abandoned tabs.
-type Session = {target:URL, paused?:CDPSession, simulation?:CDPSession, history:AuditHistory, token?:string, browser:Browser, page:Page, timer:NodeJS.Timeout, busy:boolean, draftLost?:boolean, draft?:ElementHandle<Node>, opener?:ElementHandle<Element>, selected?:ElementHandle<Element>}
+type Session = {target:URL, paused?:CDPSession, simulation?:CDPSession, history:AuditHistory, token?:string, browser:Browser, page:Page, timer:NodeJS.Timeout, busy:boolean, draftLost?:boolean, loading?:Promise<unknown>, draft?:ElementHandle<Node>, opener?:ElementHandle<Element>, selected?:ElementHandle<Element>}
 const sessions = new Map<string,Session>()
 let opening = 0
 
@@ -368,6 +368,22 @@ function locate(element:ElementHandle<Element>) {
     return {selector,detail:[element.localName,element.textContent?.trim().slice(0,80),
       css.color,css.backgroundColor,css.fontSize].join(' · ')}
   }).catch(() => undefined)
+}
+
+// Chromium cannot capture a page while it switches documents. When a new one
+// starts loading during the capture, show that document instead. Any other
+// failure, or a page that never settles, still ends the session.
+async function screenshot(session:Session) {
+  const deadline = Date.now()+8000
+  for (;;) {
+    const {loading} = session
+    await loading
+    try {
+      return await session.page.screenshot({animations:'disabled'})
+    } catch (error) {
+      if (session.loading === loading || Date.now() > deadline) throw error
+    }
+  }
 }
 
 async function load(page:Page, target:URL) {
@@ -412,6 +428,14 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
         if (session.draft) session.draftLost = true
         session.draft = session.token = undefined
       })
+      page.on('request',document => {
+        if (!document.isNavigationRequest() || document.frame() !== page.mainFrame()) return
+        session.loading = Promise.race([
+          page.waitForEvent('domcontentloaded'),
+          // Links to downloads or empty responses leave the current page in place.
+          page.waitForEvent('requestfailed',request => request === document),
+        ]).catch(() => {})
+      })
       sessions.set(id,session)
     } catch {
       // The caller explains how to install a missing browser.
@@ -428,7 +452,7 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
   session.busy = true
   session.timer.refresh()
   const {page} = session
-  const shoot = async () => (await page.screenshot({animations:'disabled'})).toString('base64')
+  const shoot = async () => (await screenshot(session)).toString('base64')
   const dialogs = page.locator('dialog[open]:visible, [role=dialog]:visible, [role=alertdialog]:visible')
   try {
     if (request.action === 'suspend') {
@@ -445,6 +469,7 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
       await session.paused.detach()
       session.paused = undefined
     }
+    await session.loading
     let detail, report, inspection, selectionLost
     const stopped = !await reachable(session.target)
     switch (request.action) {
