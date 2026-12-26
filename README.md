@@ -1010,9 +1010,10 @@ export ALLOY_MCP_ACCESS="$(node -e 'const grant = root => ({root, token: require
 
 Keep these values out of logs and source control. Give each trusted client
 only its own token. Use 32–256 characters from letters, digits and `._~-`.
-Missing or invalid grants prevent startup. The server rejects nested workspace
-directories to keep grants separate. Restart the server after replacing a
-workspace directory. HTTP is for local use only.
+Missing or invalid grants prevent startup. If the port is taken or loopback
+is blocked, the command exits with a message. Stdio still works. The server
+rejects nested workspace directories to keep grants separate. Restart the
+server after replacing a workspace directory. HTTP is for local use only.
 
 POST one JSON-RPC message per request with `Authorization: Bearer TOKEN`,
 `Content-Type: application/json` and `Accept: application/json, text/event-stream`.

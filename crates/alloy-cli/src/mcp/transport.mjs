@@ -231,6 +231,11 @@ function http(port, roots) {
       if (!session.pending.size && Date.now() - session.lastUsed > 1800000) sessions.delete(id)
     }
   }, 60000).unref()
+  server.on('error', ({ code }) => {
+    console.error('Loopback is unavailable. Cannot listen on 127.0.0.1:' + port + ' (' + code +
+      '). Choose another port, or 0 for a free one. Stdio needs no port.')
+    process.exitCode = 1
+  })
   server.listen(port, '127.0.0.1', () => {
     console.error('http://127.0.0.1:' + server.address().port + '/mcp')
   })
