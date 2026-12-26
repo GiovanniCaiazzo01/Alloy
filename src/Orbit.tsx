@@ -8,7 +8,7 @@ import LocalFrame, { type RoleDraft } from "./LocalFrame";
 import { binding } from "./definitions";
 import ReportData from "./ReportData";
 import Reports from "./Reports";
-import { advance, exportScenario, initialDashboard, themes, type Dashboard, type Step } from "./scenario";
+import { advance, divergence, exportScenario, name as nameStep, initialDashboard, themes, type Dashboard, type Step } from "./scenario";
 import type { StudioEvent } from "./studioProtocol";
 import "./orbit.css";
 
@@ -114,13 +114,28 @@ export default function Orbit({theme, prefix, token, workspace, hidden, back}: {
     function run(i:number) {
       const step = stepsTaken[i];
       dispatch(targets,step);
-      if (i===stepsTaken.length-1) {
+      report(step.kind+" "+step.value);
+      timer.current = window.setTimeout(() => {
+        const last = i===stepsTaken.length-1;
+        let hidden = 0;
+        for (const [index,{id}] of frames.entries()) {
+          const node = canvas.current?.children[0].children[index];
+          if (!node || !targets.includes(id)) continue;
+          // Suspended dashboards have no rendered result to compare.
+          if (!node.querySelector(".orbitReports")) {
+            hidden++;
+            continue;
+          }
+          const found = divergence(node,step);
+          if (found===undefined) continue;
+          play(false);
+          report(`${nameStep(step,i)} diverged in frame ${index+1}. Found: ${found}.${last ? "" : " Later steps did not run."}`);
+          return;
+        }
+        if (!last) return run(i+1);
         play(false);
-        report("Replay complete");
-      } else {
-        report(step.kind+" "+step.value);
-        timer.current = window.setTimeout(() => run(i+1),step.kind==="fixture" ? 900 : 200);
-      }
+        report("Replay complete"+(hidden ? ` · Not compared offscreen: ${hidden}` : ""));
+      },step.kind==="fixture" ? 900 : 200);
     }
     run(0);
   }

@@ -14,6 +14,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 - `verify_css` names the changed file and both revisions when it rejects a stale request, and deletes its optional local history on request ([#108](../../issues/108)).
 - Preview [one project color role across local Orbit frames](README.md#local-frames), see which frames cannot change without a rebuild, and keep the pan position in saved layouts ([#98](../../issues/98)).
 - Follow an inspected element’s token [to the graph and source editor and back](README.md#inspect-a-local-page). Orbit frames mark provenance as unknown when the page removes or replaces the element ([#99](../../issues/99)).
+- [Orbit replays](README.md#record-an-orbit-scenario) stop at the first step that differs and say what they found. Exported Playwright tests use numbered steps and refuse requests that could change data ([#100](../../issues/100)).
 
 ### Changed
 

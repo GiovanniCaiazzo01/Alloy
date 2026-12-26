@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { readFile, writeFile } from "node:fs/promises";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page, type TestInfo } from "@playwright/test";
 
 async function open(page: Page) {
   await page.goto("./");
@@ -10,6 +10,17 @@ async function open(page: Page) {
   const frames = page.locator(".orbitFrame");
   await expect(frames.locator(".sample")).toHaveCount(2);
   return frames;
+}
+
+/** Run an exported scenario in a fresh browser session. */
+async function runScenario(script:string, info:TestInfo, baseURL?:string) {
+  await writeFile(info.outputPath("orbit.spec.ts"),script);
+  const config = info.outputPath("playwright.config.mjs");
+  const use = {baseURL, launchOptions:info.project.use.launchOptions};
+  await writeFile(config, "export default "+JSON.stringify({use,workers:1,testDir:".",outputDir:"results"}));
+  return promisify(execFile)(process.execPath,[
+    "node_modules/@playwright/test/cli.js","test","--config",config,"--reporter=list",
+  ]).catch(error => {throw Error(error.stdout+error.stderr);});
 }
 
 test("only opted-in dashboards follow menu, focus, fixture, scroll and theme", async ({ page }) => {
@@ -69,13 +80,7 @@ test("record a dashboard and replay deterministic states at two widths", async (
   const file = await download;
   expect(file.suggestedFilename()).toBe("orbit.spec.ts");
   const script = await readFile(await file.path(),"utf8");
-  await file.saveAs(info.outputPath("orbit.spec.ts"));
-  const config = info.outputPath("playwright.config.mjs");
-  const use = {baseURL, launchOptions:info.project.use.launchOptions};
-  await writeFile(config, "export default "+JSON.stringify({use,workers:1,testDir:".",outputDir:"results"}));
-  const {stdout} = await promisify(execFile)(process.execPath,[
-    "node_modules/@playwright/test/cli.js","test","--config",config,"--reporter=list",
-  ]).catch(error => {throw Error(error.stdout+error.stderr);});
+  const {stdout} = await runScenario(script,info,baseURL);
   expect(stdout).toContain("2 passed");
   for (const token of ["Reports","Expenses","Dark","360","768","Loading","Empty","Error","Success","125"]) expect(script).toContain(token);
   await page.getByLabel("Frame theme").selectOption("Light");
@@ -139,7 +144,7 @@ test("offscreen dashboards receive replay while saved layouts omit synchronizati
   await frames.first().getByLabel("Report fixture").selectOption("Error");
   await page.getByText("Stop recording").click();
   await page.getByText("Replay",{exact:true}).click();
-  await expect(page.getByText("Replay complete")).toBeVisible();
+  await expect(page.getByText("Replay complete · Not compared offscreen: 1")).toBeVisible();
   await list.selectOption("1");
   await expect(frames.last()).toContainText("Could not load entries");
   await page.getByLabel("Sync selected").check();
@@ -149,4 +154,47 @@ test("offscreen dashboards receive replay while saved layouts omit synchronizati
   await expect(page.getByLabel("Sync selected")).not.toBeChecked();
   await expect(page.getByText("Replay",{exact:true})).toBeDisabled();
   await expect(page.getByLabel("Include frame")).not.toBeChecked();
+});
+
+test("replay and the exported scenario name the first step that diverges", async ({page, baseURL}, info) => {
+  test.setTimeout(60_000);
+  const frames = await open(page);
+  await page.getByText("Record scenario",{exact:true}).click();
+  const source = frames.first();
+  await source.getByLabel("Report entries").evaluate(el => el.scrollTop=125);
+  await expect(page.getByRole("status").filter({hasText:"scroll 125"})).toBeVisible();
+  await source.getByLabel("Report fixture").selectOption("Empty");
+  await page.getByText("Stop recording").click();
+  const download = page.waitForEvent("download");
+  await page.getByText("Export Playwright").click();
+  const script = await readFile(await (await download).path(),"utf8");
+  const [, step] = script.match(/"(Step \d+ · scroll 125)"/)!;
+
+  // A layout without overflow cannot scroll as recorded.
+  const content = "[aria-label='Report entries'] { height: auto !important }";
+  await page.addStyleTag({content});
+  await page.getByText("Replay",{exact:true}).click();
+  await expect(page.getByRole("status").filter({hasText:step+" diverged in frame 1. Found: 0. Later steps did not run."})).toBeVisible();
+  await page.waitForTimeout(1200);
+  await expect(source).toContainText("Entry 1 · $120");
+
+  const start = 'await page.goto("./");';
+  await expect(runScenario(script.replace(start,start+`await page.addStyleTag(${JSON.stringify({content})});`),info,baseURL))
+    .rejects.toThrow(new RegExp("Orbit dashboard at 360px › "+step));
+  const post = 'await page.evaluate(() => fetch("/orders", { method: "POST" }).catch(() => {}));';
+  await expect(runScenario(script.replace(start,start+post),info,baseURL)).rejects.toThrow(/POST http.*\/orders/);
+});
+
+test("stopping a replay leaves every later step undone", async ({page}) => {
+  const frames = await open(page);
+  await page.getByText("Record scenario",{exact:true}).click();
+  const fixture = frames.first().getByLabel("Report fixture");
+  for (const value of ["Loading","Empty","Error"]) await fixture.selectOption(value);
+  await page.getByText("Stop recording").click();
+  await page.getByText("Replay",{exact:true}).click();
+  await expect(frames.first()).toContainText("Loading entries…");
+  await page.getByText("Stop replay").click();
+  await expect(page.getByText("Replay stopped",{exact:true})).toBeVisible();
+  await page.waitForTimeout(2000);
+  await expect(frames.first()).toContainText("Loading entries…");
 });

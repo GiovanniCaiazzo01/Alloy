@@ -26,6 +26,47 @@ export function advance(state: Dashboard, step: Step): Dashboard {
   }
 }
 
+const outcome = {Loading:"Loading entries…",Empty:"No entries",Error:"Could not load entries",Success:"Entry 1 · $"};
+
+export function name(step: Step, index: number) {
+  return `Step ${index+1} · ${step.kind} ${step.value}`;
+}
+
+/** What a rendered Dashboard shows instead of the step's result, if anything. */
+export function divergence(frame: Element, step: Step): string | undefined {
+  const entries = frame.querySelector("[aria-label='Report entries']");
+  const text = (selector: string) => frame.querySelector(selector)?.textContent ?? "nothing";
+  let found: string, matches: boolean;
+  switch (step.kind) {
+    case "theme":
+      found = text(":scope > button");
+      matches = found.includes(step.value);
+      break;
+    case "menu":
+      found = frame.querySelector(".orbitReports [aria-expanded]")?.getAttribute("aria-expanded") ?? "nothing";
+      matches = found === String(step.value);
+      break;
+    case "focus": {
+      const target = frame.querySelector(".orbitReports [data-focused=true]");
+      found = target?.getAttribute("aria-label") ?? target?.textContent ?? "nothing";
+      matches = found === step.value;
+      break;
+    }
+    case "report":
+      found = text(".orbitReports h3");
+      matches = found === step.value;
+      break;
+    case "fixture":
+      found = text(".orbitReports [role=status], .orbitReports [role=region] > div, .orbitReports p");
+      matches = found.includes(outcome[step.value]);
+      break;
+    case "scroll":
+      found = entries ? String(Math.round(entries.scrollTop)) : "nothing";
+      matches = found === String(step.value);
+  }
+  return matches ? undefined : found;
+}
+
 // Generate only known Dashboard operations. Never serialize DOM text, URLs or layout data.
 function instructions(step:Step): string[] {
   const value = JSON.stringify(step.value);
@@ -48,10 +89,9 @@ function instructions(step:Step): string[] {
       `await expect(frame.getByRole("heading", { name: ${value} })).toBeVisible();`,
     ];
     case "fixture": {
-      const expected = {Loading:"Loading entries…",Empty:"No entries",Error:"Could not load entries",Success:"Entry 1 · $"};
       return [
         `await frame.getByLabel("Report fixture").selectOption(${value});`,
-        `await expect(frame).toContainText("${expected[step.value]}");`,
+        `await expect(frame).toContainText("${outcome[step.value]}");`,
       ];
     }
     case "scroll": return [
@@ -66,7 +106,16 @@ export function exportScenario(steps:Step[], widths:number[]) {
 
 // Use a clean context with baseURL pointing to the local Alloy preview.
 for (const width of ${JSON.stringify([...new Set(widths)])}) {
-  test("Orbit dashboard at " + width + "px", async ({ page }) => {
+  test("Orbit dashboard at " + width + "px", async ({ page, baseURL }) => {
+    // Refuse anything that could change data or leave the local preview.
+    const blocked: string[] = [];
+    await page.route("**/*", route => {
+      const call = route.request();
+      if (["GET", "HEAD"].includes(call.method()) && new URL(call.url()).origin === new URL(baseURL!).origin)
+        return route.continue();
+      blocked.push(call.method() + " " + call.url());
+      return route.abort();
+    });
     await page.goto("./");
     await page.getByRole("button", { name: "Orbit", exact: true }).click();
     await page.getByRole("button", { name: "Interact", exact: true }).click();
@@ -77,7 +126,10 @@ for (const width of ${JSON.stringify([...new Set(widths)])}) {
     const menu = button("Reports");
     const entries = frame.getByLabel("Report entries");
 
-    ${steps.flatMap(instructions).join("\n    ")}
+    ${steps.map((step,i) => `await test.step(${JSON.stringify(name(step,i))}, async () => {
+      ${instructions(step).join("\n      ")}
+    });`).join("\n    ")}
+    expect(blocked).toEqual([]);
   });
 }
 `;
