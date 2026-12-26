@@ -129,42 +129,102 @@ fn resolve(req: &json::Node, root: json::Node) -> json::Result<String> {
 }
 
 fn palette(req: &json::Node, root: json::Node) -> json::Result<String> {
-    use crate::color::{Color, Endpoint, Scale};
-    let seed = Color::hex(root.text()?).ok_or(root.span.error("invalid seed color"))?;
-    let number = |name, limit: f64| {
-        let node = req.get(name)?;
+    use crate::color::{Color, Endpoint, Lock, Scale, ScaleError};
+    let seed = Color::parse(root.text()?).ok_or(root.span.error("invalid seed color"))?;
+    let number = |node: &json::Node, low: f64, high: f64| {
         node.raw
             .parse::<f64>()
             .ok()
-            .filter(|n| (-limit..=limit).contains(n))
+            .filter(|n| (low..=high).contains(n))
             .ok_or(node.span.error("invalid palette setting"))
     };
-    let hue = number("hue", 180.)?;
-    let chroma = number("chroma", 0.4)?;
+    let optional = |name, low, high, default| {
+        req.find(name)
+            .map_or(Ok(default), |node| number(node, low, high))
+    };
+    let step = |node: &json::Node| {
+        node.raw
+            .parse::<u16>()
+            .ok()
+            .filter(|step| crate::PRIMITIVE_STEPS.contains(step))
+            .ok_or(node.span.error("unknown scale step"))
+    };
+    let hue = number(req.get("hue")?, -180., 180.)?;
+    let chroma = number(req.get("chroma")?, 0., 0.4)?;
+    let lock = match req.find("lock") {
+        None => None,
+        Some(node) => {
+            let background = node.get("background")?;
+            Some(Lock {
+                step: step(node.get("step")?)?,
+                background: Color::hex(background.text()?)
+                    .filter(|c| c.alpha() == 1.)
+                    .ok_or(background.span.error("expected an opaque hex background"))?,
+                minimum: number(node.get("minimum")?, 1., 21.)?,
+            })
+        }
+    };
     let scale = Scale {
+        anchor: req.find("anchor").map_or(Ok(500), step)?,
         light: Endpoint {
-            lightness: 0.96,
+            lightness: optional("light", 0., 1., 0.96)?,
             chroma,
             hue_shift: -hue,
         },
         dark: Endpoint {
-            lightness: 0.24,
+            lightness: optional("dark", 0., 1., 0.24)?,
             chroma,
             hue_shift: hue,
         },
+        lock,
     };
-    let shades = scale
-        .generate(seed)
-        .ok_or(root.span.error("invalid chroma"))?;
-    let values = shades
-        .iter()
-        .map(|(step, color)| format!(r#""{step}":"{}""#, color.to_hex().value))
-        .collect::<Vec<_>>()
-        .join(",");
+    let shades = match (scale.generate(seed), lock) {
+        (Ok(shades), _) => shades,
+        (Err(ScaleError::Anchor { ratio }), Some(lock)) => {
+            let message = format!(
+                "Step {} is the anchor and cannot change. Its contrast is {}:1, below {}:1. Lock another step or change the source color.",
+                lock.step, floor(ratio), lock.minimum
+            );
+            return Ok(failure(&message, root.span, None));
+        }
+        (Err(ScaleError::Unreachable { best }), Some(lock)) => {
+            let translucent = if seed.alpha() < 1. {
+                " The source color is translucent, which also limits contrast."
+            } else {
+                ""
+            };
+            let message = format!(
+                "Step {} cannot reach {}:1 between the anchor and the end of the scale. The best available is {}:1. Change the end lightness, the anchor or the background.{translucent}",
+                lock.step, lock.minimum, floor(best)
+            );
+            return Ok(failure(&message, root.span, None));
+        }
+        (Err(_), _) => return Err(root.span.error("invalid palette setting")),
+    };
+    let mut clipped = Vec::new();
+    let mut values = Vec::new();
+    for (step, color) in shades {
+        let hex = color.to_hex();
+        if hex.clipped {
+            clipped.push(format!("{step}"));
+        }
+        values.push(format!(r#""{step}":"{}""#, hex.value));
+    }
+    let notes = if clipped.is_empty() {
+        Vec::new()
+    } else {
+        Vec::from([format!("Clipped to sRGB: {}", clipped.join(", "))])
+    };
     Ok(format!(
-        r#"{{"ok":true,"content":{},"warnings":[]}}"#,
-        quote(&format!("{{{values}}}"))
+        r#"{{"ok":true,"content":{},"warnings":[{}]}}"#,
+        quote(&format!("{{{}}}", values.join(","))),
+        warnings(&notes)
     ))
+}
+
+/// Two decimals, never rounded up to a ratio that was not reached.
+fn floor(ratio: f64) -> f64 {
+    f64::from((ratio * 100.) as u32) / 100.
 }
 
 fn contrast(req: &json::Node, root: json::Node) -> json::Result<String> {

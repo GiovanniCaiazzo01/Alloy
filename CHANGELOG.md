@@ -4,6 +4,14 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 
 ## Unreleased
 
+### Added
+
+- [Generate a scale around any step](README.md#editing-and-recovering-a-studio-session) in Studio from a hex, Display P3, Lab or OKLCH source, set the lightness of each end, see which steps clip to sRGB and hold one step to a minimum contrast ([#77](../../issues/77)).
+
+### Changed
+
+- Generated scales have eleven steps, adding 50 and 950, and new scales start with them. Saved scales keep their steps until you generate shades. The `palette` operation now places its end colors at 50 and 950 instead of 100 and 900, so shades other than the anchor differ from 1.0.0. In Rust, `Scale` has new `anchor` and `lock` fields and `generate` returns a `Result`. Set `anchor: 500` and `lock: None` to migrate ([#77](../../issues/77)).
+
 ## [1.0.0] - 2026-12-20
 
 ### Added

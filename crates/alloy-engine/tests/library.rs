@@ -39,3 +39,42 @@ fn resolve_uses_selected_context_and_reports_token_type() {
         r#"{"ok":true,"tokenType":"number","content":"3","warnings":[]}"#
     );
 }
+
+#[test]
+fn palette_reports_clipping_and_explains_an_impossible_lock() {
+    let run = |fields: &str| {
+        request(&format!(
+            r#"{{"op":"palette","source":"\"color(display-p3 1 0 0 / 0.5)\"","hue":0,"chroma":0.04,{fields}}}"#
+        ))
+    };
+    let result = run(r#""anchor":600"#);
+    assert!(result.contains(r##"\"600\":\"#ff000080\""##), "{result}");
+    assert!(result.contains("Clipped to sRGB: "), "{result}");
+    assert!(result.contains("600"), "{result}");
+    let lock = |step, minimum| {
+        run(&format!(
+            r##""anchor":600,"lock":{{"step":{step},"background":"#ffffff","minimum":{minimum}}}"##
+        ))
+    };
+    let fixed = lock(600, 7);
+    assert!(
+        fixed.contains("Step 600 is the anchor and cannot change"),
+        "{fixed}"
+    );
+    let far = lock(500, 7);
+    assert!(far.contains("Step 500 cannot reach 7:1"), "{far}");
+    assert!(far.contains("The source color is translucent"), "{far}");
+    let opaque = request(
+        r##"{"op":"palette","source":"\"#3388ff\"","hue":0,"chroma":0,"lock":{"step":400,"background":"#ffffff","minimum":7}}"##,
+    );
+    assert!(opaque.contains("Step 400 cannot reach 7:1"), "{opaque}");
+    assert!(!opaque.contains("translucent"), "{opaque}");
+    for bad in [
+        r#""anchor":550"#,
+        r#""anchor":600,"light":1.2"#,
+        r##""anchor":600,"lock":{"step":700,"background":"#fff8","minimum":4.5}"##,
+        r##""anchor":600,"lock":{"step":700,"background":"#fff","minimum":22}"##,
+    ] {
+        assert!(run(bad).contains(r#""ok":false"#), "{bad}");
+    }
+}

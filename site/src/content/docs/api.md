@@ -40,7 +40,7 @@ Every operation accepts a `source` string. Select an operation with `op`.
 | `import` | None | Validate and compact a document |
 | `resolve` | `path`, optional `context` and `viewportPx` | Follow a [reference](/concepts/#tokens-and-aliases) |
 | `merge` | `patch` string | Update a portable document |
-| `palette` | Numeric `hue` and `chroma` | Generate shades from a JSON-encoded hex string |
+| `palette` | Numeric `hue` and `chroma`, optional `anchor`, `light`, `dark` and `lock` | Generate eleven shades from a JSON-encoded color |
 | `contrast` | `sizePx`, `weight`, `level` and `locks` string | Check text contrast |
 
 ## Result

@@ -62,8 +62,61 @@ impl Color {
         Self::new(Space::Rgb, [r, g, b], a)
     }
 
+    /// Read hex, `color(srgb | display-p3 ...)`, `lab()`, `lch()`, `oklab()` or
+    /// `oklch()` without converting it. Percentages work for lightness, RGB
+    /// channels and alpha.
+    pub fn parse(input: &str) -> Option<Self> {
+        let input = input.trim().to_ascii_lowercase();
+        if input.starts_with('#') {
+            return Self::hex(&input);
+        }
+        let (name, args) = input.strip_suffix(')')?.split_once('(')?;
+        let (args, alpha) = match args.split_once('/') {
+            Some((args, alpha)) => (args, number(alpha.trim(), 1.)?),
+            None => (args, 1.),
+        };
+        let mut parts = args.split_whitespace();
+        let space = match name {
+            "color" => match parts.next()? {
+                "srgb" => Space::Rgb,
+                "display-p3" => Space::DisplayP3,
+                _ => return None,
+            },
+            "lab" => Space::Lab,
+            "lch" => Space::Lch,
+            "oklab" => Space::Oklab,
+            "oklch" => Space::Oklch,
+            _ => return None,
+        };
+        let (a, b, c) = (parts.next()?, parts.next()?, parts.next()?);
+        if parts.next().is_some() {
+            return None;
+        }
+        let channels = match space {
+            Space::Lab => [number(a, 100.)?, b.parse().ok()?, c.parse().ok()?],
+            Space::Oklab => [number(a, 1.)?, b.parse().ok()?, c.parse().ok()?],
+            Space::Lch | Space::Oklch => [
+                number(a, if space == Space::Lch { 100. } else { 1. })?,
+                b.parse().ok().filter(|chroma| *chroma >= 0.)?,
+                c.strip_suffix("deg").unwrap_or(c).parse().ok()?,
+            ],
+            _ => [number(a, 1.)?, number(b, 1.)?, number(c, 1.)?],
+        };
+        Self::new(space, channels, alpha)
+    }
+
+    /// The sRGB color that `to_hex` writes, with channels rounded to bytes.
+    fn exported(self) -> Self {
+        let round = |x: f64| f64::from(byte(x)) / 255.;
+        let color = self.export(Space::Rgb).unwrap().value;
+        Self {
+            channels: color.channels.map(round),
+            alpha: round(color.alpha),
+            ..color
+        }
+    }
+
     pub fn to_hex(self) -> Export<String> {
-        let byte = |x: f64| (x * 255. + 0.5) as u8;
         let Export { value, clipped } = self.export(Space::Rgb).unwrap();
         let channels = value.channels;
         let [r, g, b] = channels.map(byte);
@@ -72,6 +125,18 @@ impl Color {
             value.push_str(&format!("{:02x}", byte(self.alpha)))
         }
         Export { value, clipped }
+    }
+}
+
+fn byte(channel: f64) -> u8 {
+    (channel * 255. + 0.5) as u8
+}
+
+/// A number, or a percentage of `full`.
+fn number(text: &str, full: f64) -> Option<f64> {
+    match text.strip_suffix('%') {
+        Some(percent) => Some(percent.parse::<f64>().ok()? * full / 100.),
+        None => text.parse().ok(),
     }
 }
 
@@ -343,7 +408,7 @@ fn polar([l, a, b]: [f64; 3]) -> [f64; 3] {
     [l, c, if h >= 360. - 1e-10 { 0. } else { h }]
 }
 
-/// OKLCH endpoint with signed hue rotation in degrees from the anchor.
+/// OKLCH endpoint with signed hue rotation in degrees from the seed.
 #[derive(Clone, Copy, Debug)]
 pub struct Endpoint {
     pub lightness: f64,
@@ -351,44 +416,138 @@ pub struct Endpoint {
     pub hue_shift: f64,
 }
 
+/// Minimum contrast that one exported step must keep on an opaque background.
 #[derive(Clone, Copy, Debug)]
-pub struct Scale {
-    pub light: Endpoint,
-    pub dark: Endpoint,
+pub struct Lock {
+    pub step: u16,
+    pub background: Color,
+    pub minimum: f64,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Scale {
+    /// Step that holds the seed.
+    pub anchor: u16,
+    pub light: Endpoint,
+    pub dark: Endpoint,
+    pub lock: Option<Lock>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ScaleError {
+    /// A step, endpoint or lock is outside its allowed range.
+    Invalid,
+    /// The lock targets the anchor, whose contrast is fixed by the seed.
+    Anchor { ratio: f64 },
+    /// No lightness between the anchor and the endpoint meets the lock.
+    Unreachable { best: f64 },
+}
+
+type Shades = [(u16, Color); crate::PRIMITIVE_STEPS.len()];
+
 impl Scale {
-    /// Interpolate toward 100 and 900 independently, preserving the original 500.
-    pub fn generate(self, anchor: Color) -> Option<[(u16, Color); crate::PRIMITIVE_STEPS.len()]> {
-        let [l, c, h] = anchor.convert(Space::Oklch).channels;
-        for end in [self.light, self.dark] {
-            if !(0.0..=1.).contains(&end.lightness)
-                || end.chroma < 0.
-                || !end.chroma.is_finite()
-                || !end.hue_shift.is_finite()
-            {
-                return None;
-            }
+    /// Interpolate toward 50 and 950 independently, preserving the seed at the
+    /// anchor. A lock changes lightness only, on its own side of the anchor.
+    pub fn generate(self, seed: Color) -> Result<Shades, ScaleError> {
+        let valid = |end: Endpoint| {
+            (0.0..=1.).contains(&end.lightness)
+                && end.chroma >= 0.
+                && end.chroma.is_finite()
+                && end.hue_shift.is_finite()
+        };
+        let known = |step| crate::PRIMITIVE_STEPS.contains(&step);
+        if !known(self.anchor) || !valid(self.light) || !valid(self.dark) {
+            return Err(ScaleError::Invalid);
         }
-        Some(crate::PRIMITIVE_STEPS.map(|step| {
-            if step == 500 {
-                return (step, anchor);
-            }
-            let end = if step < 500 { self.light } else { self.dark };
-            let t = f64::from(step.abs_diff(500)) / 400.;
-            let channels = [
-                l * (1. - t) + end.lightness * t,
+        let knot = match self.lock {
+            Some(lock) => self.hold(lock, seed)?,
+            None => None,
+        };
+        Ok(crate::PRIMITIVE_STEPS.map(|step| {
+            let lightness = knot
+                .filter(|&(at, _)| (at < self.anchor) == (step < self.anchor))
+                .map(|(at, held)| self.bend(seed, step, at, held));
+            (step, self.shade(seed, step, lightness))
+        }))
+    }
+
+    /// The end on this step's side and the distance covered toward it.
+    fn toward(self, step: u16) -> (Endpoint, f64) {
+        let (end, last) = if step < self.anchor {
+            (self.light, crate::PRIMITIVE_STEPS[0])
+        } else {
+            (
+                self.dark,
+                crate::PRIMITIVE_STEPS[crate::PRIMITIVE_STEPS.len() - 1],
+            )
+        };
+        let t = f64::from(step.abs_diff(self.anchor)) / f64::from(last.abs_diff(self.anchor));
+        (end, t)
+    }
+
+    fn shade(self, seed: Color, step: u16, lightness: Option<f64>) -> Color {
+        if step == self.anchor {
+            return seed;
+        }
+        let [l, c, h] = seed.convert(Space::Oklch).channels;
+        let (end, t) = self.toward(step);
+        Color {
+            space: Space::Oklch,
+            channels: [
+                lightness.unwrap_or(l * (1. - t) + end.lightness * t),
                 c * (1. - t) + end.chroma * t,
                 degrees(h + t * end.hue_shift),
-            ];
-            (
-                step,
-                Color {
-                    space: Space::Oklch,
-                    channels,
-                    alpha: anchor.alpha,
-                },
-            )
-        }))
+            ],
+            alpha: seed.alpha,
+        }
+    }
+
+    /// Lightness of a step when the ramp passes through `held` at step `at`.
+    fn bend(self, seed: Color, step: u16, at: u16, held: f64) -> f64 {
+        let [l, ..] = seed.convert(Space::Oklch).channels;
+        let (end, t) = self.toward(step);
+        let (_, middle) = self.toward(at);
+        if t <= middle {
+            l + (held - l) * t / middle
+        } else {
+            held + (end.lightness - held) * (t - middle) / (1. - middle)
+        }
+    }
+
+    /// Find the lightness nearest to the free ramp that meets the lock, or
+    /// `None` when the free ramp already does. Ratios use exported hex values.
+    fn hold(self, lock: Lock, seed: Color) -> Result<Option<(u16, f64)>, ScaleError> {
+        if !crate::PRIMITIVE_STEPS.contains(&lock.step)
+            || lock.background.alpha != 1.
+            || !(1.0..=21.).contains(&lock.minimum)
+        {
+            return Err(ScaleError::Invalid);
+        }
+        let background = lock.background.exported().channels;
+        let ratio = |c: Color| crate::contrast::ratio(c.exported(), background);
+        let free = self.shade(seed, lock.step, None);
+        let measured = ratio(free);
+        if measured >= lock.minimum {
+            return Ok(None);
+        }
+        if lock.step == self.anchor {
+            return Err(ScaleError::Anchor { ratio: measured });
+        }
+        let [start, ..] = seed.convert(Space::Oklch).channels;
+        let (end, _) = self.toward(lock.step);
+        let distance = |l: f64| (l - free.channels[0]).abs();
+        let mut best = measured;
+        let mut nearest: Option<f64> = None;
+        for i in 0..=1024 {
+            let l = start + (end.lightness - start) * f64::from(i) / 1024.;
+            let reached = ratio(self.shade(seed, lock.step, Some(l)));
+            best = best.max(reached);
+            if reached >= lock.minimum && nearest.is_none_or(|n| distance(l) < distance(n)) {
+                nearest = Some(l);
+            }
+        }
+        nearest
+            .map(|l| Some((lock.step, l)))
+            .ok_or(ScaleError::Unreachable { best })
     }
 }

@@ -10,6 +10,15 @@ export function run(request: Request) {
   return result.content;
 }
 
+type PaletteRequest = Omit<Extract<Request, { op: "palette" }>, "op">;
+
+/** Shades as exported hex. The source color itself is never converted here. */
+export function generateShades({ source, ...settings }: PaletteRequest) {
+  const result = engine({ op: "palette", source: JSON.stringify(source), ...settings });
+  if (!result.ok) throw Error(result.message);
+  return { shades: JSON.parse(result.content) as Record<number, string>, warnings: result.warnings };
+}
+
 export function portable(theme: DesignTheme) {
   return JSON.stringify({ format: "alloy/1", theme });
 }
