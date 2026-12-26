@@ -623,7 +623,7 @@ generate eleven steps from 50 to 950. **Source color** starts as step 500. Choos
 the **Anchor step** that should hold it, or type another color such as
 `color(display-p3 1 0 0 / 0.5)`.
 Studio keeps the typed coordinates while the editor is open, lists steps
-clipped to sRGB and stores hex when you choose **Apply palette**, which commits
+clipped to sRGB, warns when an end reverses the order from light to dark and stores hex when you choose **Apply palette**, which commits
 one undo step. A **Contrast lock** holds one step to a minimum ratio and
 explains when the scale cannot reach it. Saved nine-step scales open unchanged
 and gain 50 and 950 only when you generate shades.
@@ -682,7 +682,8 @@ filesystem or network. Project scanning stays in the native CLI.
   lightness (0.96 and 0.24) and `lock`, such as
   `{ step: 600, background: '#ffffff', minimum: 4.5 }`. The source can also be
   a CSS `color()`, `lab()`, `lch()`, `oklab()` or `oklch()` value. `warnings`
-  lists steps clipped to sRGB.
+  lists steps clipped to sRGB and explains when an end lightness makes steps
+  get lighter instead of darker.
 - Compilation accepts `css`, `tailwind` or `json`. Pass original source
   text to retain error positions. Spans use source index 0 and half-open
   UTF-8 byte offsets. Duplicate declarations include the previous span.

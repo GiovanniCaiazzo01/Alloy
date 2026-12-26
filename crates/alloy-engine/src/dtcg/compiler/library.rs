@@ -130,8 +130,8 @@ fn resolve(req: &json::Node, root: json::Node) -> json::Result<String> {
 }
 
 fn palette(req: &json::Node, root: json::Node) -> json::Result<String> {
-    use crate::color::{Color, Endpoint, Lock, Scale, ScaleError};
-    let seed = Color::parse(root.text()?).ok_or(root.span.error("invalid seed color"))?;
+    use crate::color::{Color, Endpoint, Lock, Scale, ScaleError, Space};
+    let seed = Color::parse(root.text()?).ok_or(root.span.error("Unsupported source color. Use hex, color(srgb), color(display-p3), lab(), lch(), oklab() or oklch(). Percentages work only for lightness, RGB channels and alpha."))?;
     let number = |node: &json::Node, low: f64, high: f64| {
         node.raw
             .parse::<f64>()
@@ -211,11 +211,27 @@ fn palette(req: &json::Node, root: json::Node) -> json::Result<String> {
         }
         values.push(format!(r#""{step}":"{}""#, hex.value));
     }
-    let notes = if clipped.is_empty() {
-        Vec::new()
-    } else {
-        Vec::from([format!("Clipped to sRGB: {}", clipped.join(", "))])
-    };
+    let mut notes = Vec::new();
+    if !clipped.is_empty() {
+        notes.push(format!("Clipped to sRGB: {}", clipped.join(", ")));
+    }
+    // Each side runs straight from the seed to its end, so the ends decide the order.
+    let [lightness, ..] = seed.convert(Space::Oklch).coordinates();
+    let (first, last) = (shades[0].0, shades[shades.len() - 1].0);
+    if scale.anchor != first && scale.light.lightness < lightness - 1e-6 {
+        notes.push(format!(
+            "Steps {first} to {} get lighter instead of darker. Raise the light end lightness to {:.2} or more.",
+            scale.anchor,
+            1. - floor(1. - lightness + 1e-6)
+        ));
+    }
+    if scale.anchor != last && scale.dark.lightness > lightness + 1e-6 {
+        notes.push(format!(
+            "Steps {} to {last} get lighter instead of darker. Lower the dark end lightness to {:.2} or less.",
+            scale.anchor,
+            floor(lightness + 1e-6)
+        ));
+    }
     Ok(format!(
         r#"{{"ok":true,"content":{},"warnings":[{}]}}"#,
         quote(&format!("{{{}}}", values.join(","))),
@@ -223,7 +239,7 @@ fn palette(req: &json::Node, root: json::Node) -> json::Result<String> {
     ))
 }
 
-/// Two decimals, never rounded up to a ratio that was not reached.
+/// Two decimals, never rounded up to a value that was not reached.
 fn floor(ratio: f64) -> f64 {
     f64::from((ratio * 100.) as u32) / 100.
 }

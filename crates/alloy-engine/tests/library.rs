@@ -78,3 +78,48 @@ fn palette_reports_clipping_and_explains_an_impossible_lock() {
         assert!(run(bad).contains(r#""ok":false"#), "{bad}");
     }
 }
+
+#[test]
+fn palette_warns_when_an_end_reverses_the_order_from_light_to_dark() {
+    let run = |fields: &str| request(&format!(r#"{{"op":"palette","hue":0,{fields}}}"#));
+    let dark = r##""source":"\"#111111\"","chroma":0,"anchor":900"##;
+    let result = run(dark);
+    assert!(result.contains(r#""ok":true"#), "{result}");
+    assert!(
+        result.contains("Steps 900 to 950 get lighter instead of darker. Lower the dark end lightness to 0.17 or less."),
+        "{result}"
+    );
+    let fixed = run(&format!(r#"{dark},"dark":0.17"#));
+    assert!(fixed.contains(r#""warnings":[]"#), "{fixed}");
+
+    let light = r##""source":"\"#fdfdfd\"","chroma":0,"anchor":100"##;
+    let result = run(light);
+    assert!(
+        result.contains("Steps 50 to 100 get lighter instead of darker. Raise the light end lightness to 1.00 or more."),
+        "{result}"
+    );
+    let fixed = run(&format!(r#"{light},"light":1"#));
+    assert!(fixed.contains(r#""warnings":[]"#), "{fixed}");
+
+    // An end without steps cannot be out of order, and white and black stay fixable.
+    for fields in [
+        r##""source":"\"#ffffff\"","chroma":0,"anchor":50"##,
+        r##""source":"\"#000000\"","chroma":0,"anchor":950"##,
+        r##""source":"\"#ffffff\"","chroma":0,"light":1"##,
+        r##""source":"\"#000000\"","chroma":0,"dark":0"##,
+    ] {
+        let result = run(fields);
+        assert!(result.contains(r#""warnings":[]"#), "{result}");
+    }
+}
+
+#[test]
+fn palette_names_the_accepted_formats_for_an_unsupported_source() {
+    let result =
+        request(r#"{"op":"palette","source":"\"oklch(62.5% 40% 30)\"","hue":0,"chroma":0}"#);
+    assert!(
+        result.contains("Unsupported source color. Use hex,"),
+        "{result}"
+    );
+    assert!(result.contains("oklch()"), "{result}");
+}

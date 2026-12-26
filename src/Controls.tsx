@@ -370,6 +370,8 @@ export function PaletteEditor({ scale, apply }: {
           <input aria-label={txt("Shade") + " " + step} value={value}
             onChange={e => {
               set({ ...values, [step]: e.target.value });
+              // The notes describe the generated shades.
+              note([]);
               if (+step === anchor) setSource(e.target.value);
             }} />
         </label>

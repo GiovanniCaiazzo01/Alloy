@@ -281,6 +281,27 @@ test("move the anchor, explain a contrast lock and repeat a P3 scale after reloa
   expect(await exported()).toEqual(first);
 });
 
+test("generated notes explain a reversed end and clear after a manual edit", async ({ page }) => {
+  const field = (name: string) => page.getByLabel(name, { exact: true });
+  const generate = page.getByRole("button", { name: "Generate shades", exact: true });
+  const reversed = page.getByText(/^Steps 900 to 950 get lighter instead of darker/);
+  const clipped = page.getByText(/^Clipped to sRGB/);
+  await page.getByRole("button", { name: "Edit palette", exact: true }).click();
+  await page.getByRole("combobox", { name: "Anchor step", exact: true }).selectOption("900");
+  await field("Source color").fill("#111111");
+  await generate.click();
+  await expect(reversed).toBeVisible();
+  await page.getByLabel("Dark end lightness").fill("0.17");
+  await generate.click();
+  await expect(reversed).toHaveCount(0);
+  await expect(clipped).toBeVisible();
+  await field("Shade 50").fill("#ffffff");
+  await expect(clipped).toHaveCount(0);
+  await field("Source color").fill("oklch(62.5% 40% 30)");
+  await generate.click();
+  await expect(page.getByRole("alert")).toContainText("Unsupported source color. Use hex,");
+});
+
 test("keyboard increments and breakpoint sizes reach the scene and export", async ({ page }) => {
   const title = page.getByRole("button", { name: "Welcome back" });
   await title.click();
