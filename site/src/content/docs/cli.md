@@ -10,7 +10,8 @@ cargo run --quiet --frozen --bin alloy-studio -- build crates/alloy-cli/tests/fi
 
 Inspect the `@theme` output before adding it to a Tailwind v4 project.
 The artifact goes to standard output and diagnostics go to standard error.
-Check the exit status before replacing a working stylesheet.
+Check the exit status before replacing a working stylesheet. Errors end with
+the UTF-8 byte range of the declaration to fix.
 
 For Tailwind 3.3+, use `--format tailwind-v3` and load the module as a preset.
 Omit `--format` for plain CSS. Use `--format json` to validate and compact

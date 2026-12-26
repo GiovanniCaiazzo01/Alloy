@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { chromium } from '@playwright/test'
 
 const source = '{"base":{"$type":"number","$value":2},"gap":{"$value":"{base}"}}'
 const invalid = '{"gap":{"$value":"{absent}"}}'
+const cycle = '{"🎨":{"$type":"number","$value":1},"a":{"$value":"{b}"},"b":{"$value":"{a}"}}'
 const requests = [source, invalid, '{"🎨":'].flatMap(source => [
   { op: 'import', source },
   { op: 'resolve', path: 'gap', source },
@@ -36,6 +37,12 @@ requests.push(
   { op: 'palette', source: '"#777777"', hue: 0, chroma: 0, lock: { step: 500, background: '#ffffff', minimum: 7 } },
 )
 
+requests.push(
+  { op: 'resolve', path: 'a', source: cycle },
+  ...['css', 'tailwind', 'tailwind-v3', 'json'].map(format => ({ op: 'compile', format, source: cycle })),
+  { op: 'compile', format: 'json', source: '{"🎨":1,"🎨":2}' },
+)
+
 const input = requests.map(r => JSON.stringify(r)).join('\n')
 const native = execFileSync('cargo', ['run', '--quiet', '--frozen', '-p', 'alloy-engine', '--example', 'requests'], { input, encoding: 'utf8' })
   .trim().split('\n').map(line => JSON.parse(line))
@@ -64,11 +71,33 @@ assert.equal(JSON.parse(native[19].content)[500], '#123456')
 assert.equal(Object.keys(JSON.parse(native[19].content)).length, 11)
 assert.match(native[20].content, /@media \(min-width: 48rem\)[^@]+--text-body: 20px;/)
 assert.match(native[21].content, /"accent": "#123456"/)
-const [moved, impossible] = native.slice(-2)
+const [moved, impossible] = native.slice(22, 24)
 assert.equal(JSON.parse(moved.content)[600], '#ff000080')
 assert.match(moved.warnings[0], /Clipped to sRGB: .*600/)
 assert.match(impossible.message, /Step 500 is the anchor and cannot change/)
+for (const result of native.slice(24, 29)) {
+  assert.equal(result.message, 'cycle: a -> b -> a')
+  assert.deepEqual(result.span, { source: 0, start: 42, end: 58 })
+}
 console.log('Native fixtures passed')
+
+// The CLI prints text, so read it back into a library result.
+const messages = execFileSync('cargo', ['build', '--quiet', '--frozen', '-p', 'alloy-cli', '--bin', 'alloy', '--message-format=json'], { encoding: 'utf8' })
+const { executable } = messages.trim().split('\n').map(line => JSON.parse(line)).find(m => m.executable && m.target.name === 'alloy')
+function cli({ source, format }) {
+  const { status, stdout, stderr } = spawnSync(executable, ['build', '-', '--format', format], { input: source, encoding: 'utf8' })
+  if (status === 0) return { ok: true, content: stdout, warnings: stderr.split('\n').filter(Boolean).map(line => line.replace('warning: ', '')) }
+  assert.equal(stdout, '')
+  const range = (start, end) => start ? { source: 0, start: Number(start), end: Number(end) } : null
+  const match = stderr.match(/^alloy build: "-": (.+?) at bytes (\d+)\.\.(\d+)(?:, previously at bytes (\d+)\.\.(\d+))?\n$/)
+  assert(match, 'No source range in: ' + stderr)
+  const [, message, start, end, ...previous] = match
+  return { ok: false, message, span: range(start, end), previous: range(...previous) }
+}
+for (const [i, request] of requests.entries()) {
+  if (request.op === 'compile') assert.deepEqual(cli(request), native[i], JSON.stringify(request))
+}
+console.log('CLI parity passed')
 
 const wasm = await readFile('target/wasm32-unknown-unknown/release/alloy_wasm.wasm')
 const module = await WebAssembly.compile(wasm)
