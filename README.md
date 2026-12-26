@@ -87,7 +87,7 @@ dependencies in place for analysis. Ensure Cargo’s install bin directory is on
 ```sh
 npm ci
 npm run portable
-cargo install --frozen --path crates/alloy-cli --features studio --bin alloy-studio
+cargo install --locked --path crates/alloy-cli --features studio --bin alloy-studio
 alloy-studio --help
 ```
 
@@ -100,7 +100,7 @@ embed it in the native launcher.
 ```sh
 npm ci
 npm run build:studio
-cargo run --frozen --features studio --bin alloy-studio -- studio ./project
+cargo run --locked --features studio --bin alloy-studio -- studio ./project
 ```
 
 With this build on PATH, run `alloy-studio` or `alloy-studio studio` in the
@@ -565,21 +565,22 @@ WebAssembly. The browser runs it without a Rust installation.
   dependency-free `no_std` library keeps browser access and file I/O out of
   the domain code.
 - `crates/alloy-cli` builds the `alloy` binary. It compiles tokens and discovers frontend
-  workspaces.
+  workspaces. It parses JavaScript and TypeScript with [Oxc](THIRD_PARTY_NOTICES.md#rust-crates).
 
-Run these commands from the repository root. Cargo’s `--frozen` flag uses
-the committed lockfile and disables network access.
+Run these commands from the repository root. Cargo’s `--locked` flag uses
+the versions in the committed lockfile. The first build downloads the parser
+crates, and later builds work offline.
 
 ```sh
-cargo build --workspace --frozen
-cargo run --frozen -p alloy-cli -- --help
+cargo build --workspace --locked
+cargo run --locked -p alloy-cli -- --help
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --frozen -- -D warnings
-cargo test --workspace --frozen
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 ```
 
 To verify that the engine has no dependencies, run
-`cargo tree --frozen -p alloy-engine --target all --all-features`.
+`cargo tree --locked -p alloy-engine --target all --all-features`.
 Only the engine itself should appear.
 
 For DTCG 2025.10 token groups and theme contexts, see the
@@ -744,7 +745,7 @@ The command writes one artifact to stdout and diagnostics to stderr. For
 example, try the [composite fixture](crates/alloy-cli/tests/fixtures/composites.json).
 
 ```sh
-cargo run --quiet --frozen -p alloy-cli -- build crates/alloy-cli/tests/fixtures/composites.json --format tailwind
+cargo run --quiet --locked -p alloy-cli -- build crates/alloy-cli/tests/fixtures/composites.json --format tailwind
 ```
 
 - `css` (default) writes custom properties under `:root` and `.type-*` classes.
@@ -885,7 +886,7 @@ grammar. Markup matches are candidates and may include examples in comments.
 
 ### Discover a frontend workspace
 
-From the Alloy checkout, run `cargo run --frozen -p alloy-cli -- discover ./path/to/project`.
+From the Alloy checkout, run `cargo run --locked -p alloy-cli -- discover ./path/to/project`.
 The built binary accepts `alloy discover [DIRECTORY]` and defaults to the current
 directory, which can be the repository root or one package. It does not install dependencies, invoke package managers,
 import project modules or evaluate scripts and configuration files as code.
@@ -930,9 +931,8 @@ storybook = ["docs/.storybook/main.ts", "docs/**/*.stories.tsx"]
 
 ### Map React style expressions
 
-From the Alloy checkout, install the locked dependencies with `npm ci --ignore-scripts`
-and run `cargo run --frozen -p alloy-cli -- styles ./path/to/project`. This command
-requires Node.js 24+ and the build checkout with its Node dependencies.
+From the Alloy checkout, run `cargo run --locked -p alloy-cli -- styles ./path/to/project`.
+This command does not need Node.js or the checkout after building.
 It defaults to the current directory and uses the same workspace selection and
 ignore rules as discovery. Oxc parses JS (including JSX), JSX, TS and TSX without
 executing the scanned code. A syntax error fails the scan with a file diagnostic.
@@ -957,7 +957,7 @@ twMerge, transparent rest-argument wrappers and class-variance-authority recipes
 Analysis assumes static object contents. It does not simulate mutations, run
 custom functions or expand dynamic templates.
 
-Run `cargo build --workspace --frozen` followed by
+Run `cargo build --workspace --locked` followed by
 `node --test crates/alloy-cli/tests/styles.test.mjs` to exercise the CLI.
 
 ### Export design conventions for coding tools
@@ -966,7 +966,7 @@ From the Alloy checkout, preview one destination at a time with the same
 prerequisites as [MCP](#serve-local-design-context-over-mcp).
 
 ```sh
-cargo run --quiet --frozen --bin alloy-studio -- conventions ./project --target agents
+cargo run --quiet --locked --bin alloy-studio -- conventions ./project --target agents
 ```
 
 | Target | File under the project root |
@@ -993,7 +993,7 @@ to assess compliance.
 
 ### Serve local design context over MCP
 
-Run `cargo run --quiet --frozen --bin alloy-studio -- mcp ./project` from
+Run `cargo run --quiet --locked --bin alloy-studio -- mcp ./project` from
 the build checkout, or configure a local stdio client to launch the built
 `alloy-studio` binary with arguments `mcp` and the workspace directory.
 The server uses the same static analyzer as the registry (Node.js 24+ and the checkout with installed npm dependencies). It needs no
@@ -1145,7 +1145,7 @@ dependencies and matching Chromium to exercise this workflow.
 ### Search the component registry
 
 Use the same checkout and prerequisites as `styles`. Run
-`cargo run --frozen --bin alloy-studio -- analyze . --name Button` or use the
+`cargo run --locked --bin alloy-studio -- analyze . --name Button` or use the
 built binary. The existing `alloy` binary accepts the same command.
 
 ```sh
@@ -1331,7 +1331,7 @@ Run these commands from the Alloy repository.
 
 ```sh
 npm ci
-cargo build --frozen --bin alloy-studio
+cargo build --locked --bin alloy-studio
 export PATH="$PWD/target/debug:$PATH"
 ```
 
@@ -1430,7 +1430,7 @@ Use consistent discovery scope and configuration across runs.
 
 ### Review design system candidates
 
-Run `cargo run --frozen --bin alloy-studio -- analyze ./project --suggest`.
+Run `cargo run --locked --bin alloy-studio -- analyze ./project --suggest`.
 Add `--json` for the version 1 suggestion report. Both formats go to stdout.
 Analysis does not execute project code, create tokens or edit files.
 

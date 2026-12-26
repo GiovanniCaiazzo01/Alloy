@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 // Inline identical bytes in Studio, the single-file build and parity fixtures.
 export function studioDefines() {
   execFileSync("cargo", [
-    "rustc", "--frozen", "--release", "-p", "alloy-wasm", "--lib",
+    "rustc", "--locked", "--release", "-p", "alloy-wasm", "--lib",
     "--crate-type", "cdylib", "--target", "wasm32-unknown-unknown",
   ]);
   const bytes = readFileSync("target/wasm32-unknown-unknown/release/alloy_wasm.wasm");

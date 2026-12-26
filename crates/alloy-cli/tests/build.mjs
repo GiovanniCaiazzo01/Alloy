@@ -18,7 +18,7 @@ const bundle = buildSync({
 const { PRESETS, generateExport } = await import(
   "data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].contents).toString("base64")
 );
-const messages = execFileSync("cargo", ["build", "--frozen", "--bin", "alloy", "--message-format=json"], {encoding:"utf8"});
+const messages = execFileSync("cargo", ["build", "--locked", "--bin", "alloy", "--message-format=json"], {encoding:"utf8"});
 const binary = messages.trim().split("\n").map(line => JSON.parse(line)).find(m => m.executable && m.target.name === "alloy").executable;
 function build(format, input, path = "-") {
   const run = () => execFileSync(binary, ["build", path, "--format", format], {input});

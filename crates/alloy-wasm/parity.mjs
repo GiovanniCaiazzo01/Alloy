@@ -44,7 +44,7 @@ requests.push(
 )
 
 const input = requests.map(r => JSON.stringify(r)).join('\n')
-const native = execFileSync('cargo', ['run', '--quiet', '--frozen', '-p', 'alloy-engine', '--example', 'requests'], { input, encoding: 'utf8' })
+const native = execFileSync('cargo', ['run', '--quiet', '--locked', '-p', 'alloy-engine', '--example', 'requests'], { input, encoding: 'utf8' })
   .trim().split('\n').map(line => JSON.parse(line))
 assert.equal(native.length, requests.length)
 assert.equal(native[0].content, source)
@@ -82,7 +82,7 @@ for (const result of native.slice(24, 29)) {
 console.log('Native fixtures passed')
 
 // The CLI prints text, so read it back into a library result.
-const messages = execFileSync('cargo', ['build', '--quiet', '--frozen', '-p', 'alloy-cli', '--bin', 'alloy', '--message-format=json'], { encoding: 'utf8' })
+const messages = execFileSync('cargo', ['build', '--quiet', '--locked', '-p', 'alloy-cli', '--bin', 'alloy', '--message-format=json'], { encoding: 'utf8' })
 const { executable } = messages.trim().split('\n').map(line => JSON.parse(line)).find(m => m.executable && m.target.name === 'alloy')
 function cli({ source, format }) {
   const { status, stdout, stderr } = spawnSync(executable, ['build', '-', '--format', format], { input: source, encoding: 'utf8' })

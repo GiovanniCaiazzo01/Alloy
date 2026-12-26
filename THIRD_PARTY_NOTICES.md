@@ -49,13 +49,26 @@ license texts, copyright lines and NOTICE files. Check MPL source availability
 for covered files from Lightning CSS or axe-core and attribution for
 caniuse-lite data if shipped.
 
+## Rust crates
+
+The CLI links four direct dependencies, `oxc_allocator`, `oxc_ast`, `oxc_parser`
+and `oxc_span` 0.75.0 (MIT), from Boshen, VoidZero and Oxc contributors. These are
+the last releases that support Rust 1.85. With their own dependencies, the
+[Cargo lockfile](Cargo.lock) adds 58 crates under MIT, Apache-2.0, BSL-1.0, Unlicense and
+Unicode-3.0 terms, most of them dual-licensed. The engine and the browser
+module do not use them.
+
+The candidate builder writes the license text of every crate to
+`licenses/rust.txt` and stops if one is missing. The Oxc crates are published
+without a text, so it uses the one from the npm `oxc-parser` package.
+
 ## Private candidate runtimes
 
 The native and npm candidates include the build host's Node.js (MIT and
 bundled third-party terms), Oxc and its native binding (MIT), Playwright and its test and core packages
 (Apache-2.0), axe-core (MPL-2.0) and on applicable Linux hosts GCC
 libatomic (GPLv3 with GCC Runtime Library Exception). The `licenses` folder
-holds the web build's texts and the Node.js license file. The Oxc
+holds the web build's texts the Node.js license file and the Rust crate licenses. The Oxc
 package keeps its notice. Third-party crates inside the Rust Standard Library
 and the Oxc binding, and libatomic, still need their notices. The locked npm packages from Microsoft Playwright include
 `LICENSE` and `NOTICE`, with `ThirdPartyNotices.txt` in playwright and
