@@ -341,7 +341,7 @@ export async function restrictToOrigin(context: BrowserContext, target: URL, dat
 }
 
 // A capability lives only while its frame is mounted. Expire abandoned tabs.
-type Session = {simulation?:CDPSession, history:AuditHistory, token?:string, browser:Browser, page:Page, timer:NodeJS.Timeout, busy:boolean, draft?:ElementHandle<Node>, opener?:ElementHandle<Element>}
+type Session = {simulation?:CDPSession, history:AuditHistory, token?:string, browser:Browser, page:Page, timer:NodeJS.Timeout, busy:boolean, draftLost?:boolean, draft?:ElementHandle<Node>, opener?:ElementHandle<Element>}
 const sessions = new Map<string,Session>()
 let opening = 0
 
@@ -373,7 +373,16 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
       if (!response?.ok()) throw Error()
       if (target.pathname.endsWith('/iframe.html') && target.searchParams.has('id'))
         await page.locator('#storybook-root > *').first().waitFor({state:'attached'})
-      sessions.set(id,{history:{},browser,page,busy:false,timer:setTimeout(() => closeFrame(id),300000)})
+      const session:Session = {history:{documents:0},browser,page,busy:false,timer:setTimeout(() => closeFrame(id),300000)}
+      // Handles die with their document. Keep the earlier findings for review.
+      page.on('domcontentloaded',() => {
+        session.history.documents++
+        session.history.identity = undefined
+        session.opener = undefined
+        if (session.draft) session.draftLost = true
+        session.draft = session.token = undefined
+      })
+      sessions.set(id,session)
     } catch {
       await browser?.close()
       return failure(502,'Check the local URL and Playwright Chromium installation.')
@@ -472,7 +481,10 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
       default: return failure(400,'Unknown preview action.')
     }
     const image = (await page.screenshot({animations:'disabled'})).toString('base64')
-    return {code:200,body:{id,image,detail,report}}
+    const {draftLost} = session
+    session.draftLost = undefined
+    if (draftLost) detail = ['The page loaded again without the CSS draft. Apply it again to keep comparing.',detail].filter(Boolean).join(' ')
+    return {code:200,body:{id,image,detail,report,draftLost}}
   } catch {
     await closeFrame(id)
     return failure(502,'Preview stopped. Authorize again.')

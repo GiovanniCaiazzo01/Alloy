@@ -105,7 +105,7 @@ export type OrbitAction =
   | {action:'click'|'inspect', id:string, x:number, y:number}
   | {action:'draft', id:string, name:string, value:string}
 
-export type OrbitResult = {id:string, image:string, detail?:string, report?:AccessibilityReport}
+export type OrbitResult = {id:string, image:string, detail?:string, report?:AccessibilityReport, draftLost?:boolean}
 
 export type AccessibilityReport = {
   impact:AuditItem[]
