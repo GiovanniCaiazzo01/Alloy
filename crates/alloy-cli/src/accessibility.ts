@@ -21,10 +21,13 @@ async function rules(page:Page, history:AuditHistory, draft?:{name:string,style:
   // element can supply positive evidence for a previously failing check.
   history.identity ??= await page.evaluateHandle(() => ({ids:new WeakMap<Element,number>(),next:1}))
   await page.addScriptTag({path:require.resolve('axe-core/axe.min.js')})
-  const checks = await page.evaluate(async ({identity,style,documents}) => {
+  return page.evaluate(async ({identity,style,documents}) => {
     const {axe} = window as unknown as {axe:typeof import('axe-core')}
     const result = await axe.run(document,{
-      rules:{'target-size':{enabled:true},'focus-order-semantics':{enabled:true}},
+      rules:{'target-size':{enabled:true},'focus-order-semantics':{enabled:true},
+        // axe leaves its AAA rules off by default.
+        'color-contrast-enhanced':{enabled:true},'identical-links-same-purpose':{enabled:true},
+        'meta-refresh-no-exceptions':{enabled:true}},
       iframes:false,elementRef:true,
     })
     // Compare the same elements with the temporary override switched off.
@@ -52,6 +55,7 @@ async function rules(page:Page, history:AuditHistory, draft?:{name:string,style:
       }
     }
     const checks = []
+    const spaced:string[] = []
     // The same element can sit on another background after client-side navigation.
     const context = documents+' '+location.pathname+location.search
     for (const kind of ['violations','incomplete','passes'] as const) {
@@ -60,21 +64,28 @@ async function rules(page:Page, history:AuditHistory, draft?:{name:string,style:
         if (element && !identity.ids.has(element)) identity.ids.set(element,identity.next++)
         const id = element && identity.ids.get(element)
         const target = node.target.join(' ')
+        const level = rule.tags.map(tag => /^wcag\d+(a{1,3})$/.exec(tag)?.[1].toUpperCase()).find(tag => !!tag)
+        const box = rule.id === 'target-size' ? element?.getBoundingClientRect() : undefined
+        const size = box && Math.round(box.width)+' × '+Math.round(box.height)+'px'
+        // axe accepts a small target only when its spacing leaves enough room.
+        if (kind === 'passes' && box && (box.width < 24 || box.height < 24)) spaced.push(target+' · '+size)
         checks.push({
           affected:!!element && rule.id === 'color-contrast' && before.has(element) && before.get(element) !== paint(element),
           key:JSON.stringify([rule.id,context,id ?? target]), target, identifiable:!!id,
           component:element?.closest('[data-component]')?.getAttribute('data-component') || 'Unmapped component',
-          rule:rule.id, help:rule.help, severity:node.impact ?? rule.impact ?? 'Unknown',
+          level:level as AuditItem['level'],
+          rule:rule.id, help:rule.help+(size ? ' · '+size : ''), severity:node.impact ?? rule.impact ?? 'Unknown',
           pass:kind === 'passes', review:kind === 'incomplete' || rule.id === 'target-size',
         })
       }
     }
-    return checks
+    return {checks,spaced}
   },{identity:history.identity,style:draft?.style,documents:history.documents})
-  return checks
 }
 
-function compare(history:AuditHistory,checks:Awaited<ReturnType<typeof rules>>,manual:string[],draft?:string) {
+type Manual = Pick<AuditItem,'rule'|'target'|'help'|'level'>
+
+function compare(history:AuditHistory,checks:Awaited<ReturnType<typeof rules>>['checks'],manual:Manual[],draft?:string) {
   const findings:string[] = []
   const impact:AuditItem[] = []
   const remaining = new Map(history.unresolved)
@@ -106,13 +117,10 @@ function compare(history:AuditHistory,checks:Awaited<ReturnType<typeof rules>>,m
     current.set(key,row)
     impact.push(row)
   }
-  for (const help of manual) {
-    const keyboard = help.startsWith('Review · ')
-    const rule = keyboard ? 'Keyboard' : 'Reflow'
-    const target = keyboard ? 'Tab order' : help.split(' · ')[0]
+  for (const {rule,target,help,level} of manual) {
     const key = JSON.stringify([rule,help])
     const row:AuditItem = {
-      rule,target,help,status:'Manual review',coverage:'Incomplete',severity:'Unknown',component:'Page',
+      rule,target,help,level,status:'Manual review',coverage:'Incomplete',severity:'Unknown',component:'Page',
       change:!history.baseline ? 'Baseline' : history.baseline.has(key) ? 'Existing' : 'New',
     }
     remaining.delete(key)
@@ -128,9 +136,59 @@ function compare(history:AuditHistory,checks:Awaited<ReturnType<typeof rules>>,m
   return {findings,impact}
 }
 
+// Compare how a control looks with focus and after focus moves on. Styles can
+// change on the control, its wrapper, its label or an adjacent custom control.
+type Focus = {last?:{element:Element,looks:Map<Element,string>}}
+const observeFocus = (page:Page, focus:JSHandle<Focus>) => page.evaluate(focus => {
+  const look = (element:Element) => [undefined,'::before','::after'].map(pseudo => {
+    const css = getComputedStyle(element,pseudo)
+    const outline = css.outlineStyle === 'none' || css.outlineWidth === '0px' || /, 0\)$/.test(css.outlineColor)
+      ? '' : css.outline
+    return [outline,css.boxShadow,css.border,css.backgroundColor,css.backgroundImage,css.color,
+      css.textDecoration,css.transform,css.opacity,css.filter,css.content].join('|')
+  }).join('|')
+  const settle = (element:Element) => {
+    for (const change of element.getAnimations({subtree:true})) if (change instanceof CSSTransition) change.finish()
+  }
+  const active = document.hasFocus() && document.activeElement !== document.body ? document.activeElement : null
+  const {last} = focus
+  let style:'changed'|'unchanged'|'unknown'|undefined
+  if (last) {
+    if (last.element === document.activeElement || !last.element.isConnected) style = 'unknown'
+    else style = [...last.looks].some(([element,before]) => {
+      // Focus arriving on a neighbor changes that neighbor, not the last control.
+      if (element !== last.element && element.contains(active)) return false
+      settle(element)
+      return look(element) !== before
+    }) ? 'changed' : 'unchanged'
+    // A text cursor also marks focus in editable fields.
+    if (style !== 'changed' && last.element.matches('textarea,[contenteditable],input:not([type=button],[type=checkbox],[type=color],[type=file],[type=image],[type=radio],[type=range],[type=reset],[type=submit])'))
+      style = undefined
+  }
+  focus.last = undefined
+  if (!active) return {style}
+  const related = [active,active.parentElement,active.nextElementSibling,...(active as HTMLInputElement).labels ?? []]
+  const looks = new Map<Element,string>()
+  for (const element of related) if (element) {
+    settle(element)
+    looks.set(element,look(element))
+  }
+  focus.last = {element:active,looks}
+  const box = active.getBoundingClientRect()
+  const modal = [...document.querySelectorAll('[aria-modal=true]')].filter(el => el.checkVisibility({visibilityProperty:true})).at(-1)
+  return {
+    style,
+    obscured:!active.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)),
+    outside:!!modal && !modal.contains(active),
+  }
+},focus)
+
 export async function accessibility(page:Page, history:AuditHistory, draft?:{name:string,style:JSHandle<Node>}):Promise<AccessibilityReport> {
-  const checks = await rules(page,history,draft)
-  const keyboard:string[] = []
+  const {checks,spaced} = await rules(page,history,draft)
+  const keyboard:Manual[] = []
+  const flag = (level:Manual['level'],help:string) =>
+    keyboard.push({rule:'Keyboard',target:'Tab order',level,help:'Review · '+help})
+  const focus = await page.evaluateHandle((): Focus => ({}))
   const reflow = await checkReflow(page)
   const cdp = await page.context().newCDPSession(page)
   try {
@@ -160,6 +218,11 @@ export async function accessibility(page:Page, history:AuditHistory, draft?:{nam
       semantics.set(id,[role,node.name?.value || 'Unnamed',...references.get(id) ?? [],...states].join(' · '))
     }
 
+    // axe names only dialogs with an explicit role.
+    if ([...semantics.values()].some(label => /^(alert)?dialog · Unnamed/.test(label)) &&
+        !checks.some(check => check.rule === 'aria-dialog-name' && !check.pass))
+      flag('A','Open dialog has no accessible name.')
+
     const order:number[] = []
     const markers:AccessibilityReport['markers'] = []
     const seen = new Set<number>()
@@ -169,6 +232,9 @@ export async function accessibility(page:Page, history:AuditHistory, draft?:{nam
     const startedInside = await page.evaluate(() => document.hasFocus() && document.activeElement !== document.body)
     for (let step=0;step<80;step++) {
       await page.keyboard.press('Tab')
+      const {style,obscured,outside} = await observeFocus(page,focus)
+      if (style === 'unchanged') flag('AA','No focus style change observed at stop '+order.length+'.')
+      if (style === 'unknown') flag('AA','Focus style could not be compared at stop '+order.length+'.')
       const {result} = await cdp.send('Runtime.evaluate',{
         expression:'document.hasFocus() && document.activeElement',objectGroup:'orbit',
       })
@@ -180,19 +246,15 @@ export async function accessibility(page:Page, history:AuditHistory, draft?:{nam
       const {node} = await cdp.send('DOM.describeNode',{objectId:result.objectId,depth:0})
       const id = node.backendNodeId
       if (seen.has(id)) {
-        if (!wrapped) keyboard.push('Review · Focus cycle at stop '+(order.indexOf(id)+1)+' · Check for a keyboard trap.')
+        if (!wrapped) flag('A','Focus cycle at stop '+(order.indexOf(id)+1)+' · Check for a keyboard trap.')
         break
       }
       seen.add(id)
       order.push(id)
-      const obscured = await page.evaluate(() => {
-        const el = document.activeElement!
-        const box = el.getBoundingClientRect()
-        return !el.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2))
-      })
-      if (obscured) keyboard.push('Review · Stop '+order.length+' may be obscured at its center.')
+      if (obscured) flag('AA','Stop '+order.length+' may be obscured at its center.')
+      if (outside) flag('A','Stop '+order.length+' is outside the open modal dialog.')
     }
-    if (order.length === 80) keyboard.push('Review · Stopped after 80 Tab presses.')
+    if (order.length === 80) flag(undefined,'Stopped after 80 Tab presses.')
     // Use final coordinates so scroll during traversal does not displace markers.
     for (const [index,id] of order.entries()) {
       const box = await cdp.send('DOM.getBoxModel',{backendNodeId:id}).catch(() => null)
@@ -200,14 +262,17 @@ export async function accessibility(page:Page, history:AuditHistory, draft?:{nam
       const [x,y] = box.model.border
       markers.push({number:index+1,x,y})
     }
-    const manual = [...keyboard,...reflow.filter(line => !line.endsWith(' · No overflow detected'))]
+    const manual:Manual[] = [...keyboard,...reflow.filter(line => !line.endsWith(' · No overflow detected'))
+      .map(help => ({rule:'Reflow',target:help.split(' · ')[0],help,level:'AA' as const}))]
     const {findings,impact} = compare(history,checks,manual,draft?.name)
     return {
-      findings:[...findings,...keyboard],markers,reflow,impact,
+      findings:[...findings,...keyboard.map(item => item.help)],markers,reflow,impact,
+      spaced,
       stops:order.map(id => semantics.get(id) ?? 'Unknown control'),
       others:[...semantics].filter(([id]) => !seen.has(id)).map(([,label]) => label),
     }
   } finally {
+    await focus.dispose()
     await cdp.detach()
   }
 }
@@ -221,6 +286,8 @@ async function checkReflow(page:Page) {
     for (const [label,size] of [
       ['Current',original],['200% zoom simulation',zoom],['Narrow',narrow],
       ['Long text',narrow],['RTL',narrow],
+      ...[480,900].map(width => ['Long RTL text',{width,height:original.height}] as const),
+      ['Rotated long RTL text',{width:original.height,height:original.width}],
     ] as const) {
       await page.setViewportSize(size)
       const issues = await page.evaluate(async variant => {
@@ -230,8 +297,8 @@ async function checkReflow(page:Page) {
         const dir = root.getAttribute('dir')
         const edited = new Map<Text,string>()
         try {
-          if (variant === 'RTL') root.dir = 'rtl'
-          if (variant === 'Long text') {
+          if (variant.includes('RTL')) root.dir = 'rtl'
+          if (/long/i.test(variant)) {
             const walker = document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT)
             for (let node = walker.nextNode(); node; node = walker.nextNode()) {
               const text = node as Text
@@ -253,7 +320,7 @@ async function checkReflow(page:Page) {
           return issues
         } finally {
           for (const [node,value] of edited) node.data = value
-          if (variant === 'RTL') {
+          if (variant.includes('RTL')) {
             if (dir === null) root.removeAttribute('dir')
             else root.setAttribute('dir',dir)
           }

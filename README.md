@@ -201,8 +201,8 @@ settings, up to 24 frames.
   moves in larger steps. Drag the dotted background to pan, scroll with a
   trackpad or swipe on touch. Use **Align row** to arrange frames by list order.
 - Use the **Frame list** and **Locate** to reach a frame by keyboard. **Save
-  layout** stores frame settings, positions and zoom in this browser for this
-  branch. Previews unmount offscreen. Scenario steps still reach suspended dashboards.
+  layout** stores frame settings, positions, zoom and pan in this browser for
+  this branch. Previews unmount offscreen. Scenario steps still reach suspended dashboards.
 - **Interact** runs scene controls. **Inspect** shows the token behind a
   scene action or heading. **Apply draft** previews one primitive color across
   scenes that use it, including linked roles. **Discard** restores their original
@@ -249,8 +249,24 @@ Restart the server, then select **Reload page** to open the authorized URL
 again. **Stop** closes a session at any time, even while the page is busy.
 Other frames keep their own browser, storage and origin.
 
-**Apply CSS draft** adds a temporary root custom property in that browser.
-Scoped overrides or page security policies can prevent a visible change.
+To compare one change across frames, choose a color under **Project role** and
+select **Preview in local frames**. Studio lists CSS variables from the
+workspace index that resolve to a color, with their alias path and source
+lines. Each visible frame shows the change or explains why it has none:
+
+- the page does not use the variable in this viewport
+- a narrower scope such as `.dark` sets its own value
+- the variable is missing at run time, for example because Tailwind's
+  `@theme inline` or a preprocessor fixed the value at build time. Edit the
+  source, rebuild, then select **Reload page**
+
+**Discard project draft** restores every frame, even while updates are pending.
+Paused frames follow when they return to view, and reloaded pages get the draft
+again. Source files never change.
+
+**Apply CSS draft** changes a single frame. It adds a temporary root
+custom property in that browser. Scoped overrides or page security policies
+can prevent a visible change.
 **Discard CSS draft** removes the override without editing any source file.
 Moving a frame offscreen pauses its scripts and timers. Bring it back to
 continue from the same state. Dedicated workers keep running while paused.
@@ -273,15 +289,28 @@ names, ID references and states. Preview updates clear the overlay and label the
   **Check dialog Escape** to send Escape and compare focus with that opener.
   Check delayed transitions, nested dialogs and intentional alternate
   destinations manually.
+- Orbit compares each stop with and after focus and flags stops whose own,
+  parent, label or adjacent styles stay the same. Text fields show a cursor
+  and are not flagged. A style change can still be too faint to see. Orbit
+  also flags open dialogs without a name and stops outside a dialog marked
+  `aria-modal`.
 - The local axe-core scan includes target size and focus order semantics.
-  Small targets can meet the spacing rule. Review flagged targets for
+  Small targets that meet the spacing rule are listed with their size, apart
+  from failing ones. Review flagged targets for
   inline, equivalent control, user-agent and essential presentation
   exceptions. Incomplete checks also require review.
 - Reflow compares current dimensions, a half-size CSS viewport simulating
   200% zoom, and 320 CSS pixels with normal text, doubled text and RTL.
+  Doubled RTL text is also measured at 480 and 900 pixels and with the
+  frame rotated.
   Orbit restores the viewport, modified text nodes and root direction.
   Review clipping and horizontal scrolling with real translations, browser
   zoom and any layouts that require two-dimensional scrolling.
+
+**WCAG 2.2 level** shows findings up to A, AA (the default) or AAA and says
+how many are hidden. Findings without a level, such as best practices, always
+appear. The same filter applies to the listed gesture and motion checks,
+which Orbit cannot run for you.
 
 Confirm focus visibility, logical reading and reverse Tab order, keyboard
 escape paths, meaningful labels and assistive technology behavior by hand.
@@ -332,7 +361,7 @@ works independently of the browser installation.
 
 The authenticated HTTP-only `POST /api` command is
 `{"type":"inspect","authorized":true,"url":"http://localhost:5173/","selector":"button"}`.
-Keep the JSON within 1,024 bytes. Each capture uses a 1280 × 720 viewport,
+Add `"theme":"dark"` to prefer a dark color scheme. Keep the JSON within 1,024 bytes. Each capture uses a 1280 × 720 viewport,
 blocks service workers, WebSockets, redirects and cross-origin resource
 requests, and closes Chromium afterward. Apps requiring those resources may
 render incompletely. Use a final URL with all dependencies on the same origin.
@@ -549,9 +578,17 @@ leaves the baseline, project files and CLI exit status unchanged.
 
 **Audit** checks the theoretical button token pair at 16 CSS px and weight
 400. **Inspect local page** checks a rendered state using the captured
-element’s text fill, size, weight and backgrounds. Inspect each light or
-dark story separately. The check uses computed styles, so verify overlaps,
-pseudo-elements and text drawn by descendants separately.
+element’s text fill, size, weight and backgrounds. Choose a light or dark
+**Preferred color scheme** for pages that follow the system setting, and
+inspect each theme separately.
+
+**Computed background** combines the background colors found in styles.
+**Observed background** is read from the pixels around the visible text while
+that text is hidden. When they disagree, when several colors are painted
+there or when another element covers the text, Studio shows the reason and no
+ratio. `not measured` means no text was visible to sample, so the ratio
+relies on computed styles alone. Check other states, text in form fields and
+colors set by descendants separately.
 
 WCAG 2.2 AA is the default. Choose AAA for stricter thresholds or A for a
 ratio without a minimum. The engine composites 8-bit sRGB layers through
@@ -564,7 +601,9 @@ and samples sRGB shades and tints, then ranks passing hex colors by OKLab
 distance from the original text. The suggestion is the closest sampled
 candidate, with its ratio checked again after export. If neither extreme
 allowed by the locks can pass, Studio reports that the constraints are
-infeasible. Suggestions leave tokens unchanged.
+infeasible and names the channels to unlock, or says that no color at that
+alpha is enough. After exporting a fix, inspect every theme that uses the
+token again. Suggestions leave tokens unchanged.
 
 ## Rust workspace
 
