@@ -51,10 +51,10 @@ caniuse-lite data if shipped.
 
 ## Rust crates
 
-The CLI links four direct dependencies, `oxc_allocator`, `oxc_ast`, `oxc_parser`
-and `oxc_span` 0.75.0 (MIT), from Boshen, VoidZero and Oxc contributors. These are
-the last releases that support Rust 1.85. With their own dependencies, the
-[Cargo lockfile](Cargo.lock) adds 58 crates under MIT, Apache-2.0, BSL-1.0, Unlicense and
+The CLI links `oxc_allocator`, `oxc_ast`, `oxc_parser` and `oxc_span` 0.75.0
+(MIT), from Boshen, VoidZero and Oxc contributors, and `regress` 0.10.4 (MIT or
+Apache-2.0) from its authors. These are the last releases that support Rust 1.85. With their own dependencies, the
+[Cargo lockfile](Cargo.lock) adds 61 crates under MIT, Apache-2.0, BSL-1.0, Unlicense, Zlib and
 Unicode-3.0 terms, most of them dual-licensed. The engine and the browser
 module do not use them.
 

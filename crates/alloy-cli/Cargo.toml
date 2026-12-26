@@ -19,6 +19,8 @@ oxc_allocator = "=0.75.0"
 oxc_ast = { version = "=0.75.0", features = ["serialize"] }
 oxc_parser = "=0.75.0"
 oxc_span = "=0.75.0"
+# Lint settings use JavaScript regular expressions.
+regress = "=0.10.4"
 
 [features]
 studio = []

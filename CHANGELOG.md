@@ -22,6 +22,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 - `verify_css` returns findings in pages of 20 by default. Follow `nextOffset` to read the rest ([#109](../../issues/109)).
 - Stylesheets built from DTCG tokens warn about omitted `$description`, `$deprecated` and `$extensions`, and fail on negative font sizes and line heights, which browsers discard. [JSON output](README.md#compile-tokens) keeps the metadata ([#78](../../issues/78)).
 - `alloy build` errors give the [byte range](README.md#compile-tokens) of the declaration, matching the library’s `span`. They ended with `at byte N`, or no position for token errors such as cycles ([#79](../../issues/79)).
+- `alloy lint` [no longer needs Node.js](README.md#lint-design-rules), says why each file is incomplete and prints one line per finding with `--format text`. Existing settings and baselines still work ([#84](../../issues/84)).
 - Alloy is now licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at your option. The private npm candidate is named `alloy-studio` instead of `@alloy/studio` ([#112](../../issues/112)).
 - `alloy styles` [no longer needs Node.js](README.md#map-react-style-expressions) and gives the same report as before. Building from source now downloads the Oxc parser crates once ([#81](../../issues/81)).
 - `alloy analyze` [component searches](README.md#search-the-component-registry), including Vue and SCSS files, no longer need Node.js. They explain why each file is incomplete, and say when an empty result is not certain ([#82](../../issues/82), [#86](../../issues/86)).

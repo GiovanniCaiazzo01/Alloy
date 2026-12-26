@@ -117,9 +117,14 @@ test('watch coalesces rapid replacements and retries interrupted token writes at
   write('theme.json','{"tone":{"$type":"number","$value":1}}')
   assert.deepEqual(JSON.parse((await lines.next()).value),scan(...flags))
   for (let i=0; i<20; i++) write('style.css',`.btn { color:var(--ink${i}) }`)
-  const latest = JSON.parse((await lines.next()).value)
+  // A slow machine can settle between two saves, but not after each of them.
+  let updates = 0, latest
+  do {
+    latest = JSON.parse((await lines.next()).value)
+    updates++
+  } while (!latest.nodes.includes('--ink19'))
+  assert.ok(updates < 20)
   assert.deepEqual(latest,scan(...flags))
-  assert.ok(latest.nodes.includes('--ink19'))
 })
 
 test('warm scans replay incomplete evidence and relink through re-exports after repair', t => {

@@ -1459,7 +1459,8 @@ JSX, embedded styles and token JSON are outside this editor integration.
 
 ### Lint design rules
 
-Run `alloy-studio lint ./project` for a version 1 JSON report. All rules
+Run `alloy-studio lint ./project` for a version 1 JSON report, or add
+`--format text` for one line per finding. It needs no Node.js. All rules
 default to `warn`. Set individual rules to `off`, `warn` or `error` in a
 project-root JSON file such as `rules.json`.
 
