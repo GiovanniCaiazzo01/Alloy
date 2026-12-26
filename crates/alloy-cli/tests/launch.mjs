@@ -11,7 +11,7 @@ const artifacts = execFileSync('cargo',[
   'build','--locked','--bin','alloy-studio','--features','studio',
   '--target-dir','target/studio-tests','--message-format=json',
 ],{encoding:'utf8'}).trim().split('\n').map(line => JSON.parse(line))
-export const cli = artifacts.find(item => item.target.name === 'alloy-studio' && item.executable).executable
+export const cli = artifacts.find(item => item.executable && item.target.name === 'alloy-studio').executable
 
 export async function studioPage(t) {
   const browser = await chromium.launch()

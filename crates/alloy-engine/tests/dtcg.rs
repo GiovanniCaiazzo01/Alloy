@@ -183,3 +183,102 @@ fn repeated_references_cannot_expand_without_bound() {
     let r = Resolver::from_tokens(&source).unwrap();
     assert!(r.resolve(&[], &prev).is_err());
 }
+
+/// Keep in step with the coverage table in docs/dtcg-research.md.
+#[test]
+fn every_2025_10_construct_resolves_or_names_what_is_unsupported() {
+    let px = r#"{"value":1,"unit":"px"}"#;
+    let ms = r#"{"value":1,"unit":"ms"}"#;
+    let ink = r##"{"colorSpace":"srgb","components":[0,0,0],"alpha":0.5,"hex":"#000000"}"##;
+    for (ty, value) in [
+        ("color", ink.into()),
+        ("dimension", px.into()),
+        ("fontFamily", r#"["Inter","serif"]"#.into()),
+        ("fontWeight", r#""bold""#.into()),
+        ("duration", ms.into()),
+        ("cubicBezier", "[0,0,1,1]".into()),
+        ("number", "1".into()),
+        ("strokeStyle", r#""dashed""#.into()),
+        (
+            "strokeStyle",
+            format!(r#"{{"dashArray":[{px}],"lineCap":"round"}}"#),
+        ),
+        (
+            "border",
+            format!(r#"{{"color":{ink},"width":{px},"style":"solid"}}"#),
+        ),
+        (
+            "transition",
+            format!(r#"{{"duration":{ms},"delay":{ms},"timingFunction":[0,0,1,1]}}"#),
+        ),
+        (
+            "shadow",
+            format!(r#"{{"color":{ink},"offsetX":{px},"offsetY":{px},"blur":{px},"spread":{px}}}"#),
+        ),
+        ("gradient", format!(r#"[{{"color":{ink},"position":0}}]"#)),
+        (
+            "typography",
+            format!(
+                r#"{{"fontFamily":"Inter","fontSize":{px},"fontWeight":400,"letterSpacing":{px},"lineHeight":1}}"#
+            ),
+        ),
+    ] {
+        let source = format!(
+            r#"{{"g":{{"$type":"{ty}","$description":"d","$deprecated":true,"$root":{{"$value":{value}}},"copy":{{"$value":"{{g.$root}}"}}}}}}"#
+        );
+        let r = Resolver::from_tokens(&source).unwrap();
+        let copy = r.resolve(&[], "g.copy").unwrap();
+        assert_eq!((copy.token_type.as_str(), &copy.json), (ty, &value));
+        assert_eq!(r.export(), source);
+    }
+
+    let manifest = |order: &str, sources: &str| {
+        format!(
+            r##"{{"version":"2025.10","sets":{{"a":{{"sources":[{{"n":{{"$type":"number","$value":1}}}}]}},"b":{{"sources":[{sources}]}}}},"resolutionOrder":[{order}]}}"##
+        )
+    };
+    let set = r##"{"$ref":"#/sets/b"}"##;
+    for (source, reason) in [
+        (
+            r#"{"n":{"$extends":"{b}"}}"#.into(),
+            "unsupported field $extends at n",
+        ),
+        (
+            r##"{"n":{"$ref":"#/b"}}"##.into(),
+            "unsupported field $ref at n",
+        ),
+        (
+            r#"{"n":{"$type":"vendor","$value":1}}"#.into(),
+            "unsupported type vendor at n",
+        ),
+        (
+            r#"{"n":{"$value":{"$ref":"b.json#/n"}}}"#.into(),
+            "unsupported reference b.json#/n at n",
+        ),
+        (
+            manifest(set, r#"{"$ref":"b.json"}"#),
+            r#"unsupported source reference "b.json" in b"#,
+        ),
+        (
+            manifest(set, r##"{"$ref":"#/sets/a"}"##),
+            r##"unsupported source reference "#/sets/a" in b"##,
+        ),
+        (
+            manifest(r#"{"$ref":"b.json"}"#, ""),
+            "unsupported reference b.json",
+        ),
+        (
+            manifest(r#"{"type":"set","name":"c","sources":[]}"#, ""),
+            "unsupported inline entry in resolutionOrder",
+        ),
+    ] {
+        let r = if source.contains("resolutionOrder") {
+            Resolver::parse(&source)
+        } else {
+            Resolver::from_tokens(&source)
+        }
+        .unwrap();
+        let error = r.resolve(&[], "n").unwrap_err();
+        assert!(error.contains(reason), "{reason}: {error}");
+    }
+}

@@ -57,6 +57,7 @@ fn execute(input: &str) -> json::Result<String> {
             ));
         }
         "resolve" => return resolve(&req, root),
+        "inspect" => return inspect(&req, root),
         "import" => Format::Json,
         "compile" => match req.get("format")?.text()? {
             "css" => Format::Css,
@@ -94,8 +95,10 @@ fn warnings(messages: &[String]) -> String {
         .join(",")
 }
 
-fn resolve(req: &json::Node, root: json::Node) -> json::Result<String> {
-    let path = req.get("path")?.text()?;
+type Selection<'a> = (Vec<(&'a str, &'a str)>, f64);
+
+/// The optional context and viewport shared by `resolve` and `inspect`.
+fn selection(req: &json::Node, root: Span) -> json::Result<Selection<'_>> {
     let mut context = Vec::new();
     if let Some(axes) = req.find("context") {
         for (axis, choice) in axes.object()? {
@@ -107,8 +110,78 @@ fn resolve(req: &json::Node, root: json::Node) -> json::Result<String> {
             .parse::<f64>()
             .ok()
             .filter(|n| n.is_finite() && *n > 0.0)
-            .ok_or(root.span.error("invalid viewport"))
+            .ok_or(root.error("invalid viewport"))
     })?;
+    Ok((context, viewport))
+}
+
+/// Resolve every token of one context. A failing token keeps its own diagnostic.
+fn inspect(req: &json::Node, root: json::Node) -> json::Result<String> {
+    let (context, viewport) = selection(req, root.span)?;
+    let mut span = root.span;
+    let resolver = match super::resolver(root) {
+        Ok(r) => r,
+        Err(m) => return Ok(failure(&m, span, None)),
+    };
+    let mut tokens = crate::dtcg::Tokens {
+        viewport: Some(viewport),
+        ..Default::default()
+    };
+    if let Err(m) = resolver.select(&context, &mut tokens) {
+        span = tokens.at.unwrap_or(span);
+        return Ok(failure(&m, span, None));
+    }
+    let mut rows = Vec::new();
+    for (path, (ty, token)) in tokens.definitions.clone() {
+        let origin = match (token.find("$type"), ty) {
+            (Some(_), _) => "token",
+            (None, Some(_)) => "group",
+            (None, None) => "reference",
+        };
+        tokens.expanded_bytes = 0;
+        let mut row = format!(
+            r#"{{"path":{},"span":{},"authored":{}"#,
+            quote(&path),
+            range(token.span),
+            token.find("$value").unwrap().raw
+        );
+        if let Some(extensions) = token.find("$extensions") {
+            write!(row, r#","extensions":{}"#, extensions.raw).unwrap();
+        }
+        match tokens.lookup(&path, &mut Vec::new(), 0) {
+            Ok((ty, value)) => write!(
+                row,
+                r#","type":{},"typeFrom":"{origin}","value":{}}}"#,
+                quote(&ty),
+                crate::dtcg::encode(&value)
+            ),
+            Err(m) => write!(
+                row,
+                r#","message":{},"at":{}}}"#,
+                quote(&m),
+                range(tokens.at.take().unwrap_or(token.span))
+            ),
+        }
+        .unwrap();
+        rows.push(row);
+    }
+    let mut notes = core::mem::take(&mut tokens.warnings);
+    notes.sort();
+    notes.dedup();
+    Ok(format!(
+        r#"{{"ok":true,"content":{},"warnings":[{}]}}"#,
+        quote(&format!(
+            r#"{{"axes":[{}],"tokens":[{}]}}"#,
+            resolver.axes().join(","),
+            rows.join(",")
+        )),
+        warnings(&notes)
+    ))
+}
+
+fn resolve(req: &json::Node, root: json::Node) -> json::Result<String> {
+    let path = req.get("path")?.text()?;
+    let (context, viewport) = selection(req, root.span)?;
     let mut span = root.span;
     let resolver = match super::resolver(root) {
         Ok(r) => r,

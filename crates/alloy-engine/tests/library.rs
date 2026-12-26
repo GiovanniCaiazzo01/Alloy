@@ -123,3 +123,115 @@ fn palette_names_the_accepted_formats_for_an_unsupported_source() {
     );
     assert!(result.contains("oklch()"), "{result}");
 }
+
+const BRANDS: &str = include_str!("../../../examples/brands/tokens.json");
+
+fn inspect(context: &str) -> String {
+    request(&format!(
+        r#"{{"op":"inspect","source":{BRANDS:?},"context":{{{context}}}}}"#
+    ))
+    .replace("\\\"", "\"")
+}
+
+#[test]
+fn inspect_applies_overlapping_layers_in_order_and_keeps_the_winning_extensions() {
+    let accent = |context, target, owner, components| {
+        let result = inspect(context);
+        for expected in [
+            format!(
+                r#""authored":"{{palette.{target}}}","extensions":{{ "com.example": {{ "owner": "{owner}" }} }},"type":"color","typeFrom":"reference""#
+            ),
+            // The alias and the composite follow the winner too.
+            format!(
+                r#""authored":"{{accent}}","type":"color","typeFrom":"reference","value":{{"colorSpace":"srgb","components":{components}}}"#
+            ),
+            format!(r#""style":"solid","color":{{"colorSpace":"srgb","components":{components}}}"#),
+        ] {
+            assert!(
+                result.contains(&expected),
+                "{context}: {expected}\n{result}"
+            );
+        }
+    };
+    accent("", "sea", "sea team", "[0,0,1]");
+    accent(r#""brand":"sun""#, "sun", "sun team", "[1,0.5,0]");
+    // Mode follows brand in resolutionOrder, whatever the request order.
+    for context in [
+        r#""brand":"sun","mode":"dark""#,
+        r#""mode":"dark","brand":"sun""#,
+    ] {
+        accent(context, "night", "dark mode", "[0.1,0.1,0.2]");
+    }
+}
+
+#[test]
+fn inspect_exercises_each_of_the_six_axes_alone() {
+    let base = inspect("");
+    for (axis, choice, expected) in [
+        ("brand", "sun", r#""authored":"{palette.sun}""#),
+        (
+            "density",
+            "compact",
+            r#""typeFrom":"group","value":{"value":2,"unit":"px"}"#,
+        ),
+        ("mode", "dark", r#""authored":"{palette.night}""#),
+        ("contrast", "high", r#""style":"double""#),
+        ("motion", "reduce", r#""value":{"value":0,"unit":"ms"}"#),
+        ("platform", "touch", r#""path":"target""#),
+    ] {
+        assert!(!base.contains(expected), "{axis}");
+        assert!(
+            base.contains(&format!(r#"{{"name":"{axis}","contexts":["#)),
+            "{axis}"
+        );
+        let result = inspect(&format!(r#""{axis}":"{choice}""#));
+        assert!(result.contains(expected), "{axis}: {result}");
+    }
+    assert!(inspect(r#""mode":"dusk""#).contains("unknown context mode=dusk"));
+}
+
+#[test]
+fn inspect_reports_each_failure_at_its_source_and_keeps_unrelated_values() {
+    let result = inspect("");
+    for (message, declaration) in [
+        (
+            "cycle: draft.entry -> draft.loop -> draft.back -> draft.loop",
+            r#"{ "$value": "{draft.back}" }"#,
+        ),
+        (
+            "missing value: draft.lost -> palette.moon",
+            r#"{ "$value": "{palette.moon}" }"#,
+        ),
+        (
+            "draft.sizes.ratio -> ratio: expected dimension, found number",
+            r#"{ "$value": "{ratio}" }"#,
+        ),
+    ] {
+        let start = BRANDS.find(declaration).unwrap();
+        let expected = format!(
+            r#""message":"{message}","at":{{"source":0,"start":{start},"end":{}}}"#,
+            start + declaration.len()
+        );
+        assert!(result.contains(&expected), "{expected}\n{result}");
+    }
+    assert!(result.contains(r#""path":"space.gap""#));
+    assert!(result.contains(r#""typeFrom":"group","value":{"value":4,"unit":"px"}"#));
+}
+
+#[test]
+fn spans_point_to_the_failing_declaration_behind_an_alias() {
+    let cycle =
+        r#"{\"a\":{\"$value\":\"{b}\"},\"b\":{\"$value\":\"{c}\"},\"c\":{\"$value\":\"{b}\"}}"#;
+    let missing = r#"{\"a\":{\"$value\":\"{b}\"},\"b\":{\"$value\":\"{gone}\"}}"#;
+    let extends = r#"{\"a\":{\"$extends\":\"{b}\"}}"#;
+    for (source, span) in [
+        (cycle, r#""start":26,"end":42"#),
+        (missing, r#""start":26,"end":45"#),
+        (extends, r#""start":6,"end":16"#),
+    ] {
+        for op in [r#""resolve","path":"a""#, r#""compile","format":"css""#] {
+            let result = request(&format!(r#"{{"op":{op},"source":"{source}"}}"#));
+            assert!(result.contains(span), "{op} {span}: {result}");
+        }
+    }
+}

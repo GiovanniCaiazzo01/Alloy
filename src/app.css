@@ -619,6 +619,18 @@ pre {
   height: 190px;
   overflow: auto;
 }
+.tokenInspector ul {
+  list-style: none;
+  padding: 0;
+}
+.tokenInspector li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
 .preset {
   justify-content: space-between;
 }

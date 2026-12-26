@@ -7,7 +7,7 @@
   "type": "module",
   "scripts": {
     "build:library": "tsc -p crates/alloy-wasm && cargo rustc --locked --release -p alloy-wasm --lib --crate-type cdylib --target wasm32-unknown-unknown",
-    "test:library": "npm run build:library && node crates/alloy-wasm/parity.mjs",
+    "test:library": "npm run build:library && node crates/alloy-wasm/parity.mjs && node crates/alloy-cli/tests/build.mjs",
     "check": "cargo test --workspace --locked && npm test",
     "check:web": "npm run lint && npm test && npm run build",
     "check:full": "cargo fmt --all -- --check && cargo build --workspace --locked && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked && npm run check:web && npm run e2e -- --workers=2 --fully-parallel",

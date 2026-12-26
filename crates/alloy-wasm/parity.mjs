@@ -41,6 +41,7 @@ requests.push(
   { op: 'resolve', path: 'a', source: cycle },
   ...['css', 'tailwind', 'tailwind-v3', 'json'].map(format => ({ op: 'compile', format, source: cycle })),
   { op: 'compile', format: 'json', source: '{"🎨":1,"🎨":2}' },
+  { op: 'inspect', source: await readFile('examples/brands/tokens.json', 'utf8'), context: { brand: 'sun', mode: 'dark' } },
 )
 
 const input = requests.map(r => JSON.stringify(r)).join('\n')
@@ -79,6 +80,7 @@ for (const result of native.slice(24, 29)) {
   assert.equal(result.message, 'cycle: a -> b -> a')
   assert.deepEqual(result.span, { source: 0, start: 42, end: 58 })
 }
+assert.match(native.at(-1).content, /"message":"cycle: draft\.loop/)
 console.log('Native fixtures passed')
 
 // The CLI prints text, so read it back into a library result.
