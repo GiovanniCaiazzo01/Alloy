@@ -1028,12 +1028,10 @@ test('keyboard source journey traces, previews, verifies and undoes after reopen
   assert.equal(read(),css)
 })
 
-// Leave only Python on PATH, so that nothing can start Node.js.
+// Leave PATH empty, so that nothing can start Node.js.
 function withoutNode(t) {
   const bin = mkdtempSync(resolve('target/bin-'))
   t.after(() => rmSync(bin,{recursive:true,force:true}))
-  const python = execFileSync('python3',['-c','import sys; print(sys.executable)'],{encoding:'utf8'}).trim()
-  symlinkSync(python,join(bin,'python3'))
   return {...process.env,PATH:bin}
 }
 
