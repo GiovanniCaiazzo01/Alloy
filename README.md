@@ -240,15 +240,23 @@ page or direct story URL per frame. Use different story URLs for component
 states. Chromium uses the selected viewport and preferred color scheme.
 Each session follows the network restrictions below. Clicks can cause side
 effects on the local server. Orbit takes a new screenshot after each click.
-Use **Refresh** for delayed updates. **Inspect** reads text and computed
-colors and font size at the clicked point without activating the element.
+Use **Refresh** for delayed updates. **Inspect** reads the element at the
+clicked point without activating it. The frame shows its DOM, computed styles,
+viewport and [token provenance](#inspect-a-local-page) from the open session.
+
+If the local server stops, the frame keeps the last preview and says so.
+Restart the server, then select **Reload page** to open the authorized URL
+again. **Stop** closes a session at any time, even while the page is busy.
+Other frames keep their own browser, storage and origin.
 
 **Apply CSS draft** adds a temporary root custom property in that browser.
 Scoped overrides or page security policies can prevent a visible change.
 **Discard CSS draft** removes the override without editing any source file.
-Orbit allows six concurrent local sessions. Stop a frame, move it offscreen,
-change its settings or leave Orbit to close it. Idle sessions expire after
-five minutes. URLs and sessions are never saved with the layout.
+Moving a frame offscreen pauses its scripts and timers. Bring it back to
+continue from the same state. Dedicated workers keep running while paused.
+Orbit allows six concurrent local sessions, including paused ones. Stop a
+frame, change its settings or leave Orbit to close it. Idle sessions expire
+after five minutes. URLs and sessions are never saved with the layout.
 
 ### Check accessibility in Orbit
 
@@ -1135,8 +1143,30 @@ Playwright Chromium runs axe and checks horizontal overflow at 320 and
 at each width. Any PNG difference stops a requested comparison. Browser
 checks are opt-in per call, so static approval alone makes no visual claim.
 
-Read version 1 `structuredContent` or the identical JSON text. The `checks`
-array identifies completed checks. CSS validation covers Alloy parser
+Read version 1 `structuredContent` or the identical JSON text. `results` gives
+each requested check a `status`.
+
+| Status | Meaning |
+| --- | --- |
+| `passed` | The check ran without findings |
+| `failed` | The check ran and `findings` counts its problems |
+| `unavailable` | The check could not run. See its `reason`, such as `browser-failed` or `baseline-required` |
+| `denied` | The host does not allow Chromium. Static results are still returned |
+
+Browser checks you did not request are absent. A comparison without a baseline
+is `unavailable` and does not stop the request. `checks` lists completed checks,
+and `sources` lists each file examined with its SHA-256 revision. For a proposed
+replacement, the `stylesheet` revision is that of the proposal. Each finding
+names its `check` and source file.
+
+`findings` holds one page. Supply `offset` (default 0) and `limit` (default 20,
+maximum 50), read `total`, then pass `nextOffset` as the next offset until it is
+null. A page holds at most 64 KiB of findings, or a single larger finding. Each
+page repeats the checks, so send the first page's `revision` with later `check`
+calls to get `stale-revision` if the stylesheet changed. A file that changes
+during a request also returns `stale-revision`, without the outdated evidence.
+
+CSS validation covers Alloy parser
 diagnostics and misplaced top-level declarations. It cannot guarantee that
 browsers support every property or value. A null `stop`
 means success. Otherwise inspect `findings` for rule, severity, source or

@@ -14,6 +14,7 @@ const modes = {
 const operations = ['check','suggest','apply','history','clear-history']
 const stops = ['findings','invalid-arguments','write-denied','suggest-denied','execution-denied','approval-required',
   'stale-revision','fixture-required','browser-failed','verification-failed','history-disabled']
+const browserChecksRun = ['accessibility','responsive','screenshot']
 const revisionPattern = /^[a-f0-9]{64}$/
 const stylesheet = name => typeof name === 'string' && /^[\w-][\w.-]*\.css$/.test(name)
 const digest = data => createHash('sha256').update(data).digest('hex')
@@ -34,7 +35,9 @@ function snapshot(root,file) {
 }
 
 function conflict(file,expected,actual) {
-  return {stop:'stale-revision',conflict:{file,expected,actual}}
+  // Evidence gathered before the change describes neither version reliably.
+  return {stop:'stale-revision',conflict:{file,expected,actual},
+    approval:undefined,findings:[],checks:[],results:[],sources:[]}
 }
 
 function commit(root,file,revision,css) {
@@ -75,19 +78,27 @@ function inspect(executable,file,css,suggest) {
     }
   }
   return [
-    ...incomplete.map(({source,reason}) => ({source,rule:'invalid-css',severity:'error',detail:reason})),
-    ...findings,
+    ...incomplete.map(({source,reason}) => ({check:'validation',source,rule:'invalid-css',severity:'error',detail:reason})),
+    ...findings.map(finding => ({check:'lint',...finding})),
   ]
 }
 
-async function renderFixture(root,policy,css,revision,findings,signal) {
+function outcome(check,findings) {
+  const count = findings.filter(finding => finding.check === check).length
+  return {check,status:count ? 'failed' : 'passed',findings:count}
+}
+
+async function renderFixture(root,policy,css,revision,findings,sources,signal) {
   if (typeof policy.html !== 'string' || !/^[\w-][\w.-]*\.html$/.test(policy.html) ||
       (policy.baseline !== undefined && !stylesheet(policy.baseline))) return {stop:'fixture-required'}
   const html = snapshot(root,policy.html)
   const baseline = policy.baseline && snapshot(root,policy.baseline)
+  sources.push({role:'html',file:policy.html,revision:html.revision})
+  if (baseline) sources.push({role:'baseline',file:policy.baseline,revision:baseline.revision})
   try {
     const {browserChecks} = await import('./verify-browser.mjs')
-    findings.push(...await browserChecks(html.text,css,baseline?.text,signal))
+    findings.push(...(await browserChecks(html.text,css,baseline?.text,signal))
+      .map(finding => ({...finding,source:{file:policy.html}})))
   } catch {
     return {stop:'browser-failed'}
   }
@@ -97,6 +108,20 @@ async function renderFixture(root,policy,css,revision,findings,signal) {
     const actual = before && snapshot(root,file).revision
     if (actual !== before?.revision) return conflict(file,before.revision,actual)
   }
+}
+
+// Stay within the size of the other tools' pages, but always advance.
+function page(findings,args) {
+  const {offset = 0,limit = 20} = findings.length ? args : {}
+  const items = []
+  let bytes = 0
+  for (const finding of findings.slice(offset,offset+limit)) {
+    bytes += Buffer.byteLength(JSON.stringify(finding))
+    if (items.length && bytes > 65536) break
+    items.push(finding)
+  }
+  const end = offset+items.length
+  return {findings:items,total:findings.length,nextOffset:end < findings.length ? end : null}
 }
 
 export function verification(root,executable,policy) {
@@ -111,9 +136,18 @@ export function verification(root,executable,policy) {
     inputSchema:{type:'object',additionalProperties:false,required:['operation'],properties:{
       operation:{type:'string',enum:operations},browser:{type:'boolean'},
       revision:{type:'string',pattern:revisionPattern.source},css:{type:'string'},
+      offset:{type:'integer',minimum:0,default:0},limit:{type:'integer',minimum:1,maximum:50,default:20},
     }},
-    outputSchema:{type:'object',required:['version','findings','stop','applied'],properties:{
-      version:{const:1},checks:{type:'array',items:{type:'string'}},findings:{type:'array',items:{type:'object'}},
+    outputSchema:{type:'object',required:['version','findings','total','nextOffset','results','sources','stop','applied'],properties:{
+      version:{const:1},checks:{type:'array',items:{type:'string'}},findings:{type:'array',maxItems:50,items:{type:'object'}},
+      total:{type:'integer',minimum:0},nextOffset:{type:['integer','null'],minimum:0},
+      results:{type:'array',items:{type:'object',required:['check','status','findings'],properties:{
+        check:{enum:['validation','lint',...browserChecksRun]},status:{enum:['passed','failed','unavailable','denied']},
+        findings:{type:'integer',minimum:0},reason:{type:'string'},
+      }}},
+      sources:{type:'array',items:{type:'object',required:['role','file','revision'],properties:{
+        role:{enum:['stylesheet','html','baseline']},file:{type:'string'},revision:{type:'string'},
+      }}},
       stop:{enum:[...stops,null]},applied:{type:'boolean'},
       revision:{type:'string'},approval:{type:'string'},history:{type:'array',items:{type:'object'}},
       conflict:{type:'object',required:['file','expected','actual'],properties:{
@@ -125,12 +159,14 @@ export function verification(root,executable,policy) {
   function validArguments(args) {
     if (!operations.includes(args?.operation) ||
         Object.keys(args).some(key => !Object.hasOwn(tool.inputSchema.properties,key)) ||
-        ('browser' in args && typeof args.browser !== 'boolean')) return false
+        ('browser' in args && typeof args.browser !== 'boolean') ||
+        ('offset' in args && !(Number.isSafeInteger(args.offset) && args.offset >= 0)) ||
+        ('limit' in args && !(Number.isInteger(args.limit) && args.limit >= 1 && args.limit <= 50)) ||
+        ('revision' in args && (typeof args.revision !== 'string' || !revisionPattern.test(args.revision)))) return false
     const candidate = 'css' in args
     if ((args.operation === 'apply' && !candidate) || (args.operation === 'check' && candidate) ||
-        candidate !== ('revision' in args) ||
-        (candidate && (typeof args.css !== 'string' || !args.css.trim() || !args.css.isWellFormed() ||
-          typeof args.revision !== 'string' || !revisionPattern.test(args.revision))))
+        (args.operation !== 'check' && candidate !== ('revision' in args)) ||
+        (candidate && (typeof args.css !== 'string' || !args.css.trim() || !args.css.isWellFormed())))
       return false
     return true
   }
@@ -143,33 +179,44 @@ export function verification(root,executable,policy) {
     }
     if (args.operation === 'apply' && !canWrite) return {stop:'write-denied'}
     if (args.operation === 'suggest' && !modes[mode].includes('suggest')) return {stop:'suggest-denied'}
-    if (args.browser && !canExecute) return {stop:'execution-denied'}
     const apply = args.operation === 'apply'
     const candidate = 'css' in args
     const {text:css,revision} = snapshot(root,file)
-    if (candidate && revision !== args.revision) return {revision,...conflict(file,args.revision,revision)}
+    if (args.revision !== undefined && revision !== args.revision) return {revision,...conflict(file,args.revision,revision)}
     // Consent covers one workspace, so identical files elsewhere need their own review.
     const approval = candidate ? digest(JSON.stringify([root.path,file,revision,args.css])) : undefined
     if (apply && mode === 'assisted' && policy.approval !== approval)
       return {revision,stop:'approval-required'}
     const findings = inspect(executable,file,args.css ?? css,args.operation === 'suggest')
     const checks = ['validation','lint']
+    const results = checks.map(check => outcome(check,findings))
+    const sources = [{role:'stylesheet',file,revision:digest(args.css ?? css)}]
+    const current = snapshot(root,file).revision
+    if (current !== revision) return {revision:current,...conflict(file,revision,current)}
+    const withheld = (status,reason) => browserChecksRun.map(check => ({check,status,findings:0,reason}))
+    if (args.browser && !canExecute) {
+      return {revision,findings,checks,sources,results:[...results,...withheld('denied','execution-denied')],stop:'execution-denied'}
+    }
     if (args.browser) {
-      const stop = await renderFixture(root,policy,args.css ?? css,revision,findings,signal)
+      const stop = await renderFixture(root,policy,args.css ?? css,revision,findings,sources,signal)
         .catch(() => ({stop:'fixture-required'}))
-      if (stop) return {revision,findings,checks,...stop}
-      checks.push('accessibility','responsive')
-      if (policy.baseline) checks.push('screenshot')
+      if (stop) return {revision,findings,checks,sources,results:[...results,...withheld('unavailable',stop.stop)],...stop}
+      const done = policy.baseline ? browserChecksRun : browserChecksRun.slice(0,2)
+      checks.push(...done)
+      results.push(...done.map(check => outcome(check,findings)))
+      if (!policy.baseline) results.push({check:'screenshot',status:'unavailable',findings:0,reason:'baseline-required'})
     }
     signal.throwIfAborted()
-    const result = {revision,approval,findings,checks,stop:findings.length ? 'findings' : null}
+    const result = {revision,approval,findings,checks,results,sources,stop:findings.length ? 'findings' : null}
     if (apply && !result.stop) return {...result,...commit(root,file,revision,args.css)}
     return result
   }
 
   async function call(args,signal) {
     const result = await run(args,signal).catch(() => ({stop:'verification-failed'}))
-    const structuredContent = {version:1,applied:false,checks:[],findings:[],...result}
+    const structuredContent = {version:1,applied:false,checks:[],findings:[],results:[],sources:[],...result}
+    const {findings} = structuredContent
+    Object.assign(structuredContent,page(findings,args))
     const operation = args?.operation
     if (history && !result.stop && operation?.endsWith('history')) {
       // Requests received earlier have been recorded by now, unless they are still running.
@@ -177,7 +224,7 @@ export function verification(root,executable,policy) {
       structuredContent.history = [...history]
     }
     if (history && operations.includes(operation) && !operation.endsWith('history')) {
-      const {applied,stop,findings} = structuredContent
+      const {applied,stop} = structuredContent
       history.push({operation,applied,stop,count:findings.length})
       if (history.length > 50) history.shift()
     }
