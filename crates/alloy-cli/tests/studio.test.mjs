@@ -10,7 +10,8 @@ import { chromium } from '@playwright/test'
 import { cli, launch, listen, studioPage } from './launch.mjs'
 
 test('default launch serves offline Studio and protects the selected workspace', {timeout:15000}, async t => {
-  const {url, request,root} = await launch(t,{explicit:false})
+  const {env,pause} = pausedScan(t)
+  const {url, request,root} = await launch(t,{explicit:false,env})
   assert.match(await (await fetch(url)).text(), /Alloy · Token Studio/)
   assert.equal((await request(null,{authorization:''})).status,401)
   assert.equal((await request(null,{origin:'https://example.invalid'})).status,403)
@@ -19,6 +20,7 @@ test('default launch serves offline Studio and protects the selected workspace',
     assert.equal((await request({type:'index',path})).status,403)
   }
   assert.equal((await request()).status,200)
+  pause()
   assert.equal((await request({type:'index'})).status,200)
   assert.equal((await (await request({type:'cancel'})).json()).status,'cancelled')
 })
