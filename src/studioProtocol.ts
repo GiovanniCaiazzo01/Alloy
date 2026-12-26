@@ -108,6 +108,8 @@ export type AccessibilityReport = {
   others:string[]
   findings:string[]
   reflow:string[]
+  /** Targets under 24 × 24 CSS px that axe accepts for their spacing. */
+  spaced:string[]
   markers:{number:number,x:number,y:number}[]
 }
 
@@ -131,6 +133,8 @@ export type AuditItem = {
   change:'Baseline'|'New'|'Existing'
   coverage:'Checked'|'Incomplete'|'Missing'
   component:string
+  /** Absent for best practices and checks without one WCAG level. */
+  level?:'A'|'AA'|'AAA'
   token?:string
   severity:string
   target:string

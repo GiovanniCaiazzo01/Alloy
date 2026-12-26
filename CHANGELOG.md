@@ -10,6 +10,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 - Export a [Tailwind v3 preset](README.md#use-the-tailwind-v3-preset) from Studio or with `alloy build --format tailwind-v3`.
 - Build and check private [macOS Apple Silicon and Windows x64 candidates](DISTRIBUTION.md#check-every-platform) alongside Linux x64, including `npx` and Cargo entry points ([#113](../../issues/113)).
 - Open a project in [Studio without Node.js](README.md#open-a-project-without-nodejs) to browse its CSS tokens, and see the checked-out branch and revision in every view ([#74](../../issues/74)).
+- Filter [Orbit accessibility findings](README.md#check-accessibility-in-orbit) by WCAG level, flag missing focus styles, unnamed dialogs and focus outside a modal dialog, list small targets accepted for their spacing, and measure long RTL text at intermediate widths and in a rotated frame ([#106](../../issues/106)).
 
 ### Changed
 

@@ -264,15 +264,28 @@ names, ID references and states. Preview updates clear the overlay and label the
   **Check dialog Escape** to send Escape and compare focus with that opener.
   Check delayed transitions, nested dialogs and intentional alternate
   destinations manually.
+- Orbit compares each stop with and after focus and flags stops whose own,
+  parent, label or adjacent styles stay the same. Text fields show a cursor
+  and are not flagged. A style change can still be too faint to see. Orbit
+  also flags open dialogs without a name and stops outside a dialog marked
+  `aria-modal`.
 - The local axe-core scan includes target size and focus order semantics.
-  Small targets can meet the spacing rule. Review flagged targets for
+  Small targets that meet the spacing rule are listed with their size, apart
+  from failing ones. Review flagged targets for
   inline, equivalent control, user-agent and essential presentation
   exceptions. Incomplete checks also require review.
 - Reflow compares current dimensions, a half-size CSS viewport simulating
   200% zoom, and 320 CSS pixels with normal text, doubled text and RTL.
+  Doubled RTL text is also measured at 480 and 900 pixels and with the
+  frame rotated.
   Orbit restores the viewport, modified text nodes and root direction.
   Review clipping and horizontal scrolling with real translations, browser
   zoom and any layouts that require two-dimensional scrolling.
+
+**WCAG 2.2 level** shows findings up to A, AA (the default) or AAA and says
+how many are hidden. Findings without a level, such as best practices, always
+appear. The same filter applies to the listed gesture and motion checks,
+which Orbit cannot run for you.
 
 Confirm focus visibility, logical reading and reverse Tab order, keyboard
 escape paths, meaningful labels and assistive technology behavior by hand.
