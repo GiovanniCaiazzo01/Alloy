@@ -220,8 +220,8 @@ settings, up to 24 frames.
   moves in larger steps. Drag the dotted background to pan, scroll with a
   trackpad or swipe on touch. Use **Align row** to arrange frames by list order.
 - Use the **Frame list** and **Locate** to reach a frame by keyboard. **Save
-  layout** stores frame settings, positions and zoom in this browser for this
-  branch. Previews unmount offscreen. Scenario steps still reach suspended dashboards.
+  layout** stores frame settings, positions, zoom and pan in this browser for
+  this branch. Previews unmount offscreen. Scenario steps still reach suspended dashboards.
 - **Interact** runs scene controls. **Inspect** shows the token behind a
   scene action or heading. **Apply draft** previews one primitive color across
   scenes that use it, including linked roles. **Discard** restores their original
@@ -268,8 +268,24 @@ Restart the server, then select **Reload page** to open the authorized URL
 again. **Stop** closes a session at any time, even while the page is busy.
 Other frames keep their own browser, storage and origin.
 
-**Apply CSS draft** adds a temporary root custom property in that browser.
-Scoped overrides or page security policies can prevent a visible change.
+To compare one change across frames, choose a color under **Project role** and
+select **Preview in local frames**. Studio lists CSS variables from the
+workspace index that resolve to a color, with their alias path and source
+lines. Each visible frame shows the change or explains why it has none:
+
+- the page does not use the variable in this viewport
+- a narrower scope such as `.dark` sets its own value
+- the variable is missing at run time, for example because Tailwind's
+  `@theme inline` or a preprocessor fixed the value at build time. Edit the
+  source, rebuild, then select **Reload page**
+
+**Discard project draft** restores every frame, even while updates are pending.
+Paused frames follow when they return to view, and reloaded pages get the draft
+again. Source files never change.
+
+**Apply CSS draft** changes a single frame. It adds a temporary root
+custom property in that browser. Scoped overrides or page security policies
+can prevent a visible change.
 **Discard CSS draft** removes the override without editing any source file.
 Moving a frame offscreen pauses its scripts and timers. Bring it back to
 continue from the same state. Dedicated workers keep running while paused.
