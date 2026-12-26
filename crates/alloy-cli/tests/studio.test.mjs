@@ -1069,3 +1069,79 @@ test('keyboard source journey traces, previews, verifies and undoes after reopen
   await page.getByText('Undo verified').waitFor()
   assert.equal(read(),css)
 })
+
+test('primary.500 reaches two routes, applies after review and undoes byte-for-byte', {timeout:30000}, async t => {
+  const {url,root,write} = await launch(t)
+  const files = {
+    'theme.css': '/* café */\r\n:root { --primary-500: #123456; --action: var(--primary-500); --quiet: #777777 }\r\n',
+    'package.json': '{"name":"store"}\n',
+    'Button.tsx': "export function Button(){return <button style={{background:'var(--action)'}}>Pay</button>}\n",
+    'app/cart/page.tsx': "import {Button} from '../../Button'\nexport default function Cart(){return <Button/>}\n",
+    'app/pay/page.tsx': "import {Button} from '../../Button'\nexport default function Pay(){return <Button/>}\n",
+    'app/help/page.tsx': "export default function Help(){return <p style={{color:'var(--quiet)'}}>Help</p>}\n",
+  }
+  for (const route of ['cart','pay','help']) mkdirSync(join(root,'app',route),{recursive:true})
+  for (const [file,data] of Object.entries(files)) write(file,data)
+  const assertFiles = expected => {
+    for (const [file,data] of Object.entries(expected))
+      assert.deepEqual(readFileSync(join(root,file)),Buffer.from(data),file)
+  }
+  // The pages load the project's stylesheet, so they show what is on disk.
+  const origin = await listen(t,createServer((req,res) => {
+    res.setHeader('Content-Type','text/html')
+    res.end(`<style>${readFileSync(join(root,'theme.css'),'utf8')}</style>` + (req.url === '/help'
+      ? '<p style="color:var(--quiet)">Help</p>'
+      : '<button style="background:var(--action)">Pay</button>'))
+  }))
+  const page = await studioPage(t)
+  page.setDefaultTimeout(5000)
+  await page.route('https://**', route => route.abort())
+  const site = await page.context().browser().newPage()
+  const render = async route => {
+    await site.goto(origin+route)
+    return (await site.screenshot()).toString('base64')
+  }
+  const paint = async () => {
+    const shots = {}
+    for (const route of ['/cart','/pay','/help']) shots[route] = await render(route)
+    return shots
+  }
+  const before = await paint()
+
+  const trace = JSON.parse(execFileSync(cli,
+    ['analyze',root,'--forward','--primary-500'],{encoding:'utf8'}))
+  assert.deepEqual(trace.consumers.filter(id => id.startsWith('route:')).sort(),['route:/cart','route:/pay'])
+
+  const button = name => page.getByRole('button',{name,exact:true})
+  await page.goto(url.href)
+  await page.getByText(/nodes indexed/).waitFor()
+  await button('Reindex').click()
+  await page.keyboard.press('Control+k')
+  const search = page.getByRole('combobox',{name:/Search commands/})
+  await search.fill('--primary-500')
+  await search.press('Enter')
+  await button('List').click()
+  const list = page.getByRole('main')
+  await list.getByText(/route:\/cart/).first().waitFor()
+  await list.getByText(/route:\/pay/).first().waitFor()
+  assert.doesNotMatch(await list.innerText(),/route:\/help/)
+
+  await button('Edit source').click()
+  await page.getByLabel('--primary-500 in theme.css').fill('#654321')
+  await button('Preview changes').click()
+  await page.getByText('- #123456',{exact:true}).waitFor()
+  await page.getByText('+ #654321',{exact:true}).waitFor()
+  assertFiles(files)
+  await button('Apply reviewed changes').click()
+  await page.getByText('Changes verified').waitFor()
+  assertFiles({...files,'theme.css':files['theme.css'].replace('#123456','#654321')})
+  const after = await paint()
+  assert.notEqual(after['/cart'],before['/cart'])
+  assert.notEqual(after['/pay'],before['/pay'])
+  assert.ok(after['/help'] === before['/help'],'the unrelated page changed')
+
+  await button('Undo source changes').click()
+  await page.getByText('Undo verified').waitFor()
+  assertFiles(files)
+  assert.deepEqual(await paint(),before)
+})

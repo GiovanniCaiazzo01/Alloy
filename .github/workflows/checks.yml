@@ -41,6 +41,21 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e
 
+  # One token change from Rust to Studio, installed from scratch without caches.
+  handoff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run check:handoff
+
   cli:
     runs-on: ubuntu-latest
     strategy:

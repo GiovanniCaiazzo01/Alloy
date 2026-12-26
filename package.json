@@ -8,6 +8,7 @@
     "build:library": "tsc -p crates/alloy-wasm && cargo rustc --frozen --release -p alloy-wasm --lib --crate-type cdylib --target wasm32-unknown-unknown",
     "test:library": "npm run build:library && node crates/alloy-wasm/parity.mjs",
     "check": "cargo test --workspace --frozen && npm test",
+    "check:handoff": "npm run test:library && node --test --test-name-pattern=\"trace a changed primitive\" --test-name-pattern=\"primary.500 reaches\" crates/alloy-cli/tests/analyze.test.mjs crates/alloy-cli/tests/studio.test.mjs",
     "check:web": "npm run lint && npm test && npm run build",
     "check:full": "cargo fmt --all -- --check && cargo build --workspace --frozen && cargo clippy --workspace --all-targets --frozen -- -D warnings && cargo test --workspace --frozen && npm run check:web && npm run e2e -- --workers=2 --fully-parallel",
     "dev": "vite",
