@@ -7,10 +7,12 @@ import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from '@playwright/test'
+import { orbit } from '../src/inspect.ts'
 import { cli, launch, listen, studioPage } from './launch.mjs'
 
 test('default launch serves offline Studio and protects the selected workspace', {timeout:15000}, async t => {
-  const {url, request,root} = await launch(t,{explicit:false})
+  const {env,pause} = pausedScan(t)
+  const {url, request,root} = await launch(t,{explicit:false,env})
   assert.match(await (await fetch(url)).text(), /Alloy · Token Studio/)
   assert.equal((await request(null,{authorization:''})).status,401)
   assert.equal((await request(null,{origin:'https://example.invalid'})).status,403)
@@ -19,6 +21,7 @@ test('default launch serves offline Studio and protects the selected workspace',
     assert.equal((await request({type:'index',path})).status,403)
   }
   assert.equal((await request()).status,200)
+  pause()
   assert.equal((await request({type:'index'})).status,200)
   assert.equal((await (await request({type:'cancel'})).json()).status,'cancelled')
 })
@@ -1139,6 +1142,85 @@ test('Orbit distinguishes restored focus from an empty keyboard path', async t =
   assert.deepEqual((await empty('accessibility')).report.stops,[])
 })
 
+test('Orbit reports missing focus styles, names and containment in a faulty dialog', async t => {
+  const run = await localPreview(t,`<style>button { transition:outline-color .2s,box-shadow .2s }
+      .plain:focus { outline:none } .ring:focus { outline:none; box-shadow:0 0 0 3px blue }
+      .wrap:focus-within { background:yellow }</style>
+    <button onclick="document.querySelector('[role=dialog]').hidden=false">Open</button>
+    <div role="dialog" aria-modal="true" hidden>
+      <button class="plain">Silent</button><button class="ring">Ring</button>
+      <span class="wrap"><button class="plain">Wrapped</button></span><input class="plain" aria-label="Name">
+    </div><button>Behind</button>`)
+  await run('click',{x:18,y:16})
+  const {report} = await run('accessibility')
+  const at = name => report.stops.findIndex(stop => stop.startsWith('button · '+name))+1
+  const keyboard = report.impact.filter(row => row.rule === 'Keyboard')
+  const styles = keyboard.filter(row => /ocus style/.test(row.help))
+  assert.deepEqual(styles.map(row => [row.help,row.level,row.status]),
+    [[`Review · No focus style change observed at stop ${at('Silent')}.`,'AA','Manual review']])
+  assert.ok(keyboard.some(row => row.help === `Review · Stop ${at('Behind')} is outside the open modal dialog.` && row.level === 'A'))
+  // axe lists this as a best practice, without a WCAG level.
+  assert.ok(report.impact.some(row => row.rule === 'aria-dialog-name' && !row.level))
+  const native = await localPreview(t,`<button onclick="document.querySelector('dialog').showModal()">Open</button>
+    <dialog><button>Dismiss</button></dialog>`)
+  await native('click',{x:18,y:16})
+  const findings = (await native('accessibility')).report.findings.join('\n')
+  assert.match(findings,/Open dialog has no accessible name/)
+  assert.doesNotMatch(findings,/No focus style change|outside/)
+})
+
+test('Orbit compares spaced targets and measures long RTL text at more sizes', async t => {
+  const run = await localPreview(t,`<style>button { all:unset; width:18px; height:18px; background:gray }
+      p { white-space:nowrap; overflow:hidden; width:max-content; max-width:none }
+      @media (min-width:481px) { #wide { width:60px } }
+      @media (orientation:portrait) and (min-width:600px) { #turned { width:60px } }</style>
+    <main><button aria-label="Spaced" style="margin:30px"></button><br>
+      <button aria-label="First"></button><button aria-label="Second"></button>
+      <p id="wide">إعدادات الحساب</p><p id="turned">تعديل</p></main>`)
+  const before = await run('refresh')
+  const {report} = await run('accessibility')
+  assert.deepEqual(report.spaced,['button[aria-label="Spaced"] · 18 × 18px'])
+  const failing = report.impact.filter(row => row.rule === 'target-size')
+  assert.deepEqual(failing.map(row => row.target),['button[aria-label="First"]','button[aria-label="Second"]'])
+  assert.ok(failing.every(row => row.level === 'AA' && row.help.endsWith('18 × 18px')))
+  const line = start => report.reflow.find(item => item.startsWith(start))
+  assert.doesNotMatch(line('Long RTL text · 480px'),/#wide/)
+  assert.match(line('Long RTL text · 900px'),/#wide “إعدادات الحساب إعدادات الحساب”/)
+  assert.match(line('Rotated long RTL text · 640px'),/#turned “تعديل تعديل”/)
+  assert.doesNotMatch(line('Long RTL text · 900px'),/#turned/)
+  assert.equal((await run('refresh')).image,before.image)
+})
+
+test('Orbit filters findings and manual checks by WCAG level', async t => {
+  const {url} = await launch(t)
+  const target = await listen(t,createServer((req,res) => {
+    res.setHeader('content-type','text/html')
+    res.end(`<!doctype html><html lang="en"><title>Levels</title><main style="background:white">
+      <h1>Levels</h1><p style="color:#aaa">Low</p><p style="color:#767676">Middle</p><img src="data:,"></main>`)
+  }))
+  const page = await studioPage(t)
+  page.setDefaultTimeout(8000)
+  await page.goto(url.href)
+  await page.getByRole('button',{name:'Orbit',exact:true}).click()
+  await page.getByLabel('Frame scene').selectOption('Local page')
+  const frame = page.locator('.orbitFrame').first()
+  await frame.getByLabel('Local page or story URL').fill(target)
+  await frame.getByText('Authorize preview').click()
+  await frame.getByText('Check accessibility',{exact:true}).click()
+  const impact = frame.getByRole('region',{name:'Accessibility impact'})
+  const level = impact.getByLabel('WCAG 2.2 level')
+  await level.waitFor()
+  assert.equal(await level.inputValue(),'AA')
+  const rules = ['image-alt','color-contrast ·','color-contrast-enhanced','Pointer gestures','Dragging movements','Animation from interactions']
+  for (const [value,hidden] of [['A',2],['AA',1],['AAA',0]]) {
+    await level.selectOption(value)
+    const text = await impact.innerText()
+    const wanted = {A:['image-alt','Pointer gestures'],AA:rules.filter(rule => !/enhanced|Animation/.test(rule)),AAA:rules}[value]
+    assert.deepEqual(rules.filter(rule => text.includes(rule)),wanted)
+    assert.equal(text.includes(hidden+' above this level hidden'),hidden > 0)
+  }
+})
+
 async function tracedButton(t) {
   const studio = await launch(t)
   const css = ':root { --ink: #123456; --action: var(--ink); }\nbutton { color: var(--action); }'
@@ -1283,7 +1365,7 @@ test('Orbit verifies a reviewed token draft across components and retains missin
   const draft = await run('draft',{name:'--ink',value:'#111111'})
   assert.match(draft.detail,/--ink.*#aaaaaa.*#111111/)
   const rows = (await run('accessibility')).report.impact
-  assert.deepEqual(rows.filter(row => row.status === 'Verified fixes').map(row => row.component).sort(),['Banner','Receipt'])
+  assert.deepEqual(rows.filter(row => row.status === 'Verified fixes' && row.rule === 'color-contrast').map(row => row.component).sort(),['Banner','Receipt'])
   assert.ok(rows.some(row => row.component === 'Badge' && row.change === 'New' && row.token === '--ink'))
   assert.ok(rows.some(row => row.component === 'Independent' && row.rule === 'color-contrast' && !row.token))
   assert.ok(rows.some(row => row.rule === 'button-name' && row.change === 'Existing' && !row.token))
@@ -1340,6 +1422,47 @@ test('Orbit keeps earlier findings open after navigation', async t => {
   assert.ok(click.draftLost || loaded.draftLost)
   assert.match((click.detail ?? '')+loaded.detail,/without the CSS draft/)
   assert.deepEqual(loaded.rows,[['Suggested changes','Checked'],['Manual review','Missing']])
+})
+
+test('Orbit captures the new page when documents switch during a capture', {timeout:30000}, async t => {
+  const url = new URL(await listen(t,createServer((req,res) => {
+    if (req.url === '/empty') return res.writeHead(204).end()
+    res.setHeader('content-type','text/html')
+    res.end(`<!doctype html><title>Page</title><body style="margin:0;background:${req.url === '/next' ? 'blue':'red'}">
+      <a href="/empty" style="display:block;height:40px"></a>`)
+  })))
+  const {id,image} = (await orbit({action:'open',authorized:true,url:url.href,width:768,theme:'light'},url)).body
+  t.after(() => orbit({action:'close',id}))
+  // Chromium rejects only when the switch lands inside the capture, so force that order.
+  const browser = await chromium.launch()
+  const prototype = Object.getPrototypeOf(await browser.newPage())
+  await browser.close()
+  const {screenshot} = prototype
+  t.after(() => { prototype.screenshot = screenshot })
+  function interrupt(during) {
+    prototype.screenshot = async function() {
+      prototype.screenshot = screenshot
+      await during(this)
+      throw Error('Protocol error (Page.captureScreenshot): Unable to capture screenshot')
+    }
+  }
+  interrupt(async page => {
+    const loaded = page.waitForEvent('domcontentloaded')
+    await page.evaluate(() => { location.href = '/next' })
+    await loaded
+  })
+  const switched = await orbit({action:'refresh',id})
+  assert.equal(switched.code,200)
+  assert.notEqual(switched.body.image,image)
+  assert.equal((await orbit({action:'refresh',id})).body.image,switched.body.image)
+  // A link that loads no page must not leave later captures waiting.
+  const start = Date.now()
+  assert.equal((await orbit({action:'click',id,x:10,y:10})).code,200)
+  assert.equal((await orbit({action:'refresh',id})).code,200)
+  assert.ok(Date.now()-start < 5000)
+  // Without a new page the failure is real and ends the session.
+  interrupt(async () => {})
+  assert.equal((await orbit({action:'refresh',id})).code,502)
 })
 
 test('Orbit previews media preferences and color vision and restores the frame', async t => {
