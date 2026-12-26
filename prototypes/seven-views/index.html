@@ -1,0 +1,183 @@
+<!doctype html>
+<!-- PROTOTYPE for #89. Throwaway: do not import from production code.
+     Question: do three compositions (dotted canvas, branching graph, compact library)
+     carry one primary.500 edit through all seven views? Open this file directly. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Prototype · Seven Studio views</title>
+<style>
+@font-face { font-family: Inter; src: local("Inter Variable"), url("../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2"); font-weight: 100 900 }
+:root { --surface:#fff; --ink:#202126; --line:#e0e1e6; --edge:#7f828e; --soft:#f3f4f6; --muted:#5b5f6a; --canvas:#f6f6f9; --dot:#cfd0d9;
+  --mark:#ffc62b; --on-mark:#221a00; --pick:#fff3cc; --focus:#4040d8; --solid:#23242a; --on-solid:#fff; --ok:#146c48; --bad:#b3261e;
+  --field:#17181d; --field-ink:#f5f6fa; --field-muted:#b4b7c5; --field-line:#5d6070; --speed:140ms; color-scheme:light }
+[data-look=graphite] { --surface:#1c1d23; --ink:#f5f6fa; --line:#393b46; --edge:#8f92a3; --soft:#2b2d36; --muted:#b7bac9; --canvas:#141519; --dot:#3b3d4a;
+  --pick:#473a12; --focus:#a4afff; --solid:#e9eaff; --on-solid:#181920; --ok:#70deb1; --bad:#ffb4ab; --field:#0c0d10; color-scheme:dark }
+[data-look=contrast] { --surface:#000; --ink:#fff; --line:#fff; --edge:#fff; --soft:#000; --muted:#fff; --canvas:#000; --dot:#555;
+  --mark:#ffea53; --on-mark:#000; --pick:#403600; --focus:#0ff; --solid:#fff; --on-solid:#000; --ok:#89ffb9; --bad:#ffb4ab;
+  --field:#000; --field-ink:#fff; --field-muted:#fff; --field-line:#fff; color-scheme:dark }
+[data-motion=reduce] { --speed:0s }
+@media (prefers-reduced-motion:reduce) { [data-motion=system] { --speed:0s } }
+* { box-sizing:border-box; margin:0 }
+body { font:14px/1.45 Inter,system-ui,sans-serif; color:var(--ink); background:var(--soft); min-height:100vh; padding-bottom:84px }
+button,select,input { font:inherit; color:inherit }
+code,.num { font-family:"Geist Mono",ui-monospace,monospace; font-size:.93em; font-variant-numeric:tabular-nums }
+h1 { font-size:20px; line-height:1.25; font-weight:650; letter-spacing:-.01em } h2 { font-size:14px; font-weight:650 }
+p { max-width:62ch } .muted { color:var(--muted) } ul,ol { padding:0; list-style:none }
+:focus-visible { outline:3px solid var(--focus); outline-offset:2px }
+.field :focus-visible { outline-color:#fff } [data-look=contrast] .field :focus-visible { outline-color:var(--focus) }
+.btn { min-height:36px; padding:6px 13px; border:1px solid var(--edge); border-radius:7px; background:var(--surface); cursor:pointer; font-weight:550; transition:transform var(--speed),background-color var(--speed) }
+.btn:active { transform:scale(.97) } [data-motion=reduce] .btn:active { transform:none }
+.btn.main { background:var(--solid); color:var(--on-solid); border-color:var(--solid) } .btn:disabled { opacity:.55; cursor:default }
+@media (hover:hover) { .btn:not(.main):not(:disabled):hover { background:var(--soft) } }
+.row { display:flex; flex-wrap:wrap; gap:8px; align-items:center } .grow { flex:1; min-width:0 } .stack { display:grid; gap:12px; align-content:start; grid-template-columns:minmax(0,1fr) }
+
+#stage { container-type:inline-size; margin:0 auto; background:var(--surface); min-height:calc(100vh - 84px); display:flex; flex-direction:column }
+[data-width=phone] #stage { max-width:390px; border-inline:1px solid var(--edge) }
+header { border-bottom:1px solid var(--line) }
+.top { display:flex; gap:14px; align-items:center; padding:10px 18px; flex-wrap:wrap }
+.logo { display:flex; align-items:center; gap:7px; font-weight:750; font-size:16px } .logo i { width:16px; height:16px; background:var(--mark); clip-path:polygon(50% 0,100% 100%,0 100%) }
+.active { display:flex; align-items:center; gap:8px; padding:5px 11px; border-radius:7px; background:var(--pick); border:1px solid var(--mark) }
+.chip { width:16px; height:16px; border-radius:4px; border:1px solid var(--edge); display:inline-block; flex:none }
+nav { display:flex; gap:2px; padding:0 12px } nav button { border:0; background:none; padding:9px 11px; cursor:pointer; border-bottom:3px solid transparent }
+nav [aria-current] { border-color:var(--mark); font-weight:650 } .pickview { display:none }
+main { flex:1; display:grid } .head { display:flex; flex-wrap:wrap; gap:10px 20px; align-items:end; justify-content:space-between }
+.next { border-top:1px solid var(--line); padding:12px 18px; display:flex; gap:10px 16px; align-items:center; justify-content:space-between; flex-wrap:wrap }
+
+.canvas { background:radial-gradient(var(--dot) 1px,transparent 1.2px) 0 0/18px 18px var(--canvas); padding:22px; display:grid; gap:18px; align-content:start; min-width:0 }
+.split { display:grid; grid-template-columns:minmax(0,1fr) 320px; min-width:0 } [data-width=narrow] .split { grid-template-columns:minmax(0,1fr) 240px }
+.side { border-left:1px solid var(--line); padding:18px; background:var(--surface); display:grid; gap:18px; align-content:start; min-width:0 }
+.frames { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr)); gap:18px; align-items:start }
+figure { min-width:0 } figcaption { display:flex; justify-content:space-between; gap:8px; padding-bottom:7px; font-weight:550; flex-wrap:wrap }
+.frame { border:1px solid var(--edge); border-radius:10px; overflow:hidden } .frame.on { outline:3px solid var(--mark) }
+dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:7px 14px } dd { text-align:right; overflow-wrap:anywhere } dt { color:var(--muted) }
+[data-width=narrow] .side dl { grid-template-columns:1fr; gap:2px } [data-width=narrow] .side dd { text-align:left; padding-bottom:7px }
+label.f { display:grid; gap:5px; font-weight:550 } input[type=text],input[type=search],select { width:100%; min-height:38px; padding:7px 10px; border:1px solid var(--edge); border-radius:7px; background:var(--surface) }
+.toggle { display:inline-flex; border:1px solid var(--edge); border-radius:8px; padding:2px; background:var(--surface); color:var(--ink) }
+.toggle button { border:0; background:none; border-radius:6px; padding:5px 11px; min-height:32px; cursor:pointer } .toggle [aria-pressed=true] { background:var(--pick); font-weight:650; box-shadow:inset 0 0 0 1px var(--mark) }
+
+.prod { background:var(--pb); color:var(--pi); font-size:14px } .prod.light { --pb:#f7f6f2; --ps:#fff; --pi:#1c2622; --pl:#d9d9d0; --pm:#55605a } .prod.dark { --pb:#0f1714; --ps:#18221e; --pi:#eef4f0; --pl:#33413a; --pm:#a9b8b0 }
+.pbar { display:flex; justify-content:space-between; padding:11px 15px; border-bottom:1px solid var(--pl); font-weight:650 } .pbody { padding:15px; display:grid; gap:12px }
+.card { background:var(--ps); border:1px solid var(--pl); border-radius:10px; padding:13px; display:grid; gap:9px; color:var(--pi) } .card h3 { font-size:15px }
+.card .meta { color:var(--pm); display:flex; gap:12px; flex-wrap:wrap } .card svg { width:100%; height:46px; display:block } .card .cta { background:var(--p); color:#fff; border-radius:7px; padding:8px 12px; font-weight:600; text-align:center }
+.card .tag { color:var(--p); font-weight:650 } .card.closed .cta { background:none; color:var(--pm); border:1px solid var(--pl) } .card.compact svg,.card.compact .cta { display:none }
+
+.lib { display:grid; grid-template-columns:270px minmax(0,1fr) 300px; min-width:0 } [data-width=narrow] .lib { grid-template-columns:200px minmax(0,1fr) 240px }
+.list { border-right:1px solid var(--line); padding:14px; display:grid; gap:10px; align-content:start } .list li button { width:100%; display:flex; justify-content:space-between; gap:8px; border:0; background:none; border-radius:6px; padding:7px 9px; text-align:left; cursor:pointer } .list [aria-pressed=true] { background:var(--pick); box-shadow:inset 3px 0 var(--mark); font-weight:650 }
+.variants { padding:18px; display:grid; gap:14px; align-content:start; grid-template-columns:repeat(auto-fill,minmax(min(230px,100%),1fr)) } .variants>* { min-width:0 } .variants .head { grid-column:1/-1 }
+
+.field { background:var(--field); color:var(--field-ink); padding:20px; display:grid; gap:16px; align-content:start; min-width:0 } .field .muted { color:var(--field-muted) }
+.graph { position:relative; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px 7%; align-items:center } .col { display:grid; gap:16px; position:relative } .graph svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none }
+.graph path { fill:none; stroke:var(--field-line); stroke-width:1.5 } .graph path.on { stroke:var(--mark); stroke-width:3; transition:stroke var(--speed) }
+.node { position:relative; width:100%; text-align:left; padding:10px 12px; border:1px solid var(--field-line); border-radius:9px; background:var(--field); color:var(--field-ink); cursor:pointer; overflow-wrap:anywhere } .node small { display:block; color:var(--field-muted) } .node.on { border-color:var(--mark); box-shadow:0 0 0 1px var(--mark) } .node.sel { background:var(--mark); color:var(--on-mark) } .node.sel small { color:inherit } .node.off { border-style:dashed; cursor:default }
+.tree { display:none } .tree li { padding-left:calc(var(--d)*16px) } .tree .node { margin-bottom:8px } .aslist .graph { display:none } .aslist .tree { display:block }
+.evidence li { display:flex; gap:4px 12px; justify-content:space-between; flex-wrap:wrap; border-top:1px solid var(--field-line); padding:8px 0 }
+.page { padding:22px; display:grid; gap:20px; align-content:start; min-width:0 } table { border-collapse:collapse; width:100% } th,td { text-align:left; padding:9px 8px 9px 0; border-bottom:1px solid var(--line); vertical-align:top } th { font-weight:550; color:var(--muted) }
+.pass { color:var(--ok); font-weight:650 } .fail { color:var(--bad); font-weight:650 } .diff { border:1px solid var(--edge); border-radius:8px; overflow:auto } .diff div { padding:5px 12px; white-space:pre } .diff .fail,.diff .pass { font-weight:500; background:var(--soft) }
+.status { padding:9px 13px; border-radius:8px; border:1px solid var(--edge); background:var(--surface); color:var(--ink) }
+
+#proto { position:fixed; inset:auto 0 0; background:#3a1330; color:#fff; padding:9px 14px; display:flex; gap:8px 12px; align-items:center; justify-content:center; flex-wrap:wrap; z-index:5; border-top:2px dashed #ff9ddc } #proto button,#proto select { width:auto; min-height:34px; background:#5b2550; border:1px solid #ff9ddc; border-radius:6px; padding:4px 9px; color:#fff } #proto :focus-visible { outline-color:#fff } #proto label { display:flex; gap:6px; align-items:center }
+@container (max-width:900px) { .lib { grid-template-columns:minmax(0,1fr)!important } .list { border:0; border-bottom:1px solid var(--line) } .lib .side { border:0; border-top:1px solid var(--line) } }
+@container (max-width:760px) { .split { grid-template-columns:minmax(0,1fr)!important } .side { border:0; border-top:1px solid var(--line) } nav { display:none } .pickview { display:block; padding:0 18px 10px } .canvas,.page,.field { padding:16px } .graph { display:none } .tree { display:block } .mapmode { display:none } .next .btn { width:100% } .cards td,.cards th { display:block; border:0; padding:2px 0 } .cards thead { display:none } .cards [data-label]::before { content:attr(data-label) ' '; color:var(--muted) } .side.first { order:-1; border:0; border-bottom:1px solid var(--line) } .cards tr { display:block; border-bottom:1px solid var(--line); padding:9px 0 } }
+@media (max-width:700px) { #proto { padding:7px; gap:6px } #proto .hint,#proto label span { display:none } body { padding-bottom:120px } }
+</style>
+<body><div id="stage"></div><div id="proto" role="region" aria-label="Prototype controls"></div>
+<script>
+const VIEWS = ['Overview','Studio','Components','Graph','Preview','Audit','Changes']
+const BEFORE = '#1f7a4d', SUGGESTED = '#b4441f'
+const START = {view:'Overview',look:'titanium',width:'desktop',motion:'system',theme:'light',route:'/routes',color:BEFORE,stage:'clean',mode:'map',find:'',focus:''}
+let s = {...START, ...Object.fromEntries(new URLSearchParams(location.hash.slice(1)))}
+if (!VIEWS.includes(s.view)) s.view = 'Overview'
+const esc = v => String(v).replace(/[&<>"]/g, c => '&#' + c.charCodeAt() + ';')
+const valid = v => /^#[0-9a-f]{6}$/i.test(v)
+if (!valid(s.color)) s.color = BEFORE
+if (s.color !== BEFORE && s.stage === 'clean') s.stage = 'draft'
+
+const lum = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16)/255).map(c => c<=.04045 ? c/12.92 : ((c+.055)/1.055)**2.4).reduce((n,c,i) => n+c*[.2126,.7152,.0722][i],0)
+const ratio = (a,b) => { const [x,y] = [lum(a),lum(b)].sort((p,q) => q-p); return (x+.05)/(y+.05) }
+const swatch = c => `<span class="chip" style="background:${c}"></span>`
+const toggle = (key,options,label) => `<div class="toggle" role="group" aria-label="${label}">${options.map(([v,t]) => `<button id="${key}-${v.replace('/','')}" data-set="${key}=${v}" aria-pressed="${s[key]===v}">${t}</button>`).join('')}</div>`
+const go = (view,text,main=true,extra='') => `<button class="btn ${main?'main':''}" id="go-${view}${extra.replace(/\W/g,'')}" data-set="view=${view}${extra}">${text}</button>`
+
+const card = (title,km,up,kind='') => `<article class="card ${kind}"><div class="row"><h3 class="grow">${title}</h3><span class="tag">${kind==='closed'?'Closed':kind==='saved'?'Saved':'Open'}</span></div>
+ <svg viewBox="0 0 300 46" preserveAspectRatio="none" aria-hidden="true"><path d="M0 42 L40 33 L78 36 L122 14 L150 20 L190 5 L228 24 L262 19 L300 40" fill="none" stroke="var(--p)" stroke-width="3" vector-effect="non-scaling-stroke"/></svg>
+ <div class="meta"><span class="num">${km} km</span><span class="num">${up} m up</span></div><div class="cta">${kind==='closed'?'See alternatives':'Plan this route'}</div></article>`
+const screen = (route,color,theme) => `<div class="prod ${theme}" style="--p:${color}"><div class="pbar"><span>Alpine</span><span class="num">${route}</span></div><div class="pbody">${
+ route==='/routes' ? card('Three Lakes Loop','12.4','640') + card('North Ridge','18.9','1,310','closed')
+ : route==='/planner' ? '<strong>Saturday</strong>' + card('Three Lakes Loop','12.4','640','saved') + '<span>Start 07:30. Back by 14:10.</span>'
+ : '<strong>Help</strong><span>Call 112 in an emergency. Check the forecast before you leave.</span>'}</div></div>`
+const frame = (route,which,theme=s.theme) => `<figure><figcaption><span>${which==='before'?'Before':'After'} · <span class="num">${route}</span></span><span class="muted">${theme==='dark'?'Dark':'Light'}</span></figcaption><div class="frame ${which==='after'&&s.color!==BEFORE?'on':''}">${screen(route,which==='before'?BEFORE:s.color,theme)}</div></figure>`
+const stageText = () => ({clean:'No changes yet',draft:'Draft, files unchanged',approved:'Approved, files unchanged',applied:'Applied to theme.css (simulated)'})[s.stage]
+
+const editor = () => `<label class="f">primary.500<input type="text" id="hex" class="num" value="${s.color}" spellcheck="false" aria-describedby="hexhelp"></label>
+ <span class="muted" id="hexhelp">Six-digit hex. Press Enter to apply it to the draft.</span>
+ <div class="row"><button class="btn" id="try" data-set="color=${SUGGESTED}">${swatch(SUGGESTED)} Try ${SUGGESTED}</button><button class="btn" id="restore" data-set="color=${BEFORE}" ${s.color===BEFORE?'disabled':''}>Restore</button></div>`
+
+const views = {
+ Overview: () => `<div class="canvas"><div class="head"><div class="stack"><h1>${s.color===BEFORE?'primary.500 colors RouteCard on two routes':'primary.500 changes two routes'}</h1><p>${s.stage==='applied'?'The change is applied. You can still undo it.':'Both routes below use it. <span class="num">/help</span> does not.'}</p></div>${toggle('theme',[['light','Light'],['dark','Dark']],'Product theme')}</div>
+  <div class="frames">${frame('/routes','after')}${frame('/planner','after')}</div></div>`,
+ Studio: () => `<div class="split"><div class="canvas"><div class="row">${toggle('theme',[['light','Light'],['dark','Dark']],'Product theme')}${toggle('route',[['/routes','/routes'],['/planner','/planner']],'Route')}</div><div class="frames">${frame(s.route,'after')}</div></div>
+  <aside class="side first" aria-label="Inspector"><h1>primary.500</h1><div class="stack">${editor()}</div><dl><dt>Before</dt><dd class="num">${BEFORE}</dd><dt>White text on it</dt><dd class="num">${ratio('#ffffff',s.color).toFixed(2)}:1</dd><dt>Roles</dt><dd>action-background, text-accent</dd><dt>Defined in</dt><dd class="num">theme.css:4</dd></dl></aside></div>`,
+ Components: () => { const all = [['RouteCard',2],['Button',0],['ForecastRow',0],['MapPanel',0]], shown = all.filter(([n]) => n.toLowerCase().includes(s.find.toLowerCase()))
+  return `<div class="lib"><div class="list"><label class="f">Search components<input type="search" id="find" value="${esc(s.find)}"></label><ul>${shown.map(([n,c]) => n==='RouteCard' ? `<li><button id="pick" aria-pressed="true" data-set="view=Components"><span>${n}</span><span class="num">${c} routes</span></button></li>` : `<li class="muted" style="padding:7px 9px">${n}</li>`).join('') || '<li class="muted">No component has that name.</li>'}</ul></div>
+  <div class="variants"><div class="head"><h1>RouteCard</h1>${toggle('theme',[['light','Light'],['dark','Dark']],'Product theme')}</div>${[['Standard',''],['Saved','saved'],['Closed','closed'],['Compact','compact']].map(([n,k]) => `<div class="stack"><h2>${n}</h2><div class="prod ${s.theme}" style="--p:${s.color};background:none">${card('Three Lakes Loop','12.4','640',k)}</div></div>`).join('')}</div>
+  <aside class="side" aria-label="Inspector"><h2>Uses primary.500</h2><dl><dt>Button fill</dt><dd class="num">action-background</dd><dt>Status text</dt><dd class="num">text-accent</dd><dt>Profile line</dt><dd class="num">text-accent</dd><dt>Value</dt><dd class="num">${swatch(s.color)} ${s.color}</dd><dt>Source</dt><dd class="num">RouteCard.tsx:12</dd></dl><p class="muted">In Closed, only the status and profile line change. In Compact, only the status changes.</p></aside></div>` },
+ Graph: () => { const N = (id,name,kind,extra='') => `<button class="node on ${extra} ${s.route===name?'sel':''}" id="${id}" ${name[0]==='/'?`data-set="route=${name}" aria-pressed="${s.route===name}"`:`data-set="view=${kind==='Component'?'Components':'Studio'}"`}>${name}<small>${kind}</small></button>`
+  const tree = [[0,'primary.500','Primitive'],[1,'action-background','Role'],[1,'text-accent','Role'],[2,'RouteCard','Component'],[3,'/routes','Route'],[3,'/planner','Route']]
+  return `<div class="split"><div class="field ${s.mode==='list'?'aslist':''}"><div class="head"><h1>Two routes follow primary.500</h1><span class="mapmode">${toggle('mode',[['map','Map'],['list','List']],'Graph layout')}</span></div>
+  <div class="graph" id="graph"><svg aria-hidden="true"></svg><div class="col">${N('n0','primary.500','Primitive')}</div><div class="col">${N('n1','action-background','Role')}${N('n2','text-accent','Role')}</div><div class="col">${N('n3','RouteCard','Component')}</div><div class="col">${N('n4','/routes','Route')}${N('n5','/planner','Route')}<div class="node off">/help<small>Not affected</small></div></div></div>
+  <ol class="tree">${tree.map(([d,n,k],i) => `<li style="--d:${d}">${N('t'+i,n,k)}</li>`).join('')}<li style="--d:0"><div class="node off">/help<small>Not affected</small></div></li></ol>
+  <div><h2>Evidence for <span class="num">${s.route}</span></h2><ul class="evidence"><li><span class="num">theme.css:9</span><span>Role points to primary.500 · Confirmed</span></li><li><span class="num">RouteCard.tsx:12</span><span>Component uses the role · Confirmed</span></li><li><span class="num">app${s.route}/page.tsx:6</span><span>Route renders RouteCard · Inferred</span></li></ul></div></div>
+  <aside class="side" aria-label="Live sample"><h2>RouteCard on <span class="num">${s.route}</span></h2><div class="prod ${s.theme}" style="--p:${s.color};background:none">${card('Three Lakes Loop','12.4','640',s.route==='/planner'?'saved':'')}</div>${go('Preview','Compare '+s.route,false,'&route='+s.route)}</aside></div>` },
+ Preview: () => `<div class="canvas"><div class="head"><h1>Before and after on <span class="num">${s.route}</span></h1><div class="row">${toggle('route',[['/routes','/routes'],['/planner','/planner'],['/help','/help']],'Route')}${toggle('theme',[['light','Light'],['dark','Dark']],'Product theme')}</div></div>
+  ${s.route==='/help'?'<p class="status">This route does not use primary.500, so both frames match.</p>':''}<div class="frames">${frame(s.route,'before')}${frame(s.route,'after')}</div></div>`,
+ Audit: () => { const rows = [['Button text','Both','#ffffff',null],['Status text','Light',null,'#ffffff'],['Status text','Dark',null,'#18221e']].map(([n,t,fg,bg]) => { const r = c => ratio(fg??c,bg??c); return {n,t,a:r(BEFORE),b:r(s.color)} }), ok = v => v>=4.5, bad = rows.filter(r => !ok(r.b))
+  return `<div class="split"><div class="page"><h1>${bad.length?`${bad.length} of 3 text colors ${bad.length===1?'is':'are'} below 4.5:1`:'All three text colors reach 4.5:1'}</h1><table class="cards"><thead><tr><th scope="col">Text in RouteCard</th><th scope="col">Theme</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Result</th></tr></thead><tbody>${rows.map(r => `<tr><td>${r.n}</td><td>${r.t}</td><td class="num" data-label="Before">${r.a.toFixed(2)}:1</td><td class="num" data-label="After">${r.b.toFixed(2)}:1</td><td class="${ok(r.b)?'pass':'fail'}">${ok(r.b)?'Passes':ok(r.a)?'Fails, new':'Fails, already did'}</td></tr>`).join('')}</tbody></table><p class="muted">Ratios are calculated from the draft. A person still has to check focus, reading order and speech.</p></div>
+  <aside class="side" aria-label="Affected component"><h2>Where the text sits</h2>${['light','dark'].map(t => `<div class="prod ${t}" style="--p:${s.color};background:none">${card('Three Lakes Loop','12.4','640')}</div>`).join('')}</aside></div>` },
+ Changes: () => `<div class="split"><div class="page"><h1>${{clean:'Nothing to review',draft:'Review one change',approved:'Ready to apply',applied:'Applied to theme.css'}[s.stage]}</h1>${s.stage==='clean'?'<p>Change primary.500 in Studio to see it here.</p>':`<div class="diff num"><div>theme.css:4</div><div class="fail">- --primary-500: ${BEFORE};</div><div class="pass">+ --primary-500: ${s.color};</div></div>
+  <table><tbody><tr><th scope="row"><span class="num">/routes</span></th><td>Changes</td></tr><tr><th scope="row"><span class="num">/planner</span></th><td>Changes</td></tr><tr><th scope="row"><span class="num">/help</span></th><td>Stays the same</td></tr></tbody></table>`}
+  <div class="row">${s.stage==='draft'?'<button class="btn main" id="approve" data-set="stage=approved">Approve change</button>':''}${s.stage==='approved'?'<button class="btn main" id="apply" data-set="stage=applied">Apply to theme.css</button><button class="btn" id="reopen" data-set="stage=draft">Reopen</button>':''}${s.stage==='applied'?'<button class="btn main" id="undo" data-undo>Undo change</button>':''}${s.stage==='clean'?go('Studio','Open Studio'):''}</div><p class="muted">Simulated. No file on your computer is read or written.</p></div>
+  <aside class="side" aria-label="Before and after"><h2>Before</h2><div class="prod ${s.theme}" style="--p:${BEFORE};background:none">${card('Three Lakes Loop','12.4','640')}</div><h2>After</h2><div class="prod ${s.theme}" style="--p:${s.color};background:none">${card('Three Lakes Loop','12.4','640')}</div></aside></div>`,
+}
+const NEXT = {Overview:['Studio','Change the color'],Studio:['Components','See every variant'],Components:['Graph','Follow it to the routes'],Graph:['Preview','Compare before and after'],Preview:['Audit','Check contrast'],Audit:['Changes','Review the change'],Changes:['Overview','Back to Overview']}
+
+function lines() {
+  const g = document.getElementById('graph'); if (!g || !g.offsetWidth) return
+  const o = g.getBoundingClientRect(), at = id => document.getElementById(id).getBoundingClientRect()
+  g.querySelector('svg').innerHTML = [['n0','n1'],['n0','n2'],['n1','n3'],['n2','n3'],['n3','n4'],['n3','n5']].map(([a,b]) => { const p = at(a), q = at(b), x = p.right-o.left, y = p.top+p.height/2-o.top, X = q.left-o.left, Y = q.top+q.height/2-o.top, m = (x+X)/2
+    const on = !['n4','n5'].includes(b) || document.getElementById(b).classList.contains('sel'); return `<path class="${on?'on':''}" d="M${x} ${y}C${m} ${y} ${m} ${Y} ${X} ${Y}"/>` }).join('')
+}
+function draw(message = '') {
+  const keep = document.activeElement?.id, root = document.documentElement
+  Object.assign(root.dataset,{look:s.look,width:s.width,motion:s.motion})
+  const [to,text] = NEXT[s.view]
+  document.getElementById('stage').innerHTML = `<header><div class="top"><span class="logo"><i></i>Alloy</span><span class="grow">alpine-web / main</span><span class="active"><strong class="num">primary.500</strong>${swatch(BEFORE)}${s.color===BEFORE?'':`<span aria-hidden="true">→</span>${swatch(s.color)}`}</span><span role="status">${message || stageText()}</span></div>
+   <nav aria-label="Views">${VIEWS.map(v => `<button id="nav-${v}" data-set="view=${v}" ${v===s.view?'aria-current="page"':''}>${v}</button>`).join('')}</nav><div class="pickview"><label class="f">View<select id="pickview">${VIEWS.map(v => `<option ${v===s.view?'selected':''}>${v}</option>`).join('')}</select></label></div></header>
+   <main>${views[s.view]()}</main><footer class="next"><span class="muted">Step ${VIEWS.indexOf(s.view)+1} of 7</span>${go(to,text,s.view!=="Changes")}</footer>`
+  const sel = (key,options,label) => `<label><span>${label}</span><select id="p-${key}" data-key="${key}" aria-label="${label}">${options.map(([v,t]) => `<option value="${v}" ${s[key]===v?'selected':''}>${t}</option>`).join('')}</select></label>`
+  document.getElementById('proto').innerHTML = `<strong>Prototype</strong><span class="hint">Simulated data</span>${sel('width',[['desktop','Desktop'],['narrow','Narrow inspector'],['phone','Phone']],'Width')}${sel('look',[['titanium','Titanium'],['graphite','Graphite'],['contrast','High contrast']],'Appearance')}${sel('motion',[['system','System'],['reduce','Reduced']],'Motion')}<button id="reset">Start over</button>`
+  const {focus,...rest} = s
+  history.replaceState(null,'','#' + new URLSearchParams(Object.entries(rest).filter(([k,v]) => v!==START[k])))
+  document.getElementById(focus || keep)?.focus({preventScroll:!focus}); s.focus = ''
+  lines()
+}
+function set(patch, message) {
+  const moved = patch.view && patch.view !== s.view
+  if (patch.color && patch.color !== s.color) patch.stage = patch.color === BEFORE ? 'clean' : 'draft'
+  if (moved && patch.view === 'Studio' && s.route === '/help') patch.route = '/routes'
+  if (moved && patch.view === 'Graph' && s.route === '/help') patch.route = '/routes'
+  Object.assign(s,patch); draw(message)
+  if (moved) { scrollTo(0,0); const h = document.querySelector('main h1') ; h.tabIndex = -1; h.style.outline = 'none'; h.focus({preventScroll:true}) }
+}
+addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return
+  if (b.id === 'reset') return set({...START,look:s.look,width:s.width,motion:s.motion})
+  if ('undo' in b.dataset) return set({color:BEFORE,stage:'clean'},'Undone, primary.500 is ' + BEFORE + ' again')
+  if (b.dataset.set) set(Object.fromEntries(b.dataset.set.split('&').map(p => p.split('=')))) })
+addEventListener('change', e => { const t = e.target
+  if (t.dataset.key) set({[t.dataset.key]:t.value}); else if (t.id === 'pickview') set({view:t.value})
+  else if (t.id === 'hex') valid(t.value.trim()) ? set({color:t.value.trim().toLowerCase()}) : set({}, 'Enter a six-digit hex color, such as ' + SUGGESTED) })
+addEventListener('input', e => { if (e.target.id === 'find') { const at = e.target.selectionStart; s.find = e.target.value; draw(); document.getElementById('find').setSelectionRange(at,at) } })
+addEventListener('hashchange', () => { s = {...START,...Object.fromEntries(new URLSearchParams(location.hash.slice(1)))}; draw() })
+new ResizeObserver(lines).observe(document.getElementById('stage'))
+document.fonts.ready.then(lines); draw()
+</script>
