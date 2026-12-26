@@ -13,6 +13,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 - [Inspect a DTCG file](README.md#editing-and-recovering-a-studio-session) in Studio’s Import dialog or with the library’s `inspect` request. Choose brand, mode and other contexts, compare authored and resolved values, see where each type comes from and find cycles, missing references and type conflicts by line ([#76](../../issues/76)).
 - `verify_css` names the changed file and both revisions when it rejects a stale request, and deletes its optional local history on request ([#108](../../issues/108)).
 - Visual reports list [masked regions](README.md#review-visual-changes), and unstable captures name the elements that differed and open in Changes with both visits ([#101](../../issues/101)).
+- Visual reports name the [browser engine and version](README.md#capture-visual-baselines) and say when it cannot attribute causes. An installed engine with missing Linux libraries now gives the command to install them ([#104](../../issues/104)).
 
 ### Changed
 
