@@ -12,14 +12,18 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 - Open a project in [Studio without Node.js](README.md#open-a-project-without-nodejs) to browse its CSS tokens, and see the checked-out branch and revision in every view ([#74](../../issues/74)).
 
 - `verify_css` names the changed file and both revisions when it rejects a stale request, and deletes its optional local history on request ([#108](../../issues/108)).
+- `verify_css` reports [each check](README.md#verify-and-patch-a-css-fixture) as passed, failed, unavailable or denied, with the revision of every file examined ([#109](../../issues/109)).
 
 ### Changed
 
 - Alloy is now licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at your option. The private npm candidate is named `alloy-studio` instead of `@alloy/studio` ([#112](../../issues/112)).
 - Generated scales have eleven steps, adding 50 and 950, and new scales start with them. Saved scales keep their steps until you generate shades. The `palette` operation now places its end colors at 50 and 950 instead of 100 and 900, so shades other than the anchor differ from 1.0.0. In Rust, `Scale` has new `anchor` and `lock` fields and `generate` returns a `Result`. Set `anchor: 500` and `lock: None` to migrate ([#77](../../issues/77)).
 
+- `verify_css` returns findings in pages of 20 by default. Follow `nextOffset` to read the rest ([#109](../../issues/109)).
+
 ### Fixed
 
+- `verify_css` no longer returns findings from a file that changed while the request ran ([#109](../../issues/109)).
 - Include third-party license texts in the web app, the standalone file and [private candidates](DISTRIBUTION.md#private-candidates) ([#112](../../issues/112)).
 - Cancelling or failing a refresh in Studio [keeps the last complete index](README.md#launch-local-studio) instead of pairing new definitions with the older graph, and saving files during a scan no longer mixes two versions ([#75](../../issues/75)).
 

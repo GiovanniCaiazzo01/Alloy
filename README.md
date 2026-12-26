@@ -1109,8 +1109,30 @@ Playwright Chromium runs axe and checks horizontal overflow at 320 and
 at each width. Any PNG difference stops a requested comparison. Browser
 checks are opt-in per call, so static approval alone makes no visual claim.
 
-Read version 1 `structuredContent` or the identical JSON text. The `checks`
-array identifies completed checks. CSS validation covers Alloy parser
+Read version 1 `structuredContent` or the identical JSON text. `results` gives
+each requested check a `status`.
+
+| Status | Meaning |
+| --- | --- |
+| `passed` | The check ran without findings |
+| `failed` | The check ran and `findings` counts its problems |
+| `unavailable` | The check could not run. See its `reason`, such as `browser-failed` or `baseline-required` |
+| `denied` | The host does not allow Chromium. Static results are still returned |
+
+Browser checks you did not request are absent. A comparison without a baseline
+is `unavailable` and does not stop the request. `checks` lists completed checks,
+and `sources` lists each file examined with its SHA-256 revision. For a proposed
+replacement, the `stylesheet` revision is that of the proposal. Each finding
+names its `check` and source file.
+
+`findings` holds one page. Supply `offset` (default 0) and `limit` (default 20,
+maximum 50), read `total`, then pass `nextOffset` as the next offset until it is
+null. A page holds at most 64 KiB of findings, or a single larger finding. Each
+page repeats the checks, so send the first page's `revision` with later `check`
+calls to get `stale-revision` if the stylesheet changed. A file that changes
+during a request also returns `stale-revision`, without the outdated evidence.
+
+CSS validation covers Alloy parser
 diagnostics and misplaced top-level declarations. It cannot guarantee that
 browsers support every property or value. A null `stop`
 means success. Otherwise inspect `findings` for rule, severity, source or
