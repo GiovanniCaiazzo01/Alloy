@@ -399,7 +399,11 @@ fn build(args: Vec<std::ffi::OsString>) -> Result<(), String> {
         "js" | "ts" | "style-dictionary" => adapt(from, &input)?,
         _ => return Err("unknown input format".into()),
     };
-    let output = compile(&input, format).map_err(|e| format!("{file:?}: {e}"))?;
+    let output = compile(&input, format).map_err(|e| {
+        // Adapters compile generated JSON, so its positions are not positions in the file.
+        let origin = if from == "json" { "" } else { " as JSON" };
+        format!("{file:?}{origin}: {e}")
+    })?;
     for warning in output.warnings {
         eprintln!("warning: {warning}");
     }

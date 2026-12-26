@@ -120,6 +120,26 @@ fn rejects_invalid_inputs_without_partial_output() {
 }
 
 #[test]
+fn errors_end_with_the_byte_range_of_the_declaration() {
+    for (input, expected) in [
+        (
+            r#"{"🎨":{"$type":"number","$value":1},"a":{"$value":"{b}"},"b":{"$value":"{a}"}}"#,
+            "cycle: a -> b -> a at bytes 42..58",
+        ),
+        (
+            r#"{"x":1,"x":2}"#,
+            "duplicate name or generated identifier at bytes 7..10, previously at bytes 1..4",
+        ),
+    ] {
+        let out = build("css", input);
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            format!("alloy build: \"-\": {expected}\n")
+        );
+    }
+}
+
+#[test]
 fn rejects_unknown_output_format_without_input() {
     // The CLI can exit before a piped write, so supply closed stdin.
     let out = Command::new(env!("CARGO_BIN_EXE_alloy"))
