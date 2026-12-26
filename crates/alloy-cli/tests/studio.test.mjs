@@ -1406,7 +1406,9 @@ test('a source selection survives indexing, layouts and a revision conflict', {t
   await search.waitFor()
   await page.keyboard.press('Escape')
   await search.waitFor({state:'detached'})
-  await page.waitForFunction(() => document.activeElement?.textContent.includes('Graph'))
+  // The palette returns focus one frame after it closes.
+  const returned = () => page.waitForFunction(() => document.activeElement?.textContent.includes('Graph'))
+  await returned()
 
   // Open a partial result, and check that its position names the declaration.
   await press('k','KeyN')
@@ -1421,6 +1423,7 @@ test('a source selection survives indexing, layouts and a revision conflict', {t
   assert.equal(css.slice(label.source.column-1).startsWith('--label'),true)
   await selected.getByText('theme.css:1:22',{exact:true}).waitFor()
   const link = selected.getByRole('link',{name:'Open in VS Code'})
+  await returned()
   await link.focus()
   await page.keyboard.press('Enter')
   await selected.getByText(/If nothing opened, install VS Code/).waitFor()
