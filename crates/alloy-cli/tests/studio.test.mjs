@@ -561,6 +561,114 @@ test('Orbit inspects an element inside the authorized session', {timeout:30000},
   assert.match(await evidence.innerText(),/"color": "rgb\(18, 52, 86\)"/)
 })
 
+/** Authorize one local page in each Orbit frame, from left to right. */
+async function localFrames(page, urls) {
+  await page.getByRole('button',{name:'Orbit',exact:true}).click()
+  const frames = page.locator('.orbitFrame')
+  for (const [index,url] of urls.entries()) {
+    if (index >= 2) await page.getByText('Add frame',{exact:true}).click()
+    await page.getByLabel('Frame list').selectOption(String(index))
+    await page.getByLabel('Frame scene').selectOption('Local page')
+    await frames.nth(index).getByLabel('Local page or story URL').fill(url)
+    await frames.nth(index).getByText('Authorize preview').click()
+    await frames.nth(index).getByText('Preview rebuilt').waitFor()
+  }
+  return frames
+}
+
+test('one project role previews in two frames and discards without a late repaint', {timeout:60000}, async t => {
+  const {url,root,write} = await launch(t)
+  const css = ':root { --ink: #123456; --action: var(--ink) }\n.dark { --action: #abcdef }\n'
+  write('theme.css',css)
+  const box = 'div{width:200px;height:80px;'
+  const pages = {
+    '/first': box+'background:var(--action)}',
+    '/second': box+'border:9px solid var(--action)}',
+    '/fixed': box+'background:#123456}',
+    '/scoped': box+'background:var(--action)}',
+  }
+  const origin = await listen(t,createServer((req,res) => {
+    res.setHeader('content-type','text/html')
+    const theme = req.url === '/fixed' ? '' : css
+    res.end(`<style>${theme}${pages[req.url] ?? ''}</style><div class="${req.url === '/scoped' ? 'dark' : ''}"></div>`)
+  }))
+  const page = await studioPage(t)
+  await page.setViewportSize({width:1700,height:1000})
+  await page.goto(url.href)
+  await page.getByText(/nodes indexed/).waitFor()
+  const frames = await localFrames(page,Object.keys(pages).map(path => origin+path))
+  await page.getByText('Align row',{exact:true}).click()
+  await page.getByLabel('Zoom out').click()
+  const canvas = page.getByRole('region',{name:'Orbit canvas'})
+  await canvas.evaluate(el => el.scrollTo(30,20))
+  const view = () => page.evaluate(() => [document.querySelector('.orbitWorld').style.zoom,
+    ...[...document.querySelectorAll('.orbitFrame')].map(el => el.style.left+' '+el.style.top),
+    document.querySelector('.orbitCanvas').scrollLeft,document.querySelector('.orbitCanvas').scrollTop])
+  const arrangement = await view()
+  const images = () => frames.locator('img').evaluateAll(all => all.map(img => img.src))
+  const original = await images()
+  const status = (index,text) => frames.nth(index).getByRole('status').filter({hasText:text}).waitFor()
+
+  await page.getByLabel('Project role',{exact:true}).selectOption('--action')
+  await page.getByText('--action → --ink',{exact:false}).waitFor()
+  await page.getByText(/theme\.css:2 · \.dark/).waitFor()
+  await page.getByLabel('Project role color').fill('#028470')
+  await page.getByText('Preview in local frames').click()
+  for (const index of [0,1]) await status(index,/#123456 → #028470$/)
+  await status(2,/no --action at run time.*rebuild.*Reload page/)
+  await status(3,/No visible change.*1 element keeps its own value/)
+  const changed = await images()
+  assert.deepEqual(changed.map((src,i) => src === original[i]),[false,false,true,true])
+  await page.getByText('Discard project draft').click()
+  for (const index of [0,1,2,3]) await frames.nth(index).getByText('Preview rebuilt').waitFor()
+  assert.deepEqual(await images(),original)
+  assert.deepEqual(await view(),arrangement)
+
+  // Hold every update until the draft has been discarded.
+  const held = []
+  let release
+  const discarded = new Promise(resolve => { release = resolve })
+  await page.route('**/api',async route => {
+    if (!route.request().postData()?.includes('#ff0000')) return route.continue()
+    const response = await route.fetch()
+    held.push('data:image/png;base64,'+(await response.json()).image)
+    await discarded
+    await route.fulfill({response})
+  })
+  await page.evaluate(() => {
+    window.painted = []
+    new MutationObserver(() => window.painted.push(...[...document.querySelectorAll('.orbitFrame img')].map(img => img.src)))
+      .observe(document.querySelector('.orbitWorld'),{subtree:true,childList:true,attributes:true,attributeFilter:['src']})
+  })
+  await page.getByLabel('Project role color').fill('#ff0000')
+  await page.getByText('Preview in local frames').click()
+  while (held.length < 4) await delay(20)
+  await page.getByText('Discard project draft').click()
+  release()
+  for (const index of [0,1,2,3]) await frames.nth(index).getByText('Preview rebuilt').waitFor()
+  const drafted = held.filter(src => !original.includes(src))
+  assert.equal(drafted.length,2)
+  const painted = await page.evaluate(() => window.painted)
+  assert.ok(drafted.every(src => !painted.includes(src)))
+  assert.deepEqual(await images(),original)
+  assert.equal(readFileSync(join(root,'theme.css'),'utf8'),css)
+})
+
+test('a saved Orbit layout restores its pan position', {timeout:20000}, async t => {
+  const {url} = await launch(t)
+  const page = await studioPage(t)
+  await page.goto(url.href)
+  await page.getByRole('button',{name:'Orbit',exact:true}).click()
+  const canvas = page.getByRole('region',{name:'Orbit canvas'})
+  await canvas.evaluate(el => el.scrollTo(120,60))
+  await page.getByText('Save layout').click()
+  await page.getByText('Layout saved').waitFor()
+  await page.goto('about:blank')
+  await page.goto(url.href)
+  await canvas.waitFor()
+  assert.deepEqual(await canvas.evaluate(el => [el.scrollLeft,el.scrollTop]),[120,60])
+})
+
 test('reviewed CSS edits refuse stale revisions, rebase and undo both files byte-for-byte', {timeout:30000}, async t => {
   const {url,root,write} = await launch(t)
   const theme = '/* café */\r\n:root { --ink : /* keep */ blue /* note */ ; }\r\n'
