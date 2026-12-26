@@ -21,6 +21,7 @@ and that browser already installed, use `npm ci --offline --ignore-scripts`.
 | --- | --- | --- |
 | Local `npm run check` | 30 seconds | Frozen Rust workspace tests and Vitest |
 | CLI suites `npm run test:cli` | 5 minutes | Analysis, local Studio and visual checks with matching Chromium and Firefox |
+| Handoff `npm run check:handoff` | 1 minute | The library bridge, a CLI trace to two routes and one Studio journey that edits, applies and undoes `primary.500` |
 | Normal CI | 3 minutes | Parallel Rust, web and CLI jobs in [Studio checks](.github/workflows/checks.yml) |
 | Full `npm run check:full` | 5 minutes | The Rust and web CI jobs locally in sequence, including the production build and Chromium journeys |
 
@@ -38,6 +39,22 @@ One local run with dependencies installed (Node.js 26.15.0, Rust 1.85.0,
 Playwright 1.66.1) took 0.94 seconds for the quick check and 14.84 seconds
 for the full check. All 3 Rust tests, 14 Vitest tests and 12 Chromium cases
 passed, along with formatting, Clippy, lint and both builds.
+
+The handoff check needs the `wasm32-unknown-unknown` target and Chromium. CI
+installs it without npm or browser caches. To repeat that locally, use a fresh
+clone and point `npm_config_cache`, `CARGO_HOME` and
+`PLAYWRIGHT_BROWSERS_PATH` at empty directories before running:
+
+```sh
+npm ci
+npx playwright install chromium
+npm run check:handoff
+```
+
+One such run on Linux x64 (Node.js 26.12.1, Rust 1.98.1) took 14 seconds to
+install packages, 57 to download Chromium and 28 for the check, with no
+failures. Download times depend on the network. The full browser journeys stay
+in `npm run e2e` and are not part of this check.
 
 ## Changelog
 
