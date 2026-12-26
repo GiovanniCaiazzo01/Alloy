@@ -52,7 +52,7 @@ laptop, Chromium already installed): 14 for packages, 10 for MCP, 22 for the
 example shop and 6 for the library bridge.
 
 To reproduce a CI failure locally, run `npm run check:full`. Narrow a failure
-with `cargo test --frozen -p alloy-cli --test help`, `npm test -- -t contrast`
+with `cargo test --locked -p alloy-cli --test help`, `npm test -- -t contrast`
 or `npm run build && npm run e2e -- -g "Alloy JSON"`. Playwright starts its
 own preview at the Pages path. Leave port 4173 free.
 

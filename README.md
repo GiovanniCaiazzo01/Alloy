@@ -87,7 +87,7 @@ dependencies in place for analysis. Ensure Cargo’s install bin directory is on
 ```sh
 npm ci
 npm run portable
-cargo install --frozen --path crates/alloy-cli --features studio --bin alloy-studio
+cargo install --locked --path crates/alloy-cli --features studio --bin alloy-studio
 alloy-studio --help
 ```
 
@@ -100,7 +100,7 @@ embed it in the native launcher.
 ```sh
 npm ci
 npm run build:studio
-cargo run --frozen --features studio --bin alloy-studio -- studio ./project
+cargo run --locked --features studio --bin alloy-studio -- studio ./project
 ```
 
 With this build on PATH, run `alloy-studio` or `alloy-studio studio` in the
@@ -117,11 +117,9 @@ not run Git, hooks or project scripts.
 
 ### Open a project without Node.js
 
-If Node.js 24+ is not on PATH, Studio still opens and indexes CSS custom properties
-and their aliases across every package.
-**Activity** counts the source files in each package that need Node.js for
-component and route analysis. **Edit source** and page inspection also need
-it. After installing Node.js, restart Studio and select **Reindex**.
+If Node.js 24+ is not on PATH, Studio still opens and indexes tokens, components
+and routes across every package. **Edit source** and page inspection need it.
+After installing Node.js, restart Studio.
 
 The server listens on an ephemeral IPv4 loopback port and checks Host and
 browser Origin. The read-only index covers the selected directory. Studio starts indexing on connection. The project selector shows the
@@ -203,8 +201,8 @@ settings, up to 24 frames.
   moves in larger steps. Drag the dotted background to pan, scroll with a
   trackpad or swipe on touch. Use **Align row** to arrange frames by list order.
 - Use the **Frame list** and **Locate** to reach a frame by keyboard. **Save
-  layout** stores frame settings, positions and zoom in this browser for this
-  branch. Previews unmount offscreen. Scenario steps still reach suspended dashboards.
+  layout** stores frame settings, positions, zoom and pan in this browser for
+  this branch. Previews unmount offscreen. Scenario steps still reach suspended dashboards.
 - **Interact** runs scene controls. **Inspect** shows the token behind a
   scene action or heading. **Apply draft** previews one primitive color across
   scenes that use it, including linked roles. **Discard** restores their original
@@ -242,15 +240,39 @@ page or direct story URL per frame. Use different story URLs for component
 states. Chromium uses the selected viewport and preferred color scheme.
 Each session follows the network restrictions below. Clicks can cause side
 effects on the local server. Orbit takes a new screenshot after each click.
-Use **Refresh** for delayed updates. **Inspect** reads text and computed
-colors and font size at the clicked point without activating the element.
+Use **Refresh** for delayed updates. **Inspect** reads the element at the
+clicked point without activating it. The frame shows its DOM, computed styles,
+viewport and [token provenance](#inspect-a-local-page) from the open session.
 
-**Apply CSS draft** adds a temporary root custom property in that browser.
-Scoped overrides or page security policies can prevent a visible change.
+If the local server stops, the frame keeps the last preview and says so.
+Restart the server, then select **Reload page** to open the authorized URL
+again. **Stop** closes a session at any time, even while the page is busy.
+Other frames keep their own browser, storage and origin.
+
+To compare one change across frames, choose a color under **Project role** and
+select **Preview in local frames**. Studio lists CSS variables from the
+workspace index that resolve to a color, with their alias path and source
+lines. Each visible frame shows the change or explains why it has none:
+
+- the page does not use the variable in this viewport
+- a narrower scope such as `.dark` sets its own value
+- the variable is missing at run time, for example because Tailwind's
+  `@theme inline` or a preprocessor fixed the value at build time. Edit the
+  source, rebuild, then select **Reload page**
+
+**Discard project draft** restores every frame, even while updates are pending.
+Paused frames follow when they return to view, and reloaded pages get the draft
+again. Source files never change.
+
+**Apply CSS draft** changes a single frame. It adds a temporary root
+custom property in that browser. Scoped overrides or page security policies
+can prevent a visible change.
 **Discard CSS draft** removes the override without editing any source file.
-Orbit allows six concurrent local sessions. Stop a frame, move it offscreen,
-change its settings or leave Orbit to close it. Idle sessions expire after
-five minutes. URLs and sessions are never saved with the layout.
+Moving a frame offscreen pauses its scripts and timers. Bring it back to
+continue from the same state. Dedicated workers keep running while paused.
+Orbit allows six concurrent local sessions, including paused ones. Stop a
+frame, change its settings or leave Orbit to close it. Idle sessions expire
+after five minutes. URLs and sessions are never saved with the layout.
 
 ### Check accessibility in Orbit
 
@@ -267,15 +289,28 @@ names, ID references and states. Preview updates clear the overlay and label the
   **Check dialog Escape** to send Escape and compare focus with that opener.
   Check delayed transitions, nested dialogs and intentional alternate
   destinations manually.
+- Orbit compares each stop with and after focus and flags stops whose own,
+  parent, label or adjacent styles stay the same. Text fields show a cursor
+  and are not flagged. A style change can still be too faint to see. Orbit
+  also flags open dialogs without a name and stops outside a dialog marked
+  `aria-modal`.
 - The local axe-core scan includes target size and focus order semantics.
-  Small targets can meet the spacing rule. Review flagged targets for
+  Small targets that meet the spacing rule are listed with their size, apart
+  from failing ones. Review flagged targets for
   inline, equivalent control, user-agent and essential presentation
   exceptions. Incomplete checks also require review.
 - Reflow compares current dimensions, a half-size CSS viewport simulating
   200% zoom, and 320 CSS pixels with normal text, doubled text and RTL.
+  Doubled RTL text is also measured at 480 and 900 pixels and with the
+  frame rotated.
   Orbit restores the viewport, modified text nodes and root direction.
   Review clipping and horizontal scrolling with real translations, browser
   zoom and any layouts that require two-dimensional scrolling.
+
+**WCAG 2.2 level** shows findings up to A, AA (the default) or AAA and says
+how many are hidden. Findings without a level, such as best practices, always
+appear. The same filter applies to the listed gesture and motion checks,
+which Orbit cannot run for you.
 
 Confirm focus visibility, logical reading and reverse Tab order, keyboard
 escape paths, meaningful labels and assistive technology behavior by hand.
@@ -326,7 +361,7 @@ works independently of the browser installation.
 
 The authenticated HTTP-only `POST /api` command is
 `{"type":"inspect","authorized":true,"url":"http://localhost:5173/","selector":"button"}`.
-Keep the JSON within 1,024 bytes. Each capture uses a 1280 × 720 viewport,
+Add `"theme":"dark"` to prefer a dark color scheme. Keep the JSON within 1,024 bytes. Each capture uses a 1280 × 720 viewport,
 blocks service workers, WebSockets, redirects and cross-origin resource
 requests, and closes Chromium afterward. Apps requiring those resources may
 render incompletely. Use a final URL with all dependencies on the same origin.
@@ -554,9 +589,17 @@ leaves the baseline, project files and CLI exit status unchanged.
 
 **Audit** checks the theoretical button token pair at 16 CSS px and weight
 400. **Inspect local page** checks a rendered state using the captured
-element’s text fill, size, weight and backgrounds. Inspect each light or
-dark story separately. The check uses computed styles, so verify overlaps,
-pseudo-elements and text drawn by descendants separately.
+element’s text fill, size, weight and backgrounds. Choose a light or dark
+**Preferred color scheme** for pages that follow the system setting, and
+inspect each theme separately.
+
+**Computed background** combines the background colors found in styles.
+**Observed background** is read from the pixels around the visible text while
+that text is hidden. When they disagree, when several colors are painted
+there or when another element covers the text, Studio shows the reason and no
+ratio. `not measured` means no text was visible to sample, so the ratio
+relies on computed styles alone. Check other states, text in form fields and
+colors set by descendants separately.
 
 WCAG 2.2 AA is the default. Choose AAA for stricter thresholds or A for a
 ratio without a minimum. The engine composites 8-bit sRGB layers through
@@ -569,7 +612,9 @@ and samples sRGB shades and tints, then ranks passing hex colors by OKLab
 distance from the original text. The suggestion is the closest sampled
 candidate, with its ratio checked again after export. If neither extreme
 allowed by the locks can pass, Studio reports that the constraints are
-infeasible. Suggestions leave tokens unchanged.
+infeasible and names the channels to unlock, or says that no color at that
+alpha is enough. After exporting a fix, inspect every theme that uses the
+token again. Suggestions leave tokens unchanged.
 
 ## Rust workspace
 
@@ -581,21 +626,22 @@ WebAssembly. The browser runs it without a Rust installation.
   dependency-free `no_std` library keeps browser access and file I/O out of
   the domain code.
 - `crates/alloy-cli` builds the `alloy` binary. It compiles tokens and discovers frontend
-  workspaces.
+  workspaces. It parses JavaScript and TypeScript with [Oxc](THIRD_PARTY_NOTICES.md#rust-crates).
 
-Run these commands from the repository root. Cargo’s `--frozen` flag uses
-the committed lockfile and disables network access.
+Run these commands from the repository root. Cargo’s `--locked` flag uses
+the versions in the committed lockfile. The first build downloads the parser
+crates, and later builds work offline.
 
 ```sh
-cargo build --workspace --frozen
-cargo run --frozen -p alloy-cli -- --help
+cargo build --workspace --locked
+cargo run --locked -p alloy-cli -- --help
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --frozen -- -D warnings
-cargo test --workspace --frozen
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 ```
 
 To verify that the engine has no dependencies, run
-`cargo tree --frozen -p alloy-engine --target all --all-features`.
+`cargo tree --locked -p alloy-engine --target all --all-features`.
 Only the engine itself should appear.
 
 For DTCG 2025.10 token groups and theme contexts, see the
@@ -767,7 +813,7 @@ The command writes one artifact to stdout and diagnostics to stderr. For
 example, try the [composite fixture](crates/alloy-cli/tests/fixtures/composites.json).
 
 ```sh
-cargo run --quiet --frozen -p alloy-cli -- build crates/alloy-cli/tests/fixtures/composites.json --format tailwind
+cargo run --quiet --locked -p alloy-cli -- build crates/alloy-cli/tests/fixtures/composites.json --format tailwind
 ```
 
 - `css` (default) writes custom properties under `:root` and `.type-*` classes.
@@ -910,7 +956,7 @@ grammar. Markup matches are candidates and may include examples in comments.
 
 ### Discover a frontend workspace
 
-From the Alloy checkout, run `cargo run --frozen -p alloy-cli -- discover ./path/to/project`.
+From the Alloy checkout, run `cargo run --locked -p alloy-cli -- discover ./path/to/project`.
 The built binary accepts `alloy discover [DIRECTORY]` and defaults to the current
 directory, which can be the repository root or one package. It does not install dependencies, invoke package managers,
 import project modules or evaluate scripts and configuration files as code.
@@ -955,9 +1001,8 @@ storybook = ["docs/.storybook/main.ts", "docs/**/*.stories.tsx"]
 
 ### Map React style expressions
 
-From the Alloy checkout, install the locked dependencies with `npm ci --ignore-scripts`
-and run `cargo run --frozen -p alloy-cli -- styles ./path/to/project`. This command
-requires Node.js 24+ and the build checkout with its Node dependencies.
+From the Alloy checkout, run `cargo run --locked -p alloy-cli -- styles ./path/to/project`.
+This command does not need Node.js or the checkout after building.
 It defaults to the current directory and uses the same workspace selection and
 ignore rules as discovery. Oxc parses JS (including JSX), JSX, TS and TSX without
 executing the scanned code. A syntax error fails the scan with a file diagnostic.
@@ -982,7 +1027,7 @@ twMerge, transparent rest-argument wrappers and class-variance-authority recipes
 Analysis assumes static object contents. It does not simulate mutations, run
 custom functions or expand dynamic templates.
 
-Run `cargo build --workspace --frozen` followed by
+Run `cargo build --workspace --locked` followed by
 `node --test crates/alloy-cli/tests/styles.test.mjs` to exercise the CLI.
 
 ### Export design conventions for coding tools
@@ -991,7 +1036,7 @@ From the Alloy checkout, preview one destination at a time with the same
 prerequisites as [MCP](#serve-local-design-context-over-mcp).
 
 ```sh
-cargo run --quiet --frozen --bin alloy-studio -- conventions ./project --target agents
+cargo run --quiet --locked --bin alloy-studio -- conventions ./project --target agents
 ```
 
 | Target | File under the project root |
@@ -1018,7 +1063,7 @@ to assess compliance.
 
 ### Serve local design context over MCP
 
-Run `cargo run --quiet --frozen --bin alloy-studio -- mcp ./project` from
+Run `cargo run --quiet --locked --bin alloy-studio -- mcp ./project` from
 the build checkout, or configure a local stdio client to launch the built
 `alloy-studio` binary with arguments `mcp` and the workspace directory.
 The server uses the same static analyzer as the registry (Node.js 24+ and the checkout with installed npm dependencies). It needs no
@@ -1148,8 +1193,30 @@ Playwright Chromium runs axe and checks horizontal overflow at 320 and
 at each width. Any PNG difference stops a requested comparison. Browser
 checks are opt-in per call, so static approval alone makes no visual claim.
 
-Read version 1 `structuredContent` or the identical JSON text. The `checks`
-array identifies completed checks. CSS validation covers Alloy parser
+Read version 1 `structuredContent` or the identical JSON text. `results` gives
+each requested check a `status`.
+
+| Status | Meaning |
+| --- | --- |
+| `passed` | The check ran without findings |
+| `failed` | The check ran and `findings` counts its problems |
+| `unavailable` | The check could not run. See its `reason`, such as `browser-failed` or `baseline-required` |
+| `denied` | The host does not allow Chromium. Static results are still returned |
+
+Browser checks you did not request are absent. A comparison without a baseline
+is `unavailable` and does not stop the request. `checks` lists completed checks,
+and `sources` lists each file examined with its SHA-256 revision. For a proposed
+replacement, the `stylesheet` revision is that of the proposal. Each finding
+names its `check` and source file.
+
+`findings` holds one page. Supply `offset` (default 0) and `limit` (default 20,
+maximum 50), read `total`, then pass `nextOffset` as the next offset until it is
+null. A page holds at most 64 KiB of findings, or a single larger finding. Each
+page repeats the checks, so send the first page's `revision` with later `check`
+calls to get `stale-revision` if the stylesheet changed. A file that changes
+during a request also returns `stale-revision`, without the outdated evidence.
+
+CSS validation covers Alloy parser
 diagnostics and misplaced top-level declarations. It cannot guarantee that
 browsers support every property or value. A null `stop`
 means success. Otherwise inspect `findings` for rule, severity, source or
@@ -1169,8 +1236,9 @@ dependencies and matching Chromium to exercise this workflow.
 
 ### Search the component registry
 
-Use the same checkout and prerequisites as `styles`. Run
-`cargo run --frozen --bin alloy-studio -- analyze . --name Button` or use the
+Component searches and [graph queries](#trace-a-token-change) need no Node.js.
+`--suggest`, `--snapshot`, `--incremental` and `--watch` still do. Run
+`cargo run --locked --bin alloy-studio -- analyze . --name Button` or use the
 built binary. The existing `alloy` binary accepts the same command.
 
 ```sh
@@ -1186,7 +1254,11 @@ file or JSX tag, including aliases. Supply an exact relative `file:line` or
 filters to narrow results. The first line of each text entry gives the
 definition's editor location.
 
-JSON version 1 has `version`, `components` and `incomplete` (paths). Components
+`No matching components` means that every file was read. When some files were
+not, the message says that the search is incomplete.
+
+JSON version 1 has `version`, `components`, `incomplete` (paths) and `reasons`
+(one per path). Components
 sort by name then definition address. Consumer locations sort by file and
 source position. Lines and UTF-16 columns start at one. JS offsets follow
 `styles`. CSS definitions use zero-based half-open UTF-8 byte ranges
@@ -1208,7 +1280,8 @@ scope. A resolved JSX use in a `.story`, `.stories`, `.test`, `.spec` or
 component, means `present`. A filename candidate alone or incomplete analysis
 of that coverage category means `unknown` when no direct match exists.
 Otherwise the result is `missing`. Syntax errors, unsupported story files and
-unresolved component references in coverage files appear in `incomplete`.
+unresolved component references in coverage files appear in `incomplete`. A
+component from an npm package is unresolved because packages are not indexed.
 Indirect wrapper coverage, runtime rendering and test success are outside the
 report. Run `node --test crates/alloy-cli/tests/*.test.mjs` after the frozen build.
 
@@ -1295,7 +1368,8 @@ engine and parser versions, aliases and theme options. Each scan reuses
 unchanged file parses and rebuilds cross-file links in discovery order so
 moves, deletions and new import targets take effect. Corrupt records are
 rebuilt on access. Delete the directory to reset the index. Graph queries
-without either flag stay read-only and bypass the cache.
+without either flag stay read-only and bypass the cache. They also say why a
+file is incomplete, such as `incomplete analysis: unclosed block`.
 
 For DTCG, use a discovered project-relative JSON file and repeat
 `--context axis=choice` and `--bind token.path=--property` as needed.
@@ -1306,6 +1380,8 @@ local value pointers, including composite fields. It does not evaluate
 expressions or validate types. CSS scopes remain possible candidates across
 themes because static analysis cannot determine the runtime cascade.
 
+In Rust, `alloy_engine::graph::trace(&edges, start, Direction::Forward)` follows
+`(dependency, consumer)` pairs and returns the reached nodes, paths and cycles.
 Use the same graph for multiple library queries from a root-level ES module.
 
 ```js
@@ -1356,7 +1432,7 @@ Run these commands from the Alloy repository.
 
 ```sh
 npm ci
-cargo build --frozen --bin alloy-studio
+cargo build --locked --bin alloy-studio
 export PATH="$PWD/target/debug:$PATH"
 ```
 
@@ -1455,7 +1531,7 @@ Use consistent discovery scope and configuration across runs.
 
 ### Review design system candidates
 
-Run `cargo run --frozen --bin alloy-studio -- analyze ./project --suggest`.
+Run `cargo run --locked --bin alloy-studio -- analyze ./project --suggest`.
 Add `--json` for the version 1 suggestion report. Both formats go to stdout.
 Analysis does not execute project code, create tokens or edit files.
 

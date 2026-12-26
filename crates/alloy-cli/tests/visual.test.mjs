@@ -269,7 +269,7 @@ test('selective checks match a full run with two uncertain stories and an unrela
   await writeFile(join(dir,'app/layout.tsx'),`export default function Layout({children}) {return <main>{children}</main>}`)
   await writeFile(join(dir,'app/nested/page.tsx'),
     `export default function Nested() {return <div style={{background:'var(--other)'}}/>}`)
-  const graph = JSON.parse(execFileSync('cargo',['run','--quiet','--frozen','--bin','alloy-studio',
+  const graph = JSON.parse(execFileSync('cargo',['run','--quiet','--locked','--bin','alloy-studio',
     '--','analyze',dir,'--graph'],{encoding:'utf8'}))
   const node = story => graph.nodes.find(id => id.startsWith(story+'@') || id === 'route:/'+story)
   assert.ok(graph.incomplete.some(issue => issue.node === node('Dynamic') && issue.reason === 'dynamic style'),

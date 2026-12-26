@@ -20,7 +20,7 @@ For a disposable local workspace, run the [recipe](/recipes/) first, then run
 
 ```sh
 npm run build:studio
-cargo run --frozen --features studio --bin alloy-studio -- studio ./project
+cargo run --locked --features studio --bin alloy-studio -- studio ./project
 ```
 
 Keep the printed loopback URL private. Open it and wait for indexing.

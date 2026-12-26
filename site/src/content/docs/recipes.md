@@ -7,7 +7,7 @@ once in a shell from the checkout root. The command stops if `project` exists.
 
 ```sh
 mkdir project && printf '%s\n' ':root { --base-ink: #123456; --semantic-text: var(--base-ink); }' 'button { color: var(--semantic-text); }' > project/theme.css
-cargo run --quiet --frozen --bin alloy-studio -- analyze ./project --graph
+cargo run --quiet --locked --bin alloy-studio -- analyze ./project --graph
 ```
 
 Search the output for `--base-ink` and `--semantic-text`. Follow the
