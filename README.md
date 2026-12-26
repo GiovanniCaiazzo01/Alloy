@@ -712,7 +712,7 @@ filesystem or network. Project scanning stays in the native CLI.
   a CSS `color()`, `lab()`, `lch()`, `oklab()` or `oklch()` value. `warnings`
   lists steps clipped to sRGB and explains when an end lightness makes steps
   get lighter instead of darker.
-- Compilation accepts `css`, `tailwind` or `json`. Pass original source
+- Compilation accepts `css`, `tailwind`, `tailwind-v3` or `json`. Pass original source
   text to retain error positions. Spans use source index 0 and half-open
   UTF-8 byte offsets. Duplicate declarations include the previous span.
   Token errors identify the declaration when available, and document-wide
@@ -732,6 +732,8 @@ if (!result.ok) {
 
 Run `npm run test:library` with matching Playwright Chromium installed to
 compare valid and invalid requests across native Rust, Node and offline Chromium.
+Compilations also run through the `alloy` binary, which must give the same output,
+warnings, messages and source ranges.
 
 ### Compile tokens
 
@@ -791,6 +793,16 @@ Studio order with numeric shade sorting. DTCG stylesheets use path order
 and join nested names with hyphens. Use ASCII letters, digits, underscores
 and hyphens in CSS token names. Invalid input, collisions, unresolved
 references and unsupported CSS conversions fail with a nonzero exit code.
+
+Errors end with the same half-open UTF-8 byte range as the library’s `span`.
+A duplicate also gives the earlier range.
+
+```text
+alloy build: "tokens.json": cycle: a -> b -> a at bytes 5..21
+```
+
+For JS, TS and Style Dictionary input, the message says `as JSON` and the
+range refers to the converted JSON, not to the original file.
 
 For DTCG, group dimensions under `spacing`, `radii` or `breakpoints` and
 numbers under `opacity` to select those namespaces. The token’s

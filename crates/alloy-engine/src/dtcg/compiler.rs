@@ -26,15 +26,24 @@ pub struct Output {
 type Result<T> = core::result::Result<T, String>;
 
 fn diagnostic(e: crate::Error) -> String {
-    format!("{} at byte {}", e.message, e.span.start)
+    let mut message = located(e.message, e.span);
+    if let Some(crate::Span { start, end, .. }) = e.previous {
+        write!(message, ", previously at bytes {start}..{end}").unwrap();
+    }
+    message
 }
 
+fn located(message: &str, span: crate::Span) -> String {
+    format!("{message} at bytes {}..{}", span.start, span.end)
+}
+
+/// Errors end with the half-open UTF-8 byte range that library requests return as `span`.
 pub fn compile(source: &str, format: Format) -> Result<Output> {
     let root = json::parse(source, 0).map_err(diagnostic)?;
     let mut span = root.span;
     compile_root(root, format, &mut span).map_err(|e| match e {
         CompileError::Source(e) => diagnostic(e),
-        CompileError::Message(m) => m,
+        CompileError::Message(m) => located(&m, span),
     })
 }
 
