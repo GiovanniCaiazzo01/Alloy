@@ -27,6 +27,13 @@ impl Place {
         }
     }
 
+    pub fn start(&self) -> usize {
+        match self {
+            Self::Css(source) => source.start,
+            Self::Inline(location) => location.start,
+        }
+    }
+
     pub fn json(&self) -> String {
         match self {
             Self::Css(source) => source.json(),

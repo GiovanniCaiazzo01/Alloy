@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
-import {mkdirSync,mkdtempSync,readdirSync,readFileSync,rmSync,statSync,writeFileSync} from 'node:fs'
+import {mkdirSync,mkdtempSync,readdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {pathToFileURL} from 'node:url'
 import test from 'node:test'
 
@@ -32,7 +32,7 @@ function fixture(t) {
     send('shutdown',null,99)
     send('exit')
     let output = execFileSync(cli,['lsp'],{input:messages.join(''),timeout:5000})
-    const replies = new Map(), diagnostics = []
+    const replies = new Map(), diagnostics = [], shown = []
     while (output.length) {
       const header = output.indexOf('\r\n\r\n')
       assert.ok(header > 0)
@@ -40,13 +40,14 @@ function fixture(t) {
       const msg = JSON.parse(output.subarray(header+4,header+4+size))
       assert.equal(msg.jsonrpc,'2.0')
       if (msg.method === 'textDocument/publishDiagnostics') diagnostics.push(msg.params)
+      else if (msg.method === 'window/showMessage') shown.push(msg.params)
       else replies.set(msg.id,msg)
       output = output.subarray(header+4+size)
     }
     assert.equal(replies.get(99).result,null)
-    return {replies,diagnostics}
+    return {replies,diagnostics,messages:shown}
   }
-  return {root,send,run,uri,definition,at:{textDocument:{uri},position:pos(21)}}
+  return {root,rootUri,send,run,uri,definition,at:{textDocument:{uri},position:pos(21)}}
 }
 
 test('rename edits only indexed names with open and closed document versions', t => {
@@ -122,15 +123,52 @@ test('rename tracks nested fallbacks across lines without changing comments insi
   assert.deepEqual(edits.map(e => e.range.start),[{line:1,character:1},{line:1,character:12}])
 })
 
-test('incremental graph reuses the server index and sees only saved content', t => {
-  const {root,run} = fixture(t)
-  run()
-  const directory = root+'/.cache/alloy/'
-  const entries = readdirSync(directory)
-  assert.equal(entries.length,1)
-  const modified = () => statSync(directory+entries[0],{bigint:true}).mtimeNs
-  const initial = modified()
-  const graph = (...flags) => JSON.parse(execFileSync(cli,['analyze',root,'--graph',...flags]))
-  assert.deepEqual(graph('--incremental'),graph())
-  assert.equal(modified(),initial)
+test('an editor refuses an edit made for an older version', t => {
+  const {send,run,at,uri} = fixture(t)
+  send('textDocument/rename',{...at,newName:'--text'},1)
+  const newer = sheet.replace('a{','a {')
+  send('textDocument/didChange',{textDocument:{uri,version:5},contentChanges:[{text:newer}]})
+  send('textDocument/rename',{...at,position:pos(22),newName:'--text'},2)
+  const {replies} = run()
+  // Like an editor: apply an edit only to the version it names.
+  const open = {version:5,text:newer}
+  const apply = id => {
+    const {textDocument,edits:[{range:{start,end},newText}]} =
+      replies.get(id).result.documentChanges.find(c => c.textDocument.uri === uri)
+    if (textDocument.version !== open.version) return 'refused'
+    return open.text.slice(0,start.character)+newText+open.text.slice(end.character)
+  }
+  assert.equal(apply(1),'refused')
+  assert.equal(apply(2),newer.replace('--ink','--text'))
+})
+
+test('unsupported documents say so, and rename names the files it leaves alone', t => {
+  const {root,rootUri,send,run,at} = fixture(t)
+  writeFileSync(root+'/Card.tsx','export const Card = () => <p style={{color:"var(--ink)"}}/>')
+  writeFileSync(root+'/other.scss','.a { color: var(--ink-soft) }')
+  const open = (uri,languageId) => send('textDocument/didOpen',{textDocument:{uri,version:1,text:'a{color:var(--gone)}',languageId}})
+  open(rootUri+'/Card.tsx','typescriptreact')
+  open('file:///elsewhere/x.css','css')
+  send('textDocument/didClose',{textDocument:{uri:rootUri+'/Card.tsx'}})
+  send('textDocument/rename',{...at,newName:'--text'},1)
+  const {replies,diagnostics,messages} = run()
+  const reported = uri => diagnostics.find(d => d.uri === uri).diagnostics
+  const [card,...more] = reported(rootUri+'/Card.tsx')
+  assert.deepEqual([card.code,more],['unsupported',[]])
+  assert.match(card.message,/only \.css files/)
+  assert.match(reported('file:///elsewhere/x.css')[0].message,/outside the files/)
+  assert.equal(replies.get(1).result.documentChanges.length,2)
+  assert.equal(messages.length,1)
+  assert.match(messages[0].message,/also appears in Card\.tsx\.$/)
+})
+
+test('the server and a graph see the same saved tokens, and the server writes nothing', t => {
+  const {root,rootUri,send,run} = fixture(t)
+  writeFileSync(root+'/use.css',sheet)
+  send('textDocument/didClose',{textDocument:{uri:rootUri+'/use.css'}})
+  send('textDocument/completion',{textDocument:{uri:rootUri+'/use.css'},position:pos(21)},1)
+  const names = run().replies.get(1).result.map(item => item.label)
+  const graph = JSON.parse(execFileSync(cli,['analyze',root,'--graph']))
+  assert.deepEqual(names,graph.nodes.filter(node => node.startsWith('--')).sort())
+  assert.deepEqual(readdirSync(root).sort(),['theme.css','use.css'])
 })

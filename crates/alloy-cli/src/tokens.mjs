@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto'
-import { uncached } from './incremental.mjs'
 import { stylesheetIndex } from './scss.mjs'
 import { execFileSync } from 'node:child_process'
 import { readWorkspaceFile } from './workspace-file.mjs'
@@ -9,12 +8,12 @@ import { classes } from './classes.mjs'
 import { inline } from './inline.mjs'
 import { addChoice } from './coverage.mjs'
 
-export function tokenIndex(root, executable, packages, files, skipped, styles, memo = uncached) {
-  const css = cssIndex(executable,packages,file => readWorkspaceFile(root,file),styles,memo)
-  return {...css,uses:new WeakMap(), rules:stylesheetIndex(root,packages,files,skipped,memo)}
+export function tokenIndex(root, executable, packages, files, skipped, styles) {
+  const css = cssIndex(executable,packages,file => readWorkspaceFile(root,file),styles)
+  return {...css,uses:new WeakMap(), rules:stylesheetIndex(root,packages,files,skipped)}
 }
 
-export function cssIndex(executable, packages, read, styles, memo = uncached) {
+export function cssIndex(executable, packages, read, styles) {
   const studioScan = process.env.ALLOY_STUDIO_SCAN === '1'
   const bindings = [], incomplete = [], references = []
   const definitions = new Map()
@@ -24,7 +23,7 @@ export function cssIndex(executable, packages, read, styles, memo = uncached) {
     if (matches !== selectors) cssModules.set(file,matches)
     const input = read(file)
     const revision = studioScan && createHash('sha256').update(input).digest('hex')
-    const rows = memo(file,input,() => execFileSync(executable, [styles || studioScan ? '__styles' : '__css'], {input, encoding:'utf8', maxBuffer:64*1024*1024}))
+    const rows = execFileSync(executable, [styles || studioScan ? '__styles' : '__css'], {input, encoding:'utf8', maxBuffer:64*1024*1024})
     const local = []
     let lastStyleRange
     let cursor = 0

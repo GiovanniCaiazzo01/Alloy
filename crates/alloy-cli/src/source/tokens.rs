@@ -32,6 +32,7 @@ pub struct Mention {
     /// The innermost selector.
     pub context: String,
     pub source: Source,
+    pub name_start: usize,
     pub fallback: bool,
 }
 
@@ -80,7 +81,8 @@ fn normal(text: &str) -> String {
 }
 
 impl Tokens {
-    fn sheet(&mut self, file: &str, css: &str, editor: bool) {
+    /// Add one stylesheet.
+    pub fn sheet(&mut self, file: &str, css: &str, editor: bool) {
         let mut index = Index::default();
         index.add("input.css", css);
         let local = file.ends_with(".module.css");
@@ -138,6 +140,7 @@ impl Tokens {
                 name: reference.name.into(),
                 context: normal(selector),
                 source: source(reference.span),
+                name_start: reference.name.as_ptr() as usize - css.as_ptr() as usize,
                 fallback: reference.fallback.is_some(),
             });
             while self

@@ -1,4 +1,3 @@
-import { parseSheetSource } from './incremental.mjs'
 import { basename, dirname, join } from 'node:path'
 import { readWorkspaceFile } from './workspace-file.mjs'
 
@@ -97,12 +96,11 @@ function indexRules(index, modules, mod) {
   }
 }
 
-export function stylesheetIndex(root, packages, files, skipped, memo) {
+export function stylesheetIndex(root, packages, files, skipped) {
   const modules = new Map()
   for (const file of packages.flatMap(pkg => pkg.styleSources).filter(f => f.endsWith('.scss'))) {
     const source = readWorkspaceFile(root,file,'utf8')
-    modules.set(file,parseSheetSource(memo,file,source,skipped,
-      issues => sheet(file,source,0,source.length,false,true,issues)))
+    modules.set(file,sheet(file,source,0,source.length,false,true,skipped))
   }
   const index = new Map()
   for (const mod of modules.values()) indexRules(index,modules,mod)

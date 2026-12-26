@@ -4,13 +4,13 @@ pub mod graph;
 pub mod index;
 pub mod lint;
 pub mod modules;
-mod positions;
+pub mod positions;
 pub mod registry;
 mod rows;
 mod sass;
 pub mod styles;
 mod template;
-mod tokens;
+pub mod tokens;
 mod tree;
 
 use crate::discover::{discover, Detail};
