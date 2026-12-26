@@ -205,8 +205,8 @@ test('one fixture keeps separate baselines across installed engines', async t =>
     assert.equal((await run('check','passed',{engine})).baseline,saved.baseline)
 
     // A Chromium reference under this engine's name is refused, not compared.
-    const copy = {...card,engine,environment:'copied'}
-    const chrome = await run('record','recorded',{...card,environment:'copied'})
+    const copy = {...card,engine,environment:'copied-'+engine}
+    const chrome = await run('record','recorded',{...card,environment:'copied-'+engine})
     const target = await run('check','missing',copy)
     for (const part of ['.png','.json','.elements.json']) await copyFile(chrome.baseline+part,target.baseline+part)
     assert.equal((await run('check','missing',copy)).reason,'invalid baseline')
