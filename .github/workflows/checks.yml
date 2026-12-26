@@ -13,6 +13,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.85.0
         with:
           components: rustfmt, clippy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      # The MCP tests start Node modules that import locked packages.
+      - run: npm ci
       - run: cargo fmt --all -- --check
       - run: cargo build --workspace --frozen
       - run: cargo clippy --workspace --all-targets --frozen -- -D warnings
@@ -30,6 +36,37 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: node scripts/check-distribution.mjs
       - run: npm run check:web
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e
+
+  cli:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: analysis
+            tests: analyze conventions diff incremental interchange lint lsp styles trace verify revisions
+          - suite: studio
+            tests: studio
+          - suite: visual
+            tests: visual
+    name: cli (${{ matrix.suite }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium firefox
+      # Build first so compilation does not count against test timeouts.
+      - run: cargo build --workspace --frozen
+      - run: |
+          for name in ${{ matrix.tests }}; do files="$files crates/alloy-cli/tests/$name.test.mjs"; done
+          node --test --test-concurrency=2 $files
