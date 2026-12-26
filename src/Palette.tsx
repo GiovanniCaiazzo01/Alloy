@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Search } from "lucide-react";
-import { Modal } from "./Controls";
+import { CopyButton, Modal } from "./Controls";
 import { usePreference, views } from "./preferences";
 import type { Definition } from "./studioProtocol";
 
@@ -18,21 +18,29 @@ function details(item: Definition, tr: Translate) {
     .filter(Boolean).join(" · ");
 }
 
-export function EditorLink({root, source, label}: {root: string; source: Definition["source"]; label: string}) {
+export function EditorLink({root, source, label, opened}: {
+  root: string; source: Definition["source"]; label: string; opened?: () => void
+}) {
   const { file, line, column } = source;
   const path = [root.replaceAll("\\", "/").replace(/\/$/, ""), file].join("/")
     .split("/").map(encodeURIComponent).join("/");
-  return <a className="solid" href={"vscode://file" + (path.startsWith("/") ? "" : "/") + path + ":" + line + ":" + column}>
+  return <a className="solid" onClick={opened} href={"vscode://file" + (path.startsWith("/") ? "" : "/") + path + ":" + line + ":" + column}>
       {label}
     </a>;
 }
 
 export function SourceSelection({ item, root, tr }: { item: Definition; root: string; tr: Translate }) {
+  const [opened, open] = useState(false);
   return <section className="sourceSelection stack" aria-label={tr("Selected source","Origine selezionata")}>
     <h3>{item.name}</h3>
     <code>{address(item)}</code>
     {details(item,tr) && <p>{details(item,tr)}</p>}
-    <EditorLink root={root} source={item.source} label={tr("Open in VS Code","Apri in VS Code")} />
+    <EditorLink root={root} source={item.source} label={tr("Open in VS Code","Apri in VS Code")} opened={() => open(true)} />
+    <CopyButton text={address(item)} label={tr("Copy location","Copia posizione")} />
+    {/* Browsers do not report whether an application handled the link. */}
+    <p role="status">{opened && tr(
+      "If nothing opened, install VS Code and allow this page to open it. You can also copy the location and go to it in another editor.",
+      "Se non si è aperto nulla, installa VS Code e consenti a questa pagina di aprirlo. Puoi anche copiare la posizione e raggiungerla in un altro editor.")}</p>
   </section>;
 }
 
@@ -81,28 +89,42 @@ export function CommandPalette(props: Props) {
 
 function Results({ tokens, registry, activity, navigate, pick, choose, tr, close }: Props & {close: () => void}) {
   const [query, search] = useState("");
-  const [position, move] = useState(0);
+  const [position, setPosition] = useState(0);
+  const [chosen, setChosen] = useState("");
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => input.current?.focus());
-    return () => cancelAnimationFrame(frame);
-  }, []);
+  // The dialog focuses this field as it opens, so no typed key is lost. React's
+  // autoFocus runs too early and does not set the attribute.
+  useLayoutEffect(() => input.current?.setAttribute("autofocus", ""), []);
   const component = tr("Component","Componente");
   const labels = ["Panoramica","Studio","Componenti","Grafo","Anteprima","Verifica","Modifiche"];
+  // Indexing can insert, remove or move definitions. Identify each row without
+  // its position, so that the highlight stays on the same item.
+  const seen = new Map<string, number>();
+  function identify(item: Definition) {
+    const id = JSON.stringify([item.kind, item.name, item.context, item.source.file]);
+    const copy = seen.get(id) ?? 0;
+    seen.set(id, copy + 1);
+    return id + copy;
+  }
   const rows = [
     ...views.map((view,i) => ({
-      name: tr(view,labels[i]), description: tr("Go to","Vai a"), run: () => navigate(view),
+      id: view, name: tr(view,labels[i]), description: tr("Go to","Vai a"), run: () => navigate(view),
     })),
     ...(registry ?? []).map(item => ({
-      name: item.name, description: [item.kind === "token" ? "Token" : component, address(item), details(item,tr)].filter(Boolean).join(" · "),
+      id: identify(item), name: item.name, description: [item.kind === "token" ? "Token" : component, address(item), details(item,tr)].filter(Boolean).join(" · "),
       run: () => choose(item),
     })),
-    { name: tr("Primary button","Pulsante principale"), description: component, run: () => choose(undefined) },
-    ...tokens.map(name => ({ name, description: "Token · Studio", run: () => pick(name) })),
+    { id: "button", name: tr("Primary button","Pulsante principale"), description: component, run: () => choose(undefined) },
+    ...tokens.map(name => ({ id: "studio " + name, name, description: "Token · Studio", run: () => pick(name) })),
   ];
   const term = query.trim().toLowerCase();
   const matches = rows.filter(row => (row.name + " " + row.description).toLowerCase().includes(term));
-  const active = Math.min(position, matches.length - 1);
+  const found = matches.findIndex(row => row.id === chosen);
+  const active = found < 0 ? Math.min(position, matches.length - 1) : found;
+  function move(index: number) {
+    setPosition(index);
+    setChosen(matches[index]?.id ?? "");
+  }
   const start = Math.floor(Math.max(0,active) / 30) * 30;
   useEffect(() => {
     document.getElementById("result-" + active)?.scrollIntoView({block:"nearest"});
@@ -115,7 +137,7 @@ function Results({ tokens, registry, activity, navigate, pick, choose, tr, close
   return <>
     <input ref={input} role="combobox" aria-label={label} placeholder={tr("Find a command or item","Cerca un comando o una voce")} aria-expanded="true"
       aria-controls="results" aria-activedescendant={active >= 0 ? "result-" + active : undefined}
-      value={query} onChange={e => {search(e.target.value); move(0);}}
+      value={query} onChange={e => {search(e.target.value); setPosition(0); setChosen("");}}
       onKeyDown={e => {
         if (active < 0 || e.nativeEvent.isComposing) return;
         if (e.key === "Enter") select(active);
