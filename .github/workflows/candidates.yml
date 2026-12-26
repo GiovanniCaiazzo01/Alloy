@@ -9,8 +9,9 @@ on:
       - scripts/test-candidate.mjs
       - scripts/launch.cjs
       - crates/alloy-cli/Cargo.toml
-      - crates/alloy-cli/src/bin/**
-      - crates/alloy-cli/src/lib.rs
+      # The candidate also contains the analysis scripts and the locked packages.
+      - crates/alloy-cli/src/**
+      - package-lock.json
 permissions:
   contents: read
 jobs:
