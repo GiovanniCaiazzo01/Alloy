@@ -224,10 +224,14 @@ theme**, and try **Loading**, **Empty**, **Error** and **Success** in the
 fixture selector. These states use fixed local data and wait for your next
 action. **Stop recording**, then **Replay** on the included dashboards or,
 with none included, the current dashboard. Replay applies the recorded
-theme to those frames. **Export Playwright** downloads a test for each
+theme to those frames and compares each visible one with the recorded step.
+It ends at the first difference and names the step, the frame and what it
+found. **Stop replay** ends it without running later steps. **Export Playwright** downloads a test for each
 distinct target width in one file. Save it under a unique name in `e2e/`
 and run it with the project's desktop Playwright configuration against a
-clean local preview.
+clean local preview. Each action is a numbered step, so a failure names the
+first one that differs. The test refuses requests to other origins and any
+method other than GET or HEAD, and fails if the page tries one.
 
 Only those named controls can generate steps. Sign-in fields, command text,
 scene action buttons, submissions and local pages are excluded. Recording,
