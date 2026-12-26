@@ -1,0 +1,57 @@
+name: Release candidates
+# Build, install and exercise private candidates. Nothing is uploaded or published.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/candidates.yml
+      - scripts/candidate.py
+      - scripts/test-candidate.mjs
+      - scripts/launch.cjs
+      - crates/alloy-cli/Cargo.toml
+      - crates/alloy-cli/src/bin/**
+      - crates/alloy-cli/src/lib.rs
+permissions:
+  contents: read
+jobs:
+  candidate:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            os: ubuntu-latest
+          - target: darwin-arm64
+            os: macos-latest
+          - target: win32-x64
+            os: windows-latest
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        if: runner.os != 'macOS'
+        with:
+          python-version: '3.13'
+      # Candidates need an interpreter that does not depend on a system framework.
+      - if: runner.os == 'macOS'
+        run: |
+          pipx run uv python install 3.13
+          dirname "$(pipx run uv python find 3.13)" >> "$GITHUB_PATH"
+      - run: npm ci
+      - run: npx playwright install chromium
+      - run: $([ "$RUNNER_OS" = Windows ] && echo python || echo python3) scripts/candidate.py
+      - run: cargo install --frozen --path crates/alloy-cli --features studio --bin alloy-studio --root target/cargo-smoke
+      - run: node --test scripts/test-candidate.mjs
+        env:
+          ALLOY_CARGO_ROOT: target/cargo-smoke

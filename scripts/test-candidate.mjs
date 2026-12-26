@@ -4,7 +4,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { statSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, symlinkSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { join, resolve, sep } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
@@ -17,6 +17,24 @@ const version = JSON.parse(readFileSync('package.json')).version
 const name = 'alloy-studio-' + version + '-' + platform
 const archive = name + '.tar.gz'
 const binary = 'alloy-studio'
+const windows = process.platform === 'win32'
+const executable = binary + (windows ? '.exe' : '')
+const python = windows ? 'python' : 'python3'
+
+// npm, npx and installed launchers are command scripts on Windows.
+function script(command,args,options = {}) {
+  return windows
+    ? execFileSync('"' + command + '"',args.map(arg => '"' + arg + '"'),{...options,encoding:'utf8',shell:true})
+    : execFileSync(command,args,{...options,encoding:'utf8'})
+}
+
+function stop(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  if (windows) spawnSync('taskkill.exe',['/pid',String(child.pid),'/T','/F'])
+  else child.kill()
+}
+
+const remove = dir => rmSync(dir,{recursive:true,force:true,maxRetries:20,retryDelay:200})
 
 function verify(file) {
   const digest = createHash('sha256').update(readFileSync(join(output,file))).digest('hex')
@@ -26,9 +44,9 @@ function verify(file) {
   return digest
 }
 
-async function smoke(t, dir, executable, root, verifyEdit = traceAndUndo) {
-  const command = executable ?? join(dir,'node_modules/.bin',binary)
-  const installed = executable ? (root ?? join(dir,name)) : join(dir,'node_modules/@alloy/studio')
+async function smoke(t, dir, native, root, verifyEdit = traceAndUndo) {
+  const command = native ?? join(dir,'node_modules/.bin',binary + (windows ? '.cmd' : ''))
+  const installed = native ? (root ?? join(dir,name)) : join(dir,'node_modules/@alloy/studio')
   const require = createRequire(join(installed,'runtime/inspect.mjs'))
   for (const dependency of ['oxc-parser','@playwright/test','playwright','playwright-core','axe-core/axe.min.js']) {
     assert.ok(require.resolve(dependency).startsWith(installed + sep),dependency)
@@ -38,13 +56,22 @@ async function smoke(t, dir, executable, root, verifyEdit = traceAndUndo) {
   const theme = join(cwd,'theme.css')
   writeFileSync(theme,readFileSync('examples/studio/theme.css'))
   writeFileSync(join(cwd,'App.jsx'),'export const App = () => <div className="card"/>')
+  // Only the npm launcher may find a tool on PATH, and only Node.js.
   const env = {PATH:cwd}
-  if (!executable) {
-    symlinkSync(process.execPath,join(cwd,'node'))
+  if (windows) Object.assign(env,{SystemRoot:process.env.SystemRoot,ComSpec:process.env.ComSpec})
+  if (!native) {
+    if (windows) env.PATH = dirname(process.execPath)
+    else symlinkSync(process.execPath,join(cwd,'node'))
     env.LD_LIBRARY_PATH = process.env.LD_LIBRARY_PATH
   }
+  await exercise(t,command,cwd,env,theme,verifyEdit,!native)
+}
+
+async function exercise(t, command, cwd, env, theme, verifyEdit, launcher = false) {
   const options = {cwd, env, timeout:10000}
-  const run = (args,input) => execFileSync(command,args,{...options,input,encoding:'utf8'})
+  const run = (args,input) => launcher
+    ? script(command,args,{...options,input})
+    : execFileSync(command,args,{...options,input,encoding:'utf8'})
   assert.equal(run(['--version']).trim(),binary + ' ' + version)
   assert.match(run(['--help']),/Launch local Studio/)
   assert.deepEqual(JSON.parse(run(['styles','.'])).styles[0].variants,['card'])
@@ -56,15 +83,15 @@ async function smoke(t, dir, executable, root, verifyEdit = traceAndUndo) {
     return 'Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body
   }).join('')
   assert.match(run(['lsp'],input),/"renameProvider":true/)
-  const child = spawn(command,['studio','.'],{...options,timeout:0,stdio:['ignore','pipe','inherit']})
+  const shell = launcher && windows
+  const child = spawn(shell ? '"' + command + '"' : command,['studio','.'],
+    {...options,shell,timeout:0,stdio:['ignore','pipe','inherit']})
   const closed = once(child,'close')
   try {
     const url = await checkStudio(t,child)
     if (verifyEdit) await verifyEdit(url,theme)
   } finally {
-    if (child.exitCode === null && child.signalCode === null) {
-      child.kill()
-    }
+    stop(child)
     await closed
   }
 }
@@ -96,7 +123,7 @@ if (process.env.ALLOY_INSTALLED_ROOT) {
   const installation = resolve(process.env.ALLOY_INSTALLED_ROOT)
   test('installed Studio serves the editor and indexes as a regular user', {timeout:45000}, async t => {
     const dir = mkdtempSync('/tmp/alloy-installed-')
-    t.after(() => rmSync(dir,{recursive:true,force:true}))
+    t.after(() => remove(dir))
     // The package-manager image has no browser. The archive and npm tests
     // above the packaging layer always run the full Chromium edit journey.
     await smoke(t,dir,join(installation,binary),installation,null)
@@ -149,7 +176,7 @@ async function traceAndUndo(url,theme) {
 
 test('release tags must match the package and checkout even in rehearsal', t => {
   const cwd = mkdtempSync(resolve('target/tag-'))
-  t.after(() => rmSync(cwd,{recursive:true,force:true}))
+  t.after(() => remove(cwd))
   const git = (...args) => execFileSync('git', ['-c','user.name=Test','-c','user.email=test@example.invalid',...args],{cwd})
   git('init','-q')
   git('commit','--allow-empty','-m','first')
@@ -168,8 +195,8 @@ test('release tags must match the package and checkout even in rehearsal', t => 
 
 test('builder rejects a mismatched Node runtime before packaging', t => {
   const cwd = mkdtempSync(resolve('target/unsupported-'))
-  t.after(() => rmSync(cwd,{recursive:true,force:true}))
-  const result = spawnSync('python3',[resolve('scripts/candidate.py')],{
+  t.after(() => remove(cwd))
+  const result = spawnSync(python,[resolve('scripts/candidate.py')],{
     cwd, encoding:'utf8',
     env:{...process.env, NODE_OPTIONS:`--import=data:text/javascript,Object.defineProperty(process,'arch',{value:'${process.arch === 'arm64' ? 'x64' : 'arm64'}'})`},
   })
@@ -177,29 +204,29 @@ test('builder rejects a mismatched Node runtime before packaging', t => {
   assert.match(result.stderr,/require matching native host and Node.js/)
 })
 
-test('verified native archive serves Studio and indexes offline without PATH tools',{timeout:30000}, async t => {
+test('verified native archive serves Studio and indexes offline without PATH tools',{timeout:90000}, async t => {
   verify(archive)
   const dir = mkdtempSync(resolve('target/native-'))
-  t.after(() => rmSync(dir,{recursive:true,force:true}))
+  t.after(() => remove(dir))
   execFileSync('tar',['-xzpf',join(output,archive),'-C',dir])
-  for (const tool of [binary,'runtime/bin/node','runtime/bin/python3']) {
+  for (const tool of windows ? [] : [binary,'runtime/bin/node','runtime/bin/python3']) {
     const mode = statSync(join(dir,name,tool)).mode & 0o777
     assert.equal(mode,0o755,tool + ' must run for non-owner users after installation')
   }
-  await smoke(t,dir,join(dir,name,binary))
+  await smoke(t,dir,join(dir,name,executable))
 })
 
-test('private npm dry run and offline installation include a working launcher',{timeout:90000}, async t => {
+test('private npm dry run, npx and offline installation include a working launcher',{timeout:240000}, async t => {
   const pkg = name + '.tgz'
   verify(pkg)
-  const npm = (cwd,...args) => execFileSync('npm',
+  const npm = (cwd,...args) => script('npm',
     [...args,'--offline','--ignore-scripts','--no-audit','--no-fund'],
-    {cwd,encoding:'utf8',maxBuffer:4000000})
+    {cwd,maxBuffer:4000000})
   const [report] = JSON.parse(npm(join(output,name),'pack','--dry-run','--json'))
   assert.equal(report.name,'@alloy/studio')
   assert.equal(report.version,version)
   const files = report.files.map(file => file.path)
-  for (const required of ['launch.cjs',binary,'runtime/analyze.mjs','runtime/inspect.mjs',
+  for (const required of ['launch.cjs',executable,'runtime/analyze.mjs','runtime/inspect.mjs',
     'runtime/accessibility.mjs','node_modules/playwright-core/index.mjs','node_modules/axe-core/axe.min.js',
     'THIRD_PARTY_NOTICES.md']) {
     assert.ok(files.includes(required),required)
@@ -207,7 +234,7 @@ test('private npm dry run and offline installation include a working launcher',{
   assert.ok(files.some(path => path.endsWith('.node')))
   assert.ok(!files.some(path => /(^|\/)(\.env|\.npmrc|\.git|target|__pycache__)(\/|$)/.test(path)))
   const dir = mkdtempSync(resolve('target/npm-'))
-  t.after(() => rmSync(dir,{recursive:true,force:true}))
+  t.after(() => remove(dir))
   writeFileSync(join(dir,'package.json'),'{"private":true}')
   npm(dir,'install','--cache=./cache','--no-save','file:../candidates/' + platform + '/' + pkg)
   const installed = join(dir,'node_modules/@alloy/studio')
@@ -218,15 +245,33 @@ test('private npm dry run and offline installation include a working launcher',{
   assert.deepEqual(manifest.os,[process.platform])
   assert.deepEqual(manifest.cpu,[process.arch])
   assert.equal(manifest.bin['alloy-studio'],'launch.cjs')
+  // npx installs the staged tarball by itself, away from the project above.
+  const bare = mkdtempSync(resolve('target/npx-'))
+  t.after(() => remove(bare))
+  assert.equal(script('npx',['--yes','--offline','--cache=./cache','--package=' + join(output,pkg),
+    '--',binary,'--version'],{cwd:bare}).trim(),binary + ' ' + version)
   await smoke(t,dir)
 })
 
+test('Cargo installation serves Studio with Node and Python from PATH',
+  {skip:!process.env.ALLOY_CARGO_ROOT && 'set ALLOY_CARGO_ROOT to a cargo install root',timeout:90000}, async t => {
+    const command = resolve(process.env.ALLOY_CARGO_ROOT,'bin',executable)
+    const cwd = mkdtempSync(resolve('target/cargo-'))
+    t.after(() => remove(cwd))
+    const theme = join(cwd,'theme.css')
+    writeFileSync(theme,readFileSync('examples/studio/theme.css'))
+    writeFileSync(join(cwd,'App.jsx'),'export const App = () => <div className="card"/>')
+    await exercise(t,command,cwd,process.env,theme,traceAndUndo)
+  })
+
 test('candidate matrix selects native parser bindings and npm platforms', () => {
-  const targets = JSON.parse(execFileSync('python3',['scripts/candidate.py','--targets']))
+  const targets = JSON.parse(execFileSync(python,['scripts/candidate.py','--targets']))
   assert.deepEqual(targets,{
     'linux-x64':'@oxc-parser/binding-linux-x64-gnu',
     'linux-arm64':'@oxc-parser/binding-linux-arm64-gnu',
     'darwin-x64':'@oxc-parser/binding-darwin-x64',
+    'darwin-arm64':'@oxc-parser/binding-darwin-arm64',
+    'win32-x64':'@oxc-parser/binding-win32-x64-msvc',
   })
   const {packages} = JSON.parse(readFileSync('package-lock.json'))
   for (const [target,binding] of Object.entries(targets)) {
@@ -236,10 +281,10 @@ test('candidate matrix selects native parser bindings and npm platforms', () => 
 })
 
 function recipes(directory) {
-  execFileSync('python3',['scripts/candidate.py','--recipes',directory],{stdio:'pipe'})
+  execFileSync(python,['scripts/candidate.py','--recipes',directory],{stdio:'pipe'})
 }
 
-test('Homebrew pins the verified GitHub release archive for this host', () => {
+test('Homebrew pins the verified GitHub release archive for this host',{skip:windows}, () => {
   const hash = verify(archive)
   recipes(output)
   const formula = readFileSync(join(output,'alloy-studio.rb'),'utf8')
@@ -252,7 +297,7 @@ test('Homebrew pins the verified GitHub release archive for this host', () => {
 
 test('recipe generation rejects changed release bytes', t => {
   const dir = mkdtempSync(resolve('target/changed-'))
-  t.after(() => rmSync(dir,{recursive:true,force:true}))
+  t.after(() => remove(dir))
   const candidate = join(dir,platform)
   mkdirSync(candidate)
   writeFileSync(join(candidate,'SHA256SUMS'),readFileSync(join(output,'SHA256SUMS')))
@@ -263,7 +308,7 @@ test('recipe generation rejects changed release bytes', t => {
 test('AUR package installs the checksummed release into a clean root',
   {skip:process.platform !== 'linux',timeout:30000}, async t => {
     const dir = mkdtempSync(resolve('target/arch-'))
-    t.after(() => rmSync(dir,{recursive:true,force:true}))
+    t.after(() => remove(dir))
     recipes(output)
     const pkgdir = join(dir,'pkg')
     const srcdir = join(dir,'src')
@@ -282,7 +327,7 @@ test('AUR package installs the checksummed release into a clean root',
 
 test('combined manifests select the target pair and reject duplicate or stale checksums', t => {
   const dir = mkdtempSync(resolve('target/manifest-'))
-  t.after(() => rmSync(dir,{recursive:true,force:true}))
+  t.after(() => remove(dir))
   const digest = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
   const targets = ['linux-arm64','darwin-x64']
   const base = target => 'alloy-studio-' + version + '-' + target

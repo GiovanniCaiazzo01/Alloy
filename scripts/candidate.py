@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import shutil
 import subprocess
@@ -27,6 +28,9 @@ TARGETS = {
     "linux-x64": Target("x86_64", "x86_64-unknown-linux-gnu", "linux-x64-gnu", "linux", "x86_64"),
     "linux-arm64": Target("aarch64", "aarch64-unknown-linux-gnu", "linux-arm64-gnu", "linux", "arm64"),
     "darwin-x64": Target("x86_64", "x86_64-apple-darwin", "darwin-x64", "macos", "x86_64"),
+    "darwin-arm64": Target("arm64", "aarch64-apple-darwin", "darwin-arm64", "macos", "arm64"),
+    # Homebrew and Arch recipes do not apply to Windows.
+    "win32-x64": Target("AMD64", "x86_64-pc-windows-msvc", "win32-x64-msvc", "", ""),
 }
 BINDINGS = {key: "@oxc-parser/binding-" + data.binding for key, data in TARGETS.items()}
 
@@ -36,6 +40,10 @@ def release_files(output):
     return name, output / (name + ".tar.gz"), output / (name + ".tgz")
 
 
+def executable_name(target):
+    return BINARY + (".exe" if target.startswith("win32") else "")
+
+
 def run(*args, **env):
     subprocess.run(args, check=True, env={**os.environ, **env})
 
@@ -43,15 +51,29 @@ def run(*args, **env):
 def bundle_python(runtime):
     lib = runtime / "lib"
     stdlib = Path(sysconfig.get_path("stdlib"))
-    destination = lib / stdlib.name
-    shutil.copytree(stdlib, destination, ignore=shutil.ignore_patterns(
+    ignore = shutil.ignore_patterns(
         "__pycache__", "site-packages", "dist-packages", "test", "tests",
-        "ensurepip", "idlelib", "tkinter", "turtledemo", "config-*", "*.pyc"))
+        "ensurepip", "idlelib", "tkinter", "turtledemo", "config-*", "*.pyc")
+    if sys.platform == "win32":
+        # Windows finds Lib and DLLs beside python.exe.
+        base = Path(sys.base_prefix)
+        shutil.copytree(stdlib, runtime / "Lib", ignore=ignore)
+        shutil.copytree(base / "DLLs", runtime / "DLLs", ignore=shutil.ignore_patterns(
+            "tcl*", "tk*", "_tkinter*", "_test*", "*.pdb", "*.ico"))
+        for file in (base / "python.exe", *base.glob("*.dll")):
+            shutil.copy2(file, runtime)
+        return
+    shutil.copytree(stdlib, lib / stdlib.name, ignore=ignore)
     shutil.copy2(sys.executable, runtime / "bin/python3")
     if sys.platform == "darwin":
-        # Require a standalone static CPython, without a system framework.
-        if sysconfig.get_config_var("PYTHONFRAMEWORK") or sysconfig.get_config_var("Py_ENABLE_SHARED"):
-            sys.exit("Use a standalone static CPython for macOS candidates")
+        # Libraries outside the system must travel with the interpreter.
+        for line in subprocess.check_output(["otool", "-L", sys.executable], text=True).splitlines()[1:]:
+            library = line.split()[0]
+            if library.startswith(("/usr/lib/", "/System/")):
+                continue
+            if not library.startswith("@executable_path/../lib/"):
+                sys.exit(f"Use a standalone CPython for macOS candidates, not one linked to {library}")
+            shutil.copy2(Path(sys.base_prefix) / "lib" / Path(library).name, lib)
         return
     # Use the actual resolved library on multiarch distributions.
     for line in subprocess.check_output(["ldd", sys.executable], text=True).splitlines():
@@ -61,8 +83,9 @@ def bundle_python(runtime):
 
 def bundle_runtime(stage, node, packages):
     runtime = stage / "runtime"
-    (runtime / "bin").mkdir(parents=True)
-    shutil.copy2(node["exe"], runtime / "bin/node")
+    windows = sys.platform == "win32"
+    (runtime if windows else runtime / "bin").mkdir(parents=True)
+    shutil.copy2(node["exe"], runtime / ("node.exe" if windows else "bin/node"))
     bundle_python(runtime)
     for library in node["atomic"]:
         shutil.copy2(library, runtime / "lib/libatomic.so.1")
@@ -92,11 +115,12 @@ def bundle_runtime(stage, node, packages):
 
 def pack_npm(stage, packages, target, package):
     system, arch = target.split("-")
+    binary = executable_name(target)
     manifest = {
         "name": "@alloy/studio", "version": VERSION, "private": True,
         "os": [system], "cpu": [arch], "engines": {"node": ">=24"},
         "bin": {BINARY: "launch.cjs"},
-        "files": ["launch.cjs", BINARY, "runtime", "licenses", "THIRD_PARTY_NOTICES.md"],
+        "files": ["launch.cjs", binary, "runtime", "licenses", "THIRD_PARTY_NOTICES.md"],
         "dependencies": {key: json.loads((stage / "node_modules" / key / "package.json").read_text())["version"]
                          for key in packages},
         "bundleDependencies": packages,
@@ -135,7 +159,7 @@ def main():
     })"""]))
     target = node["target"]
     if (target not in TARGETS or sys.platform != target.split("-")[0]
-            or os.uname().machine != TARGETS[target].machine):
+            or platform.machine() != TARGETS[target].machine):
         sys.exit("Private candidates require matching native host and Node.js (see --targets)")
     triple = TARGETS[target].triple
     if (subprocess.check_output(["rustc", "--print", "host-tuple"], text=True).strip() != triple
@@ -157,13 +181,13 @@ def main():
     if stage.exists():
         shutil.rmtree(stage)
     stage.mkdir(parents=True)
-    shutil.copy2(executable, stage / BINARY)
+    shutil.copy2(executable, stage / executable_name(target))
     bundle_runtime(stage, node, packages)
     with tarfile.open(archive, "w:gz", compresslevel=3) as tar:
         tar.add(stage, arcname=name, filter=installed_permissions)
     pack_npm(stage, packages, target, package)
     (output / "SHA256SUMS").write_text("".join(
-        f"{sha256(file)}  {file.name}\n" for file in (archive, package)))
+        f"{sha256(file)}  {file.name}\n" for file in (archive, package)), newline="\n")
     generate_recipes(output)
 
 
@@ -187,15 +211,17 @@ def generate_recipes(output):
         if sha256(file) != hashes[0]:
             sys.exit(f"Release checksum mismatch for {file.name}")
         verified[file] = hashes[0]
-    platform = TARGETS[target]
+    host = TARGETS[target]
+    if not host.brew_system:
+        return
     homepage = "https://github.com/giovannicaiazzo01/Alloy"
     data = dict(homepage=homepage, version=VERSION, digest=verified[archive],
                 url=f"{homepage}/releases/download/v{VERSION}/{archive.name}",
-                system=platform.brew_system, arch=platform.brew_arch)
+                system=host.brew_system, arch=host.brew_arch)
     recipes = ["alloy-studio.rb"]
     if data["system"] == "linux":
         recipes.append("PKGBUILD")
-        data.update(pkgver=VERSION.replace("-", "_"), machine=platform.machine, name=name)
+        data.update(pkgver=VERSION.replace("-", "_"), machine=host.machine, name=name)
     for recipe in recipes:
         template = Path(__file__).with_name(recipe + ".in")
         (output / recipe).write_text(template.read_text().format(**data))
