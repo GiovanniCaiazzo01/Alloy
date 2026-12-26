@@ -8,7 +8,6 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import sysconfig
 import tarfile
 from typing import NamedTuple
 
@@ -49,39 +48,6 @@ def run(*args, **env):
     subprocess.run(args, check=True, env={**os.environ, **env})
 
 
-def bundle_python(runtime):
-    lib = runtime / "lib"
-    stdlib = Path(sysconfig.get_path("stdlib"))
-    ignore = shutil.ignore_patterns(
-        "__pycache__", "site-packages", "dist-packages", "test", "tests",
-        "ensurepip", "idlelib", "tkinter", "turtledemo", "config-*", "*.pyc")
-    if sys.platform == "win32":
-        # Windows finds Lib and DLLs beside python.exe.
-        base = Path(sys.base_prefix)
-        shutil.copytree(stdlib, runtime / "Lib", ignore=ignore)
-        shutil.copytree(base / "DLLs", runtime / "DLLs", ignore=shutil.ignore_patterns(
-            "tcl*", "tk*", "_tkinter*", "_test*", "*.pdb", "*.ico"))
-        for file in (base / "python.exe", *base.glob("*.dll")):
-            shutil.copy2(file, runtime)
-        return
-    shutil.copytree(stdlib, lib / stdlib.name, ignore=ignore)
-    shutil.copy2(sys.executable, runtime / "bin/python3")
-    if sys.platform == "darwin":
-        # Libraries outside the system must travel with the interpreter.
-        for line in subprocess.check_output(["otool", "-L", sys.executable], text=True).splitlines()[1:]:
-            library = line.split()[0]
-            if library.startswith(("/usr/lib/", "/System/")):
-                continue
-            if not library.startswith("@executable_path/../lib/"):
-                sys.exit(f"Use a standalone CPython for macOS candidates, not one linked to {library}")
-            shutil.copy2(Path(sys.base_prefix) / "lib" / Path(library).name, lib)
-        return
-    # Use the actual resolved library on multiarch distributions.
-    for line in subprocess.check_output(["ldd", sys.executable], text=True).splitlines():
-        if line.strip().startswith("libpython"):
-            shutil.copy2(line.split()[2], lib / line.split()[0])
-
-
 def copy_license(name, destination, *sources):
     source = next((path for path in sources if path.is_file()), None)
     if not source:
@@ -94,8 +60,8 @@ def bundle_runtime(stage, node, packages):
     windows = sys.platform == "win32"
     (runtime if windows else runtime / "bin").mkdir(parents=True)
     shutil.copy2(node["exe"], runtime / ("node.exe" if windows else "bin/node"))
-    bundle_python(runtime)
     for library in node["atomic"]:
+        (runtime / "lib").mkdir(exist_ok=True)
         shutil.copy2(library, runtime / "lib/libatomic.so.1")
     for script in Path("crates/alloy-cli/src").glob("*.mjs"):
         shutil.copy2(script, runtime)
@@ -120,8 +86,6 @@ def bundle_runtime(stage, node, packages):
     shutil.copy2("portable/licenses.txt", licenses / "studio.txt")
     home = Path(node["exe"]).resolve().parent
     copy_license("Node.js", licenses / "node.txt", home / "LICENSE", home.parent / "LICENSE")
-    copy_license("Python", licenses / "python.txt", Path(sysconfig.get_path("stdlib")) / "LICENSE.txt",
-                 Path(sys.base_prefix) / "LICENSE.txt")
     for terms in PROJECT_TERMS:
         shutil.copy2(terms, stage)
 

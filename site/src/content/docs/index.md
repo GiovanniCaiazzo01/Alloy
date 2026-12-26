@@ -9,8 +9,7 @@ Choose Studio to see a change on a button, the CLI to produce CSS, or the
 ## Prepare a checkout
 
 Alloy has no public package yet, so these guides work from a checkout.
-Install Node.js 24+, npm and Rust 1.85+. Repository analysis also needs
-Python 3.11+. Run the examples from the checkout root.
+Install Node.js 24+, npm and Rust 1.85+. Run the examples from the checkout root.
 
 ```sh
 rustup target add wasm32-unknown-unknown

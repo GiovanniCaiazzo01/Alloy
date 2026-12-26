@@ -19,11 +19,13 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 - `verify_css` returns findings in pages of 20 by default. Follow `nextOffset` to read the rest ([#109](../../issues/109)).
 - `alloy build` errors give the [byte range](README.md#compile-tokens) of the declaration, matching the library’s `span`. They ended with `at byte N`, or no position for token errors such as cycles ([#79](../../issues/79)).
 - Alloy is now licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at your option. The private npm candidate is named `alloy-studio` instead of `@alloy/studio` ([#112](../../issues/112)).
+- Repository analysis [no longer needs Python](README.md#discover-a-frontend-workspace), and private candidates no longer include it. Discovery finds the same files as before. In `alloy.toml`, multi-line strings and arrays of tables are now errors ([#80](../../issues/80)).
 - Generated scales have eleven steps, adding 50 and 950, and new scales start with them. Saved scales keep their steps until you generate shades. The `palette` operation now places its end colors at 50 and 950 instead of 100 and 900, so shades other than the anchor differ from 1.0.0. In Rust, `Scale` has new `anchor` and `lock` fields and `generate` returns a `Result`. Set `anchor: 500` and `lock: None` to migrate ([#77](../../issues/77)).
 
 ### Fixed
 
 - `verify_css` no longer returns findings from a file that changed while the request ran ([#109](../../issues/109)).
+- `alloy-studio mcp --http` explains when its [loopback port is unavailable](README.md#optional-streamable-http) instead of printing a stack trace ([#110](../../issues/110)).
 - Include third-party license texts in the web app, the standalone file and [private candidates](DISTRIBUTION.md#private-candidates) ([#112](../../issues/112)).
 - Cancelling or failing a refresh in Studio [keeps the last complete index](README.md#launch-local-studio) instead of pairing new definitions with the older graph, and saving files during a scan no longer mixes two versions ([#75](../../issues/75)).
 - Selected definitions [stay selected](README.md#launch-local-studio) after they move in the file, command palette results keep their highlight during indexing, and Studio explains what to do if VS Code does not open ([#94](../../issues/94)).
