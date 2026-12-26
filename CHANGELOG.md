@@ -13,6 +13,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 - Open a project in [Studio without Node.js](README.md#open-a-project-without-nodejs) to browse its CSS tokens, and see the checked-out branch and revision in every view ([#74](../../issues/74)).
 - [Inspect a DTCG file](README.md#editing-and-recovering-a-studio-session) in Studio’s Import dialog or with the library’s `inspect` request. Choose brand, mode and other contexts, compare authored and resolved values, see where each type comes from and find cycles, missing references and type conflicts by line ([#76](../../issues/76)).
 - `verify_css` names the changed file and both revisions when it rejects a stale request, and deletes its optional local history on request ([#108](../../issues/108)).
+- Preview [one project color role across local Orbit frames](README.md#local-frames), see which frames cannot change without a rebuild, and keep the pan position in saved layouts ([#98](../../issues/98)).
 
 ### Changed
 
@@ -29,8 +30,9 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 
 ### Fixed
 
-- Opening a link in an [Orbit local frame](README.md#local-frames) no longer sometimes ends the preview when the next page loads during the screenshot ([#107](../../issues/107)).
+- **Inspect local page** no longer reports a [contrast ratio](README.md#check-text-contrast) when the pixels behind the text disagree with computed styles, can prefer a dark color scheme, and names the locks that make a correction impossible ([#105](../../issues/105)).
 - `verify_css` no longer returns findings from a file that changed while the request ran ([#109](../../issues/109)).
+- Opening a link in an [Orbit local frame](README.md#local-frames) no longer sometimes ends the preview when the next page loads during the screenshot ([#107](../../issues/107)).
 - [Orbit accessibility comparisons](README.md#compare-accessibility-impact) survive a page load, no longer verify a fix on a different route, leave names and text alternatives for you to decide, and mark simulations as unverified ([#107](../../issues/107)).
 - Source ranges of failed DTCG aliases point to the declaration that closes the cycle, names the missing token or conflicts, not to the first alias that reaches it ([#76](../../issues/76)).
 - `alloy analyze` no longer fails when a page gives a Svelte component a dynamic class ([#82](../../issues/82)).

@@ -10,10 +10,10 @@ import {accessibility, type AuditHistory} from './accessibility.ts'
 
 const viewport = {width:1280,height:720}
 
-export async function inspect(target: URL, selector: string) {
+export async function inspect(target: URL, selector: string, theme: 'light' | 'dark' = 'light') {
   const browser = await chromium.launch()
   try {
-    const page = await isolatedPage(browser,target,viewport)
+    const page = await isolatedPage(browser,target,viewport,theme)
     try {
       const response = await page.goto(target.href,{waitUntil:'domcontentloaded'})
       if (!response?.ok()) throw Error()
@@ -33,7 +33,10 @@ export async function inspect(target: URL, selector: string) {
         if (!useStoryCanvas || !(error instanceof errors.TimeoutError) || await canvas.count()) throw error
         useStoryCanvas = false
       }
-      return {code:200,body:await capture(page,selector,useStoryCanvas)}
+      const evidence = await capture(page,selector,useStoryCanvas)
+      const observedBackground = await observe(page,selector,useStoryCanvas).catch(() => undefined)
+      const body: Inspection = {...evidence,theme,computedBackground:flatten(evidence.backgrounds),observedBackground}
+      return {code:200,body}
     } catch {
       return {code:422,body:{error:'Cannot inspect this element. Check the CSS selector and story, then retry.'}}
     }
@@ -42,7 +45,78 @@ export async function inspect(target: URL, selector: string) {
   }
 }
 
-async function capture(page: Page, selector: string, useStoryCanvas: boolean): Promise<Inspection> {
+function flatten(layers?: string[]) {
+  const colors = layers?.map(css => /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/.exec(css)?.slice(1))
+  if (!colors?.length || !colors.every(c => !!c) || colors.at(-1)![3] !== undefined) return
+  const mixed = colors.reduceRight((under,color) => {
+    const alpha = Number(color[3] ?? 1)
+    return under.map((channel,i) => Number(color[i])*alpha+channel*(1-alpha))
+  },[0,0,0])
+  return '#'+mixed.map(n => Math.round(n).toString(16).padStart(2,'0')).join('')
+}
+
+// Computed styles miss overlapping siblings and pseudo-elements. Hide the text to
+// read the pixels behind it, then paint the element's own background to see
+// whether anything else is drawn between that background and the text.
+async function observe(page: Page, selector: string, useStoryCanvas: boolean) {
+  const probe = [255,0,255]
+  const element = await page.evaluateHandle(({selector,useStoryCanvas}) =>
+    (useStoryCanvas ? document.querySelector('#storybook-root')! : document).querySelector<HTMLElement>(selector)!,
+  {selector,useStoryCanvas})
+  const areas = await element.evaluate(root => {
+    root.scrollIntoView({block:'center',inline:'center',behavior:'instant'})
+    for (const el of [root,...root.querySelectorAll<HTMLElement>('*')]) {
+      for (const [name,value] of [['transition','none'],['color','transparent'],
+        ['-webkit-text-fill-color','transparent'],['-webkit-text-stroke-color','transparent'],['text-shadow','none']])
+        el.style.setProperty(name,value,'important')
+    }
+    const range = document.createRange()
+    const areas = []
+    const text = document.createTreeWalker(root,NodeFilter.SHOW_TEXT)
+    while (text.nextNode()) {
+      if (!text.currentNode.textContent?.trim()) continue
+      range.selectNodeContents(text.currentNode)
+      for (const box of range.getClientRects()) {
+        const x = Math.max(0,Math.ceil(box.left)), y = Math.max(0,Math.ceil(box.top))
+        const width = Math.min(innerWidth,Math.floor(box.right))-x, height = Math.min(innerHeight,Math.floor(box.bottom))-y
+        if (width > 0 && height > 0) areas.push({x,y,width,height})
+      }
+    }
+    return areas
+  })
+  if (!areas.length) return
+  const before = await page.screenshot()
+  await element.evaluate((root,color) => {
+    root.style.setProperty('background','rgb('+color+')','important')
+  },probe.join())
+  const after = await page.screenshot()
+  const context = await page.context().browser()!.newContext()
+  try {
+    const reader = await context.newPage()
+    const [behind,painted] = await reader.evaluate(async ({images,areas}) => Promise.all(images.map(async image => {
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(image),c => c.charCodeAt(0))]))
+      const canvas = new OffscreenCanvas(bitmap.width,bitmap.height).getContext('2d')!
+      canvas.drawImage(bitmap,0,0)
+      let color:number[]|undefined
+      for (const {x,y,width,height} of areas) {
+        const {data} = canvas.getImageData(x,y,width,height)
+        color ??= [...data.slice(0,3)]
+        for (let i=0;i<data.length;i+=4)
+          if (data[i] !== color[0] || data[i+1] !== color[1] || data[i+2] !== color[2]) return
+      }
+      return color
+    })),{images:[before,after].map(b => b.toString('base64')),areas})
+    if (!behind) return 'mixed'
+    if (painted?.join() !== probe.join()) return 'covered'
+    return '#'+behind.map(n => n.toString(16).padStart(2,'0')).join('')
+  } finally {
+    await context.close()
+  }
+}
+
+type Evidence = Omit<Inspection,'theme'|'computedBackground'|'observedBackground'>
+
+async function capture(page: Page, selector: string, useStoryCanvas: boolean): Promise<Evidence> {
   const session = await page.context().newCDPSession(page)
   const sheets = new Map<string,{sourceURL:string,startLine:number}>()
   session.on('CSS.styleSheetAdded',({header}) => sheets.set(header.styleSheetId,header))
@@ -363,6 +437,7 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
   session.busy = true
   session.timer.refresh()
   const {page} = session
+  const shoot = async () => (await screenshot(session)).toString('base64')
   const dialogs = page.locator('dialog[open]:visible, [role=dialog]:visible, [role=alertdialog]:visible')
   try {
     if (request.action === 'suspend') {
@@ -469,17 +544,26 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
         }
         session.token = value ? name : undefined
         if (value) {
+          const original = await shoot()
           const before = await page.evaluate(key => getComputedStyle(document.documentElement).getPropertyValue(key).trim(),name)
           detail = name+' · '+(before || 'unset')+' → '+value
           session.draft = await page.addStyleTag({content:':root { '+name+': '+value+' !important }'})
           if (!await session.draft.evaluate(style => style instanceof HTMLStyleElement && Boolean(style.sheet)))
             throw Error('Page blocked the draft style.')
+          const scoped = await page.evaluate(name => {
+            const read = (el:Element) => getComputedStyle(el).getPropertyValue(name)
+            const root = read(document.documentElement)
+            return Array.from(document.querySelectorAll('body, body *')).filter(el => read(el) !== root).length
+          },name)
+          if (await shoot() === original) detail += before ? ' · No visible change in this viewport.'
+            : ` · This page has no ${name} at run time. Its CSS may hold a value fixed at build time. Edit the source, rebuild, then select Reload page.`
+          if (scoped) detail += ` · ${scoped} ${scoped === 1 ? 'element keeps its' : 'elements keep their'} own value from a narrower scope.`
         }
         break
       }
       default: return failure(400,'Unknown preview action.')
     }
-    const image = (await screenshot(session)).toString('base64')
+    const image = await shoot()
     const {draftLost} = session
     session.draftLost = undefined
     if (draftLost) detail = ['The page loaded again without the CSS draft. Apply it again to keep comparing.',detail].filter(Boolean).join(' ')
