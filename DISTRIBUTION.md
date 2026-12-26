@@ -72,10 +72,10 @@ unverified. The binaries are unsigned, so expect a warning on a downloaded copy.
 | --- | --- | --- | --- |
 | Archive | No | Included | Included |
 | npm or `npx` | No | 24+ on PATH for the launcher | Included |
-| Cargo | 1.85+ to build | 24+ on PATH | 3.11+ on PATH |
+| Cargo | 1.85+ to build | 24+ on PATH, or [CSS tokens only](README.md#open-a-project-without-nodejs) | 3.11+ on PATH |
 
-If Node.js is missing, the npm launcher does not start. Without Node.js or
-Python, a Cargo installation prints its help but cannot open or index a
+If Node.js is missing, the npm launcher does not start. A Cargo installation
+opens Studio without Node.js or Python, but it needs Python to index a
 project. It also needs this checkout and its `node_modules` to stay in place.
 
 ### Clean install evidence for Linux x86_64

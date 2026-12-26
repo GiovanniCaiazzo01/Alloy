@@ -25,13 +25,13 @@ export async function listen(t,server) {
   return 'http://127.0.0.1:'+server.address().port
 }
 
-export async function launch(t, {explicit = true, env = process.env, project} = {}) {
+export async function launch(t, {explicit = true, env = process.env, project, detached} = {}) {
   const root = mkdtempSync(resolve('target/studio-'))
   const write = (file, data) => writeFileSync(join(root,file), data)
   if (project) cpSync(project,root,{recursive:true})
   else write('theme.css', ':root { --ink: blue }')
   const child = spawn(cli, explicit ? ['studio',root] : [], {
-    env, cwd: explicit ? process.cwd() : root, stdio: ['ignore','pipe','inherit'],
+    env, cwd: explicit ? process.cwd() : root, detached, stdio: ['ignore','pipe','inherit'],
   })
   t.after(() => {
     child.kill()
@@ -46,5 +46,5 @@ export async function launch(t, {explicit = true, env = process.env, project} = 
   const request = (body, extra = {}) => fetch(url.origin+'/api', {
     headers:{...headers,...extra}, method:body ? 'POST':'GET', body:body ? JSON.stringify(body) : undefined,
   })
-  return {url,token,request,root,write}
+  return {url,token,request,root,write,child}
 }
