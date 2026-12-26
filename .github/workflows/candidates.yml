@@ -46,7 +46,7 @@ jobs:
       - run: npm ci
       - run: npx playwright install chromium
       - run: $([ "$RUNNER_OS" = Windows ] && echo python || echo python3) scripts/candidate.py
-      - run: cargo install --frozen --path crates/alloy-cli --features studio --bin alloy-studio --root target/cargo-smoke
+      - run: cargo install --locked --path crates/alloy-cli --features studio --bin alloy-studio --root target/cargo-smoke
       - run: node --test scripts/test-candidate.mjs
         env:
           ALLOY_CARGO_ROOT: target/cargo-smoke

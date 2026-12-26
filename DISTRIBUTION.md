@@ -128,7 +128,7 @@ target=$(node -p "process.platform + '-' + process.arch") &&
 python3 scripts/candidate.py --recipes "target/candidates/$target" &&
 node --test scripts/test-candidate.mjs &&
 npm run portable &&
-cargo install --frozen --path crates/alloy-cli --features studio --bin alloy-studio --root target/cargo-smoke &&
+cargo install --locked --path crates/alloy-cli --features studio --bin alloy-studio --root target/cargo-smoke &&
 target/cargo-smoke/bin/alloy-studio --help &&
 node --test crates/alloy-cli/tests/studio.test.mjs &&
 npm run check:full

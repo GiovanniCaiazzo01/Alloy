@@ -3,6 +3,10 @@ use crate::{
     discover::{discover, pretty, Detail},
     node_command, script,
     server::hash::sha256,
+    source::{
+        registry::{registry, Query},
+        styles::styles,
+    },
     workspace_file,
 };
 use alloy_engine::{parse_json, JsonNode as Json};
@@ -24,7 +28,6 @@ struct Scan {
     /// The analyzer and everything after its root argument.
     script: PathBuf,
     args: Vec<OsString>,
-    detail: Detail,
 }
 
 pub fn run(command: &OsString, root: PathBuf, args: Vec<OsString>) -> ExitCode {
@@ -35,31 +38,36 @@ pub fn run(command: &OsString, root: PathBuf, args: Vec<OsString>) -> ExitCode {
             Ok(true)
         }));
     }
+    if command == "styles" {
+        return finish(styles(&root).and_then(|report| {
+            print(format!("{report}\n").as_bytes())?;
+            Ok(true)
+        }));
+    }
+    if command == "analyze" {
+        let text: Vec<_> = args.iter().map(|a| a.to_string_lossy().into()).collect();
+        if let Some(query) = Query::parse(&text) {
+            return finish(registry(&root, &query).and_then(|report| {
+                print(report.as_bytes())?;
+                Ok(true)
+            }));
+        }
+    }
     let has = |flag: &str| args.iter().any(|arg| arg == flag);
     let watching = command == "analyze" && has("--watch");
     let studio = env::var_os("ALLOY_STUDIO_SCAN").is_some_and(|value| value == "1");
     let stable = studio || has("--snapshot");
-    let scan = if command == "styles" {
-        Scan {
-            root,
-            script: script("styles.mjs"),
-            args: Vec::new(),
-            detail: Detail::Sources,
-        }
-    } else {
-        let Ok(exe) = env::current_exe() else {
-            eprintln!("Cannot locate the CSS indexer");
-            return ExitCode::FAILURE;
-        };
-        Scan {
-            root,
-            script: script("analyze.mjs"),
-            args: [exe.into(), command.clone()]
-                .into_iter()
-                .chain(args)
-                .collect(),
-            detail: Detail::SourcesAndJson,
-        }
+    let Ok(exe) = env::current_exe() else {
+        eprintln!("Cannot locate the CSS indexer");
+        return ExitCode::FAILURE;
+    };
+    let scan = Scan {
+        root,
+        script: script("analyze.mjs"),
+        args: [exe.into(), command.clone()]
+            .into_iter()
+            .chain(args)
+            .collect(),
     };
     if watching {
         return finish(scan.watch());
@@ -95,7 +103,7 @@ fn print(data: &[u8]) -> Result<()> {
 
 impl Scan {
     fn report(&self) -> Result<String> {
-        discover(&self.root, self.detail)
+        discover(&self.root, Detail::SourcesAndJson)
     }
 
     fn analyze(&self, report: &str, output: bool, errors: bool) -> Result<Output> {

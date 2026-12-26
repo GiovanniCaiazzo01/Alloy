@@ -33,7 +33,7 @@ press Enter. The Login button turns dark blue. [Trace and export the change](/st
 ## Compile CSS with the CLI
 
 ```sh
-printf '%s\n' '{"base":{"$type":"number","$value":2},"gap":{"$value":"{base}"}}' | cargo run --quiet --frozen --bin alloy-studio -- build -
+printf '%s\n' '{"base":{"$type":"number","$value":2},"gap":{"$value":"{base}"}}' | cargo run --quiet --locked --bin alloy-studio -- build -
 ```
 
 Look for `--number-gap: var(--number-base);` in the output.
