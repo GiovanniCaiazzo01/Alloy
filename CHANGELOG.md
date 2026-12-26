@@ -6,6 +6,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 
 ### Added
 
+- `verify_css` reports [each check](README.md#verify-and-patch-a-css-fixture) as passed, failed, unavailable or denied, with the revision of every file examined ([#109](../../issues/109)).
 - [Generate a scale around any step](README.md#editing-and-recovering-a-studio-session) in Studio from a hex, Display P3, Lab or OKLCH source, set the lightness of each end, see which steps clip to sRGB or run from dark to light, and hold one step to a minimum contrast ([#77](../../issues/77)).
 - Export a [Tailwind v3 preset](README.md#use-the-tailwind-v3-preset) from Studio or with `alloy build --format tailwind-v3`.
 - Build and check private [macOS Apple Silicon and Windows x64 candidates](DISTRIBUTION.md#check-every-platform) alongside Linux x64, including `npx` and Cargo entry points ([#113](../../issues/113)).
@@ -15,6 +16,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 
 ### Changed
 
+- `verify_css` returns findings in pages of 20 by default. Follow `nextOffset` to read the rest ([#109](../../issues/109)).
 - Stylesheets built from DTCG tokens warn about omitted `$description`, `$deprecated` and `$extensions`, and fail on negative font sizes and line heights, which browsers discard. [JSON output](README.md#compile-tokens) keeps the metadata ([#78](../../issues/78)).
 - `alloy build` errors give the [byte range](README.md#compile-tokens) of the declaration, matching the library’s `span`. They ended with `at byte N`, or no position for token errors such as cycles ([#79](../../issues/79)).
 - Alloy is now licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at your option. The private npm candidate is named `alloy-studio` instead of `@alloy/studio` ([#112](../../issues/112)).
@@ -24,6 +26,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 ### Fixed
 
 - Opening a link in an [Orbit local frame](README.md#local-frames) no longer sometimes ends the preview when the next page loads during the screenshot ([#107](../../issues/107)).
+- `verify_css` no longer returns findings from a file that changed while the request ran ([#109](../../issues/109)).
 - [Orbit accessibility comparisons](README.md#compare-accessibility-impact) survive a page load, no longer verify a fix on a different route, leave names and text alternatives for you to decide, and mark simulations as unverified ([#107](../../issues/107)).
 - Source ranges of failed DTCG aliases point to the declaration that closes the cycle, names the missing token or conflicts, not to the first alias that reaches it ([#76](../../issues/76)).
 - Closing a Studio dialog no longer takes focus back from a control you already moved to.
