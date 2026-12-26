@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { studioDefines } from "./scripts/studio-engine.ts";
+import { thirdPartyLicenses } from "./scripts/third-party.ts";
 import { viteSingleFile } from "vite-plugin-singlefile";
 import { defineConfig } from "vite";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
@@ -22,6 +23,7 @@ export default defineConfig({
         },
       },
     },
+    thirdPartyLicenses(single),
     single && viteSingleFile(),
     tailwindcss(),
     react(),

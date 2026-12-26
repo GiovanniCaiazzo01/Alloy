@@ -1579,7 +1579,9 @@ See the [contribution guide](CONTRIBUTING.md) for branch, commit, review and cha
 
 The Studio package is private. Project licensing is under review. See the
 [license audit and third-party notices](THIRD_PARTY_NOTICES.md) and
-[distribution name checks](DISTRIBUTION.md) before redistribution.
+[distribution name checks](DISTRIBUTION.md) before redistribution. Web builds
+include the [license texts](https://giovannicaiazzo01.github.io/Alloy/licenses.txt)
+of the packages they bundle.
 
 ---
 

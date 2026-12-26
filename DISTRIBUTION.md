@@ -117,7 +117,8 @@ Use Rust 1.85+ with rustfmt, Clippy and the wasm32-unknown-unknown target,
 standalone Node 24+ (Node 24 for [CI parity](CONTRIBUTING.md#reproduce-studio-checks)),
 npm with a populated cache for that platform, tar, shasum and CPython 3.11+
 outside a virtual environment. Use trusted clean toolchains because the
-builder includes their runtime files. Full checks require matching
+builder includes their runtime files. Node.js and Python must come with their
+license files, or the builder stops. Full checks require matching
 [Chromium](#optional-chromium-setup) already installed. From the repository
 root, run all steps and stop on the first failure.
 

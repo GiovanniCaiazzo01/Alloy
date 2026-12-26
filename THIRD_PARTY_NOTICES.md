@@ -43,12 +43,17 @@ and optional platform packages, the declared licenses are MIT (278),
 Apache-2.0 (19), MPL-2.0 (25), ISC (12), BSD-2-Clause (5), BSD-3-Clause (2),
 0BSD (1), BlueOak-1.0.0 (2), CC-BY-4.0 (1) and OFL-1.1 (1).
 
+Every web build collects the license texts of the packages it bundles, the
+Inter font, Tailwind CSS and the Rust Standard Library. The site serves them
+as [licenses.txt](https://giovannicaiazzo01.github.io/Alloy/licenses.txt) and
+the standalone HTML file carries them in a comment. A bundled package without
+a license file fails the build.
+
 This inventory alone cannot serve as a release notice bundle. Compare the
 actual shipped files with the locked versions and collect their upstream
 license texts, copyright lines and NOTICE files. Check MPL source availability
 for covered files from Lightning CSS or axe-core and attribution for
-caniuse-lite data if shipped. No standalone third-party notice bundle was
-present in the input snapshot.
+caniuse-lite data if shipped.
 
 ## Private candidate runtimes
 
@@ -56,8 +61,10 @@ The native and npm candidates include the build host's Node.js (MIT and
 bundled third-party terms), CPython (PSF and bundled third-party terms),
 Oxc and its native binding (MIT), Playwright and its test and core packages
 (Apache-2.0), axe-core (MPL-2.0) and on applicable Linux hosts GCC
-libatomic (GPLv3 with GCC Runtime Library Exception). The builder includes
-direct web dependency license files and the Oxc package notice. The locked npm packages from Microsoft Playwright include
+libatomic (GPLv3 with GCC Runtime Library Exception). The `licenses` folder
+holds the web build's texts and the Node.js and CPython license files. The Oxc
+package keeps its notice. Third-party crates inside the Rust Standard Library
+and the Oxc binding, and libatomic, still need their notices. The locked npm packages from Microsoft Playwright include
 `LICENSE` and `NOTICE`, with `ThirdPartyNotices.txt` in playwright and
 playwright-core. Retain these and Deque axe-core’s `LICENSE` and
 `LICENSE-3RD-PARTY.txt`. Make the matching unmodified axe-core source

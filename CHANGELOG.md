@@ -14,6 +14,10 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 
 - Generated scales have eleven steps, adding 50 and 950, and new scales start with them. Saved scales keep their steps until you generate shades. The `palette` operation now places its end colors at 50 and 950 instead of 100 and 900, so shades other than the anchor differ from 1.0.0. In Rust, `Scale` has new `anchor` and `lock` fields and `generate` returns a `Result`. Set `anchor: 500` and `lock: None` to migrate ([#77](../../issues/77)).
 
+### Fixed
+
+- Include third-party license texts in the web app, the standalone file and [private candidates](DISTRIBUTION.md#private-candidates) ([#112](../../issues/112)).
+
 ## [1.0.0] - 2026-12-20
 
 ### Added
