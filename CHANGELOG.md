@@ -23,6 +23,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 
 ### Fixed
 
+- Opening a link in an [Orbit local frame](README.md#local-frames) no longer sometimes ends the preview when the next page loads during the screenshot ([#107](../../issues/107)).
 - [Orbit accessibility comparisons](README.md#compare-accessibility-impact) survive a page load, no longer verify a fix on a different route, leave names and text alternatives for you to decide, and mark simulations as unverified ([#107](../../issues/107)).
 - Source ranges of failed DTCG aliases point to the declaration that closes the cycle, names the missing token or conflicts, not to the first alias that reaches it ([#76](../../issues/76)).
 - Closing a Studio dialog no longer takes focus back from a control you already moved to.

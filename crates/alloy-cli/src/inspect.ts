@@ -267,7 +267,7 @@ export async function restrictToOrigin(context: BrowserContext, target: URL, dat
 }
 
 // A capability lives only while its frame is mounted. Expire abandoned tabs.
-type Session = {simulation?:CDPSession, history:AuditHistory, token?:string, browser:Browser, page:Page, timer:NodeJS.Timeout, busy:boolean, draftLost?:boolean, draft?:ElementHandle<Node>, opener?:ElementHandle<Element>}
+type Session = {simulation?:CDPSession, history:AuditHistory, token?:string, browser:Browser, page:Page, timer:NodeJS.Timeout, busy:boolean, draftLost?:boolean, loading?:Promise<unknown>, draft?:ElementHandle<Node>, opener?:ElementHandle<Element>}
 const sessions = new Map<string,Session>()
 let opening = 0
 
@@ -277,6 +277,22 @@ async function closeFrame(id:string) {
   sessions.delete(id)
   clearTimeout(session.timer)
   await session.browser.close()
+}
+
+// Chromium cannot capture a page while it switches documents. When a new one
+// starts loading during the capture, show that document instead. Any other
+// failure, or a page that never settles, still ends the session.
+async function screenshot(session:Session) {
+  const deadline = Date.now()+8000
+  for (;;) {
+    const {loading} = session
+    await loading
+    try {
+      return await session.page.screenshot({animations:'disabled'})
+    } catch (error) {
+      if (session.loading === loading || Date.now() > deadline) throw error
+    }
+  }
 }
 
 export async function orbit(request:import('../../../src/studioProtocol.ts').OrbitAction, target?:URL) {
@@ -308,6 +324,14 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
         if (session.draft) session.draftLost = true
         session.draft = session.token = undefined
       })
+      page.on('request',document => {
+        if (!document.isNavigationRequest() || document.frame() !== page.mainFrame()) return
+        session.loading = Promise.race([
+          page.waitForEvent('domcontentloaded'),
+          // Links to downloads or empty responses leave the current page in place.
+          page.waitForEvent('requestfailed',request => request === document),
+        ]).catch(() => {})
+      })
       sessions.set(id,session)
     } catch {
       await browser?.close()
@@ -324,6 +348,7 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
   const {page} = session
   const dialogs = page.locator('dialog[open]:visible, [role=dialog]:visible, [role=alertdialog]:visible')
   try {
+    await session.loading
     let detail, report
     switch (request.action) {
       case 'open': case 'refresh': break
@@ -406,7 +431,7 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
       }
       default: return failure(400,'Unknown preview action.')
     }
-    const image = (await page.screenshot({animations:'disabled'})).toString('base64')
+    const image = (await screenshot(session)).toString('base64')
     const {draftLost} = session
     session.draftLost = undefined
     if (draftLost) detail = ['The page loaded again without the CSS draft. Apply it again to keep comparing.',detail].filter(Boolean).join(' ')
