@@ -4,7 +4,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { statSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, symlinkSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, resolve, sep } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
@@ -23,8 +23,10 @@ const python = windows ? 'python' : 'python3'
 
 // npm, npx and installed launchers are command scripts on Windows.
 function script(command,args,options = {}) {
+  // Quoting a bare name makes npm's own shim look for itself in the wrong folder.
+  const name = /[\\/]/.test(command) ? '"' + command + '"' : command
   return windows
-    ? execFileSync('"' + command + '"',args.map(arg => '"' + arg + '"'),{...options,encoding:'utf8',shell:true})
+    ? execFileSync(name,args.map(arg => '"' + arg + '"'),{...options,encoding:'utf8',shell:true})
     : execFileSync(command,args,{...options,encoding:'utf8'})
 }
 
@@ -208,7 +210,8 @@ test('verified native archive serves Studio and indexes offline without PATH too
   verify(archive)
   const dir = mkdtempSync(resolve('target/native-'))
   t.after(() => remove(dir))
-  execFileSync('tar',['-xzpf',join(output,archive),'-C',dir])
+  // GNU tar reads a drive letter as a remote host, so keep both paths relative.
+  execFileSync('tar',['-xzpf',relative('.',join(output,archive)),'-C',relative('.',dir)])
   for (const tool of windows ? [] : [binary,'runtime/bin/node','runtime/bin/python3']) {
     const mode = statSync(join(dir,name,tool)).mode & 0o777
     assert.equal(mode,0o755,tool + ' must run for non-owner users after installation')
