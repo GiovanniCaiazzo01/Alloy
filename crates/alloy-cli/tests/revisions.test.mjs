@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -95,6 +95,44 @@ test('offline report names masked regions and explains an unstable revision',asy
   unchanged()
 })
 
+test('a finished run and a cancelled one keep every byte and the worktrees of others',{timeout:60000},async t => {
+  const {dir,start,report,git} = await fixture(t)
+  git('switch','-qc','feature/local')
+  // One is named like a comparison that another process is still running.
+  const others = [join(dir,'mine'),join(dir,'alloy-compare-other')]
+  for (const root of others) {
+    git('worktree','add','-q','--detach',root,'HEAD~')
+    await writeFile(join(root,'style.css'),'unsaved in '+root)
+  }
+  await writeFile(join(dir,'untracked.bin'),Buffer.from([0,255,13,10]))
+  const trees = () => git('worktree','list','--porcelain')
+  const files = ['.git/HEAD','.git/index','private.html','style.css','untracked.bin',
+    'mine/style.css','alloy-compare-other/style.css']
+  const bytes = () => Promise.all(files.map(file => readFile(join(dir,file))))
+  const before = {trees:trees(),bytes:await bytes(),entries:await readdir(dir)}
+  const unchanged = async () => {
+    assert.deepEqual(await bytes(),before.bytes)
+    assert.equal(trees(),before.trees)
+    assert.deepEqual(await readdir(dir),before.entries)
+  }
+  const finished = await start('--allow-project-code').done
+  assert.equal(JSON.parse(finished.stdout).status,'changed',finished.stderr)
+  await rm(report)
+  await unchanged()
+
+  // Cancel the second run while it captures the head revision.
+  const {child,done} = start('--allow-project-code')
+  while (!/alloy-compare-.*\/check$/m.test(trees())) {
+    assert.equal(child.exitCode,null)
+    await new Promise(resolve => setTimeout(resolve,30))
+  }
+  child.kill('SIGINT')
+  const cancelled = await done
+  assert.equal(cancelled.code,130,cancelled.stderr)
+  assert.deepEqual(JSON.parse(cancelled.stdout),{status:'cancelled'})
+  await unchanged()
+})
+
 test('SIGTERM cancels work and removes temporary worktrees and captures', {timeout:15000},async t => {
   const {start,unchanged,git} = await fixture(t)
   const {child,done} = start('--allow-project-code')
@@ -128,6 +166,13 @@ test('Action gates execution and emits only aggregate results under both failure
   assert.equal(await run('true','change','HEAD~'),0)
   assert.equal(await run('true','error','private-invalid'),2)
   assert.match(await readFile(summary,'utf8'),/^(Alloy visual comparison · changed · \d+ changed pixels\n){2}Alloy visual comparison · passed · 0 changed pixels\nAlloy visual comparison · error\n$/)
+  await writeFile(join(dir,'fixture.json'),JSON.stringify({url:'http://localhost/absent.html',environment:'private'}))
+  assert.equal(await run('true','error'),2,'an unavailable capture fails under both policies')
+  assert.equal(await run('true','never'),2,'an unknown policy is refused')
+  const steps = await readFile(join(action,'action.yml'),'utf8')
+  assert.match(steps,/allow-project-code:[^]*?default: 'false'/)
+  assert.doesNotMatch(steps,/uses:/)
+  assert.deepEqual((await readdir(dir)).filter(name => /^alloy-|html$/.test(name)),['private.html'])
   await rm(summary)
   unchanged()
 })
