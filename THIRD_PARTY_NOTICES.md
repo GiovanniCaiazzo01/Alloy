@@ -38,10 +38,10 @@ the ISC notice for Lucide Icons and Contributors when shipping those icons.
 The Inter package credits The Inter Project Authors in
 `node_modules/@fontsource-variable/inter/LICENSE`.
 
-Across all 324 dependency records in the lockfile, including development
-and optional platform packages, the declared licenses are MIT (268),
-Apache-2.0 (19), MPL-2.0 (13), ISC (12), BSD-2-Clause (6), BSD-3-Clause (2),
-0BSD (1), BlueOak-1.0.0 (1), CC-BY-4.0 (1) and OFL-1.1 (1).
+Across all 346 dependency records in the lockfile, including development
+and optional platform packages, the declared licenses are MIT (278),
+Apache-2.0 (19), MPL-2.0 (25), ISC (12), BSD-2-Clause (5), BSD-3-Clause (2),
+0BSD (1), BlueOak-1.0.0 (2), CC-BY-4.0 (1) and OFL-1.1 (1).
 
 This inventory alone cannot serve as a release notice bundle. Compare the
 actual shipped files with the locked versions and collect their upstream
