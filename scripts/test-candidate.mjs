@@ -19,6 +19,8 @@ const archive = name + '.tar.gz'
 const binary = 'alloy-studio'
 const windows = process.platform === 'win32'
 const executable = binary + (windows ? '.exe' : '')
+// Git for Windows puts a tar on PATH that rejects drive letters. Use the system one.
+const tar = windows ? join(process.env.SystemRoot,'System32','tar.exe') : 'tar'
 const python = windows ? 'python' : 'python3'
 
 // npm, npx and installed launchers are command scripts on Windows.
@@ -210,8 +212,6 @@ test('verified native archive serves Studio and indexes offline without PATH too
   verify(archive)
   const dir = mkdtempSync(resolve('target/native-'))
   t.after(() => remove(dir))
-  // Git for Windows puts a tar on PATH that rejects drive letters. Use the system one.
-  const tar = windows ? join(process.env.SystemRoot,'System32','tar.exe') : 'tar'
   execFileSync(tar,['-xzpf',join(output,archive),'-C',dir])
   for (const tool of windows ? [] : [binary,'runtime/bin/node']) {
     const mode = statSync(join(dir,name,tool)).mode & 0o777
@@ -334,24 +334,66 @@ test('AUR package installs the checksummed release into a clean root',
     await smoke(t,dir,join(pkgdir,'usr/bin',binary),join(pkgdir,'usr/lib',binary))
   })
 
+// The first bytes of a native file for a platform.
+const headers = {
+  'linux-x64':'7f454c4602010100000000000000000003003e00',
+  'linux-arm64':'7f454c460201010000000000000000000300b700',
+  'darwin-x64':'cffaedfe07000001',
+  'darwin-arm64':'cffaedfe0c000001',
+}
+
+// Write archives that hold only the native files of a candidate.
+function fakeCandidate(dir,target,built = {}) {
+  const candidate = join(dir,target)
+  const base = 'alloy-studio-' + version + '-' + target
+  const binding = target.startsWith('linux') ? target + '-gnu' : target
+  const files = {
+    launcher:binary, node:'runtime/bin/node',
+    parser:'node_modules/@oxc-parser/binding-' + binding + '/parser.' + binding + '.node',
+  }
+  mkdirSync(candidate)
+  for (const [root,file] of [[base,base + '.tar.gz'],['package',base + '.tgz']]) {
+    for (const [key,path] of Object.entries(files)) {
+      mkdirSync(dirname(join(candidate,root,path)),{recursive:true})
+      writeFileSync(join(candidate,root,path),Buffer.from(headers[built[key] ?? target],'hex'))
+    }
+    execFileSync(tar,['-czf',file,root],{cwd:candidate})
+  }
+  return [candidate,[' *' + base + '.tar.gz','  ' + base + '.tgz'].map(entry =>
+    createHash('sha256').update(readFileSync(join(candidate,entry.slice(2)))).digest('hex') + entry + '\n').join('')]
+}
+
+test('recipes reject archives built for another platform', t => {
+  const dir = mkdtempSync(resolve('target/architecture-'))
+  t.after(() => remove(dir))
+  const cases = [
+    ['linux-arm64',{launcher:'linux-x64'},/alloy-studio in .* is built for linux-x64, not linux-arm64/],
+    ['darwin-x64',{node:'darwin-arm64'},/bin\/node in .* is built for darwin-arm64, not darwin-x64/],
+    ['linux-x64',{parser:'darwin-x64'},/\.node in .* is built for darwin-x64, not linux-x64/],
+  ]
+  for (const [target,built,message] of cases) {
+    const [candidate,sums] = fakeCandidate(dir,target,built)
+    writeFileSync(join(candidate,'SHA256SUMS'),sums)
+    assert.throws(() => recipes(candidate),message)
+    assert.throws(() => readFileSync(join(candidate,'alloy-studio.rb')),{code:'ENOENT'})
+  }
+})
+
 test('combined manifests select the target pair and reject duplicate or stale checksums', t => {
   const dir = mkdtempSync(resolve('target/manifest-'))
   t.after(() => remove(dir))
-  const digest = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
   const targets = ['linux-arm64','darwin-x64']
   const base = target => 'alloy-studio-' + version + '-' + target
-  const sums = targets.map(target =>
-    digest + ' *' + base(target) + '.tar.gz\n' + digest + '  ' + base(target) + '.tgz\n').join('')
+  const candidates = Object.fromEntries(targets.map(target => [target,fakeCandidate(dir,target)]))
+  const sums = targets.map(target => candidates[target][1]).join('')
   for (const target of targets) {
-    const candidate = join(dir,target)
-    mkdirSync(candidate)
+    const [candidate,own] = candidates[target]
     const manifest = join(candidate,'SHA256SUMS')
     const pkg = join(candidate,base(target) + '.tgz')
-    writeFileSync(join(candidate,base(target) + '.tar.gz'),'abc')
-    writeFileSync(pkg,'abc')
     writeFileSync(manifest,sums)
     recipes(candidate)
     const formula = readFileSync(join(candidate,'alloy-studio.rb'),'utf8')
+    assert.ok(formula.includes('sha256 "' + own.slice(0,64) + '"'))
     if (target === 'linux-arm64') {
       assert.match(formula,/depends_on arch: :arm64/)
       assert.ok(readFileSync(join(candidate,'PKGBUILD'),'utf8').includes("arch=('aarch64')"))

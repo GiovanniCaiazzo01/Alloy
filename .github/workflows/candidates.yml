@@ -8,6 +8,9 @@ on:
       - scripts/candidate.py
       - scripts/test-candidate.mjs
       - scripts/launch.cjs
+      - scripts/test-arch.sh
+      - scripts/test-homebrew.sh
+      - scripts/*.in
       - crates/alloy-cli/Cargo.toml
       # The candidate also contains the analysis scripts and the locked packages.
       - crates/alloy-cli/src/**
@@ -26,6 +29,10 @@ jobs:
             os: macos-latest
           - target: win32-x64
             os: windows-latest
+          - target: linux-arm64
+            os: ubuntu-24.04-arm
+          - target: darwin-x64
+            os: macos-15-intel
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     defaults:
@@ -50,3 +57,35 @@ jobs:
       - run: node --test scripts/test-candidate.mjs
         env:
           ALLOY_CARGO_ROOT: target/cargo-smoke
+      # Recipes are installed only on this runner or in its containers.
+      - name: Homebrew formula
+        if: runner.os != 'Windows'
+        run: |
+          image=ghcr.io/homebrew/brew:latest
+          [ "$RUNNER_OS" = macOS ] || docker pull -q "$image"
+          bash scripts/test-homebrew.sh "$image"
+      - name: Arch image for x86_64
+        if: matrix.target == 'linux-x64'
+        run: |
+          docker pull -q archlinux:base-devel
+          docker tag archlinux:base-devel alloy-arch
+      # Arch has no official ARM64 image. Import the signed Arch Linux ARM system.
+      - name: Arch image for ARM64
+        if: matrix.target == 'linux-arm64'
+        run: |
+          cd "$RUNNER_TEMP"
+          rootfs=ArchLinuxARM-aarch64-latest.tar.gz
+          curl -fsSL --retry 3 --remote-name-all "http://os.archlinuxarm.org/os/$rootfs" "http://os.archlinuxarm.org/os/$rootfs.sig"
+          gpg --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys 68B3537F39A313B3E574D06777193F152BDBE6A6
+          gpg --batch --verify "$rootfs.sig" "$rootfs"
+          docker import "$rootfs" alloy-arch-base
+          docker run --name setup alloy-arch-base bash -euc '
+            pacman-key --init
+            pacman-key --populate archlinuxarm
+            pacman -R --noconfirm linux-aarch64
+            pacman -Syu --noconfirm --needed base-devel
+          '
+          docker commit setup alloy-arch
+      - name: Arch package
+        if: runner.os == 'Linux'
+        run: bash scripts/test-arch.sh alloy-arch
