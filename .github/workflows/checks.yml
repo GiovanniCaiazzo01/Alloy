@@ -41,6 +41,26 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e
 
+  # Follow the English guides from an empty npm cache.
+  guides:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm ci --prefix site --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build --prefix site
+        env:
+          ASTRO_TELEMETRY_DISABLED: 1
+      - run: npm run build && npm run test:library
+      - run: node scripts/check-guides.mjs
+
   cli:
     runs-on: ubuntu-latest
     strategy:

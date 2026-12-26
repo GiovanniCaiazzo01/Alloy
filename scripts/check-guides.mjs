@@ -59,6 +59,30 @@ try {
   writeFileSync(join(root, 'rules.json'), block('configuration', 'json'))
   const graph = JSON.parse(run('analyze', root, '--graph'))
   assert(graph.edges.some(edge => edge.from === '--base-ink' && edge.to === '--semantic-text'))
+
+  // Follow the MCP guide: list the tools, find the token, then its consumers.
+  const text = read(article('mcp'))
+  const command = block('mcp', 'sh').split(' ').slice(1).map(word => word === './project' ? root : word)
+  const session = [['tools/list'], ['tools/call', 'project_summary', {}], ['tools/call', 'tokens', {}]]
+  const call = requests => execFileSync('cargo', command, {
+    encoding: 'utf8', env: { ...process.env, ALLOY_MCP_VERIFY: undefined },
+    input: [['initialize'], ...requests].map(([method, name, args], id) => JSON.stringify({
+      jsonrpc: '2.0', id, method,
+      params: name ? { name, arguments: args } : method === 'initialize'
+        ? { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'guides', version: '1' } } : {},
+    }) + '\n').join(''),
+  }).trim().split('\n').map(line => JSON.parse(line))
+    // Replies can arrive out of order.
+    .sort((left, right) => left.id - right.id).map(reply => reply.result)
+  const [, tools, summary, tokens] = call(session)
+  for (const name of ['tokens', 'project_summary', 'impact']) {
+    assert(text.includes('`' + name + '`') && tools.tools.some(tool => tool.name === name), name)
+  }
+  assert.equal(summary.structuredContent.items.length, 1)
+  const token = tokens.structuredContent.items.find(item => JSON.stringify(item).includes('--base-ink'))
+  const [, impact] = call([['tools/call', 'impact', { id: token.id }]])
+  assert(JSON.stringify(impact.structuredContent).includes('--semantic-text'))
+
   const lint = ['lint', root, '--config', 'rules.json']
   assert.deepEqual(JSON.parse(run(...lint)).findings, [])
   writeFileSync(file, styles.replace('var(--semantic-text)', 'var(--missing)'))
@@ -68,7 +92,7 @@ try {
 } finally {
   rmSync(root, { recursive: true })
 }
-console.log('CLI, library, graph and lint examples passed')
+console.log('CLI, library, graph, MCP and lint examples passed')
 
 async function checkNavigation(browser) {
   const server = await preview({

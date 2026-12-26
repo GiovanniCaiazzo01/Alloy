@@ -8,13 +8,18 @@ Choose Studio to see a change on a button, the CLI to produce CSS, or the
 
 ## Prepare a checkout
 
-Use a clean Alloy checkout with Node.js 24+, npm, Rust 1.85+ with
-`wasm32-unknown-unknown`, and populated npm and Cargo caches. Run the
-examples from the checkout root. Repository analysis also needs Python 3.11+.
+Alloy has no public package yet, so these guides work from a checkout.
+Install Node.js 24+, npm and Rust 1.85+. Repository analysis also needs
+Python 3.11+. Run the examples from the checkout root.
 
 ```sh
-npm ci --offline --ignore-scripts
+rustup target add wasm32-unknown-unknown
+npm ci
 ```
+
+`npm ci` downloads the locked packages. With a populated npm cache, use
+`npm ci --offline --ignore-scripts` to stay offline. If someone gave you a
+private build, follow `DISTRIBUTION.md` in the checkout instead.
 
 ## Edit a color in Studio
 

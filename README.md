@@ -8,17 +8,25 @@ serve design context to a trusted MCP client.
 
 ## Quick start
 
-For a private Linux x86_64 build, [install Studio 1.0.0](DISTRIBUTION.md#use-a-candidate)
-or [upgrade and restore saved work](DISTRIBUTION.md#upgrade-and-rollback).
-Editing, tracing, previewing and undoing changes are free, local and account-free.
+The quickest way in is the [browser demo](#try-the-browser-demo), with nothing
+to install. Editing, tracing, previewing and undoing changes are free, local
+and account-free.
 
-From a clean checkout with Node.js 24+, npm, Rust 1.85+ with the
-`wasm32-unknown-unknown` target and populated npm and Cargo caches, run
+Alloy is not published to npm, crates.io or GitHub Releases yet, so there is no
+public installation. If someone gave you a private build,
+[install that candidate](DISTRIBUTION.md#use-a-candidate) or
+[upgrade and restore saved work](DISTRIBUTION.md#upgrade-and-rollback).
+
+To build from a checkout, install Node.js 24+, npm and Rust 1.85+, then run
 
 ```sh
-npm ci --offline --ignore-scripts
+rustup target add wasm32-unknown-unknown
+npm ci
 npm run portable
 ```
+
+`npm ci` downloads the locked packages once. With a populated npm cache you can
+use `npm ci --offline --ignore-scripts` instead.
 
 Open `portable/index.html` directly. The walkthrough uses only the built-in
 synthetic project. For a terminal-only example, [compile a token pair](site/src/content/docs/index.md).
@@ -73,11 +81,11 @@ Linux ARM64 and macOS Intel are unverified. See [candidate packages](DISTRIBUTIO
 for archives, offline npm, Homebrew and AUR recipes, checksum verification and uninstall steps.
 
 To install from this checkout with Cargo, use Rust 1.85+ with the wasm32-unknown-unknown target, Node.js 24+,
-Python 3.11+ and the populated npm cache. Keep the checkout and its
+Python 3.11+ and npm. Keep the checkout and its
 dependencies in place for analysis. Ensure Cargo’s install bin directory is on PATH.
 
 ```sh
-npm ci --offline --ignore-scripts
+npm ci
 npm run portable
 cargo install --frozen --path crates/alloy-cli --features studio --bin alloy-studio
 alloy-studio --help
@@ -86,11 +94,11 @@ alloy-studio --help
 ## Launch local Studio
 
 Use Node.js 24+, Python 3.11+ and the Rust toolchain below. From the trusted
-Alloy checkout with a populated npm cache, build the single-file editor and
+Alloy checkout, build the single-file editor and
 embed it in the native launcher.
 
 ```sh
-npm ci --offline --ignore-scripts
+npm ci
 npm run build:studio
 cargo run --frozen --features studio --bin alloy-studio -- studio ./project
 ```
@@ -1280,11 +1288,11 @@ for (const path of causes.paths) console.log(path.map(i => causes.edges[i]))
 ### CSS language server
 
 Run `alloy-studio lsp` over standard input and output for one local workspace.
-Build from the checkout with Node.js 24 and Python 3.11+ on PATH. With a
-populated npm cache, run these commands from the Alloy repository.
+Build from the checkout with Node.js 24 and Python 3.11+ on PATH.
+Run these commands from the Alloy repository.
 
 ```sh
-npm ci --offline --ignore-scripts
+npm ci
 cargo build --frozen --bin alloy-studio
 export PATH="$PWD/target/debug:$PATH"
 ```
