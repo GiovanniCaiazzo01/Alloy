@@ -14,6 +14,17 @@ function hex(css: string) {
   return "#" + bytes.map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** Explain why pixels rule out a ratio. Allow for rounding in Chromium's compositing. */
+function conflict({ computedBackground: computed, observedBackground: observed }: Inspection) {
+  if (observed === "mixed") return "More than one color is painted behind the text.";
+  if (observed === "covered") return "Something else is painted between the element’s background and its text, or over both.";
+  if (!computed || !observed) return;
+  const channels = (color: string) => [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+  const other = channels(observed);
+  if (channels(computed).some((n, i) => Math.abs(n - other[i]) > 2))
+    return "The painted background differs from computed styles. Check overlapping elements.";
+}
+
 type EvidenceProps = {
   capture: Inspection; workspace?: StudioEvent;
   /** The element changed after this capture, so nothing here can be confirmed. */
@@ -88,14 +99,17 @@ function Provenance({ capture, workspace, lost, back }: EvidenceProps) {
 
 export function Evidence(props: EvidenceProps) {
   const { capture } = props;
-  const { url, selector, capturedAt, viewport, dom, tokens, computed } = capture;
+  const { url, selector, capturedAt, viewport, dom, tokens, computed, theme } = capture;
+  const reason = conflict(capture);
   return (
     <section className="stack" aria-label="Last successful inspection">
       <h3>Last successful inspection</h3>
-      <p><span>{url}</span><br />{selector} · {viewport.width} × {viewport.height}<br />{capturedAt}</p>
+      <p><span>{url}</span><br />{selector} · {viewport.width} × {viewport.height} · {theme}<br />{capturedAt}</p>
       <Contrast rendered text={hex(computed["-webkit-text-fill-color"] || computed.color)}
-        layers={capture.backgrounds?.map(hex) ?? []}
+        layers={reason ? [] : capture.backgrounds?.map(hex) ?? []}
         sizePx={Number.parseFloat(computed["font-size"])} weight={Number(computed["font-weight"])} />
+      <p>Computed background · {capture.computedBackground ?? "unknown"}<br />
+        Observed background · {capture.observedBackground ?? "not measured"}{reason && <><br />{reason}</>}</p>
       <code>{dom}</code>
       <Provenance {...props} />
       <h3>Token references in matching styles</h3>
@@ -120,6 +134,7 @@ export function LocalInspector({ token, workspace }: { token: string; workspace?
   const [url, setUrl] = useState("");
   const [selector, setSelector] = useState("button");
   const [capture, setCapture] = useState<Inspection>();
+  const [theme, setTheme] = useState<"light" | "dark">("light");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -130,7 +145,7 @@ export function LocalInspector({ token, workspace }: { token: string; workspace?
       const response = await fetch("/api", {
         method: "POST",
         headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "inspect", authorized: true, url, selector } satisfies InspectRequest),
+        body: JSON.stringify({ type: "inspect", authorized: true, url, selector, theme } satisfies InspectRequest),
       });
       if (response.status === 413) return setError("Shorten the URL or selector and retry.");
       const result = await response.json();
@@ -155,6 +170,11 @@ export function LocalInspector({ token, workspace }: { token: string; workspace?
           </label>
           <label>CSS selector
             <input disabled={busy} value={selector} onChange={event => setSelector(event.target.value)} />
+          </label>
+          <label>Preferred color scheme
+            <select disabled={busy} value={theme} onChange={event => setTheme(event.target.value as typeof theme)}>
+              <option value="light">Light</option><option value="dark">Dark</option>
+            </select>
           </label>
           <p>Only inspect servers you trust. This runs project code once in a fresh Chromium session and captures the first matching element. For Storybook, use the iframe.html story URL.</p>
           <button disabled={busy || !url.trim() || !selector.trim()} onClick={inspect}>

@@ -658,6 +658,12 @@ pub fn discover(root: &Path, detail: Detail) -> Result<String> {
     Ok(out + "}")
 }
 
+/// Indent JSON text for people.
+pub fn reprint(json: &str) -> Result<String> {
+    let node = alloy_engine::parse_json(json, 0).map_err(|e| e.message.to_string())?;
+    Ok(pretty(&node, 0))
+}
+
 /// Indent JSON for people.
 pub fn pretty(node: &Json, depth: usize) -> String {
     let lines = |open: char, close: char, items: Vec<String>| {

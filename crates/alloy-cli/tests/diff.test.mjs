@@ -8,7 +8,7 @@ function compare(before, after, graph) {
   const cwd = mkdtempSync('alloy-diff-')
   try {
     const files = {before, after}
-    const args = ['run','--quiet','--frozen','--bin','alloy','--','diff',join(cwd,'before'),join(cwd,'after')]
+    const args = ['run','--quiet','--locked','--bin','alloy','--','diff',join(cwd,'before'),join(cwd,'after')]
     if (graph) {
       files.graph = graph
       args.push('--graph', join(cwd,'graph'))

@@ -14,7 +14,7 @@ function workspace(t) {
     writeFileSync(path(file),text)
   }
   function run(status,...args) {
-    const result = spawnSync('cargo',['run','--quiet','--frozen','--bin','alloy-studio','--',
+    const result = spawnSync('cargo',['run','--quiet','--locked','--bin','alloy-studio','--',
       'conventions',root,...args],{encoding:'utf8',timeout:15000})
     assert.equal(result.status,status,result.stderr + result.stdout)
     return result.stdout
