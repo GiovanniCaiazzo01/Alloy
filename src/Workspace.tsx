@@ -106,7 +106,8 @@ function tokens(t: Theme): Record<string,string> {
   ]);
 }
 
-export function ProjectView({ source, workspace, start, change, page, t, origin, selected, current, pick, tr }: {
+export function ProjectView({ back, source, workspace, start, change, page, t, origin, selected, current, pick, tr }: {
+  back?: () => void;
   source?: ReactNode;
   workspace?: StudioEvent; start: string; change: (node: string) => void;
   page: string; t: Theme; origin: Theme; selected: string; current: Branch;
@@ -170,6 +171,7 @@ export function ProjectView({ source, workspace, start, change, page, t, origin,
     }
   }
   return <main className="report">
+    {back && <button className="solid" onClick={back}>{tr("Return to inspected element","Torna all’elemento ispezionato")}</button>}
     {!(workspace && page === "Graph") && <button onClick={() => pick(selected)}>{tr("Selection","Selezione")} · {selected}</button>}
     {content()}
   </main>;
