@@ -1,6 +1,8 @@
 # Alloy
 
 - **Primitive** — A color identified by a scale and a numeric step, such as `primary.500`.
+- **Anchor** — The step of a scale that keeps the source color when the other steps are generated.
+- **Contrast lock** — A minimum contrast that one step must keep on a chosen background when a scale is generated.
 - **Semantic role** — A named use of a color, expressed as a literal color or an alias.
 - **Alias** — A reference that follows another token’s value. In a portable Alloy theme, a semantic role can alias a primitive.
 - **Typography token** — A named combination of size, line height, letter spacing and weight.

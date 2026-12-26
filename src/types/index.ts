@@ -1,5 +1,5 @@
 
-export const PRIMITIVE_STEPS = [100, 200, 300, 400, 500, 600, 700, 800, 900] as const;
+export const PRIMITIVE_STEPS = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950] as const;
 
 export type PrimitiveStep = number;
 export type PrimitiveScale = Record<PrimitiveStep, string>;

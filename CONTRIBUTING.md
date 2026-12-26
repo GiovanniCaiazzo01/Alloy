@@ -20,14 +20,29 @@ and that browser already installed, use `npm ci --offline --ignore-scripts`.
 | Run | Indicative target | What runs |
 | --- | --- | --- |
 | Local `npm run check` | 30 seconds | Frozen Rust workspace tests and Vitest |
+| Clean `npm run check:integration` | 1 minute | One check per boundary from Rust to Studio, on a copy without installed packages, npm cache or build output |
 | CLI suites `npm run test:cli` | 5 minutes | Analysis, local Studio and visual checks with matching Chromium and Firefox |
-| Normal CI | 3 minutes | Parallel Rust, web and CLI jobs in [Studio checks](.github/workflows/checks.yml) |
+| Normal CI | 3 minutes | Parallel Rust, web, CLI and clean integration jobs in [Studio checks](.github/workflows/checks.yml) |
 | Full `npm run check:full` | 5 minutes | The Rust and web CI jobs locally in sequence, including the production build and Chromium journeys |
 
 These are planning targets. Keep checks focused and avoid fixed coverage
 gates, nightly runs and soak tests. As the engine gains graph and color
 operations, add small equivalence and invariant examples at its public API.
 Today the studio checks JSON graph restoration, live aliases and contrast.
+
+The clean check compiles the [example shop](examples/shop/theme.json) with the CLI, then
+changes `primary.500` in Studio, follows it to both affected routes, and
+previews, applies and undoes the edit. It compares every file and the painted
+pages, including one that must not change, and checks that compiling the same
+change from the theme gives the same stylesheet. It also covers MCP and the library
+bridge, prints a duration for each step and reports failures without stopping
+at the first, except when packages cannot be installed. It downloads packages
+again, and Chromium if it is missing. The longer browser suites stay separate:
+`npm run e2e` and `npm run test:cli`.
+
+On 2026-12-26 it took 53 seconds (Node.js 26.12.1, Rust 1.98.1, four-core
+laptop, Chromium already installed): 14 for packages, 10 for MCP, 22 for the
+example shop and 6 for the library bridge.
 
 To reproduce a CI failure locally, run `npm run check:full`. Narrow a failure
 with `cargo test --frozen -p alloy-cli --test help`, `npm test -- -t contrast`

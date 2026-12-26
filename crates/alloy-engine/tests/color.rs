@@ -1,4 +1,7 @@
-use alloy_engine::color::{Color, Space::*};
+use alloy_engine::{
+    color::{Color, Endpoint, Lock, Scale, ScaleError, Space::*},
+    contrast::{evaluate, Level},
+};
 
 #[test]
 fn transparent_hex_keeps_hidden_rgb_and_alpha() {
@@ -98,11 +101,9 @@ fn polar_spaces_cover_all_quadrants_and_neutrals() {
     }
 }
 
-#[test]
-fn scale_interpolates_oklch_from_the_exact_500_anchor() {
-    use alloy_engine::color::{Endpoint, Scale};
-    let anchor = Color::new(Oklch, [0.6, 0.2, 350.], 0.4).unwrap();
-    let config = Scale {
+fn ramp(anchor: u16) -> Scale {
+    Scale {
+        anchor,
         light: Endpoint {
             lightness: 0.96,
             chroma: 0.04,
@@ -113,18 +114,127 @@ fn scale_interpolates_oklch_from_the_exact_500_anchor() {
             chroma: 0.1,
             hue_shift: -60.,
         },
-    };
-    let shades = config.generate(anchor).unwrap();
-    assert_eq!(shades, config.generate(anchor).unwrap());
-    assert_eq!(shades.map(|(step, _)| step), alloy_engine::PRIMITIVE_STEPS);
-    assert_eq!(shades[4], (500, anchor));
-    near(shades[0].1.coordinates(), [0.96, 0.04, 30.], 1e-12);
-    near(shades[2].1.coordinates(), [0.78, 0.12, 10.], 1e-12);
-    near(shades[6].1.coordinates(), [0.4, 0.15, 320.], 1e-12);
-    near(shades[8].1.coordinates(), [0.2, 0.1, 290.], 1e-12);
+        lock: None,
+    }
+}
+
+fn shade(shades: &[(u16, Color)], step: u16) -> Color {
+    shades.iter().find(|(s, _)| *s == step).unwrap().1
+}
+
+#[test]
+fn scale_interpolates_oklch_from_the_exact_500_anchor() {
+    let seed = Color::new(Oklch, [0.6, 0.2, 350.], 0.4).unwrap();
+    let shades = ramp(500).generate(seed).unwrap();
+    assert_eq!(shades, ramp(500).generate(seed).unwrap());
+    assert_eq!(
+        shades.map(|(step, _)| step),
+        [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950]
+    );
+    let at = |step| shade(&shades, step).coordinates();
+    assert_eq!(shade(&shades, 500), seed);
+    near(at(50), [0.96, 0.04, 30.], 1e-12);
+    near(at(300), [0.76, 0.128889, 7.777778], 1e-6);
+    near(at(700), [0.422222, 0.155556, 323.333333], 1e-6);
+    near(at(950), [0.2, 0.1, 290.], 1e-12);
     assert!(shades.iter().all(|(_, c)| c.alpha() == 0.4));
-    let p3 = Color::new(DisplayP3, [1., 0., 0.], 0.).unwrap();
-    assert_eq!(config.generate(p3).unwrap()[4].1, p3);
+}
+
+#[test]
+fn scale_keeps_the_seed_at_any_anchor_and_both_ends_in_place() {
+    let p3 = Color::new(DisplayP3, [1., 0., 0.], 0.5).unwrap();
+    for anchor in alloy_engine::PRIMITIVE_STEPS {
+        let shades = ramp(anchor).generate(p3).unwrap();
+        assert_eq!(shade(&shades, anchor), p3);
+        if anchor != 50 {
+            assert_eq!(shade(&shades, 50).coordinates()[0], 0.96);
+        }
+        if anchor != 950 {
+            assert_eq!(shade(&shades, 950).coordinates()[0], 0.2);
+        }
+    }
+    let seed = Color::new(Oklch, [0.6, 0.2, 350.], 1.).unwrap();
+    let shades = ramp(600).generate(seed).unwrap();
+    near(
+        shade(&shades, 500).coordinates(),
+        [0.665455, 0.170909, 357.272727],
+        1e-6,
+    );
+    assert_eq!(ramp(550).generate(seed), Err(ScaleError::Invalid));
+}
+
+#[test]
+fn contrast_lock_moves_one_step_within_the_ramp_and_keeps_the_seed() {
+    let seed = Color::hex("#3388ff").unwrap();
+    let white = Color::hex("#fff").unwrap();
+    let locked = |step, minimum| {
+        let lock = Some(Lock {
+            step,
+            background: white,
+            minimum,
+        });
+        Scale { lock, ..ramp(500) }.generate(seed)
+    };
+    let ratio = |c: Color| {
+        let exported = Color::hex(&c.to_hex().value).unwrap();
+        evaluate(exported, &[white], 16., 400., Level::A, "")
+            .unwrap()
+            .ratio
+    };
+    let free = ramp(500).generate(seed).unwrap();
+    assert!(ratio(shade(&free, 600)) < 7.);
+    let shades = locked(600, 7.).unwrap();
+    // Reaches the minimum without overshooting it.
+    assert!((7. ..7.1).contains(&ratio(shade(&shades, 600))));
+    assert_eq!(shade(&shades, 500), seed);
+    assert_eq!(shades[..5], free[..5]);
+    let [_, chroma, hue] = shade(&shades, 600).coordinates();
+    assert_eq!(shade(&free, 600).coordinates()[1..], [chroma, hue]);
+    for pair in shades.windows(2) {
+        let l = |c: Color| c.convert(Oklch).coordinates()[0];
+        assert!(l(pair[0].1) >= l(pair[1].1), "{pair:?}");
+    }
+    // A lock that already holds changes nothing.
+    assert_eq!(locked(900, 4.5).unwrap(), free);
+
+    let Err(ScaleError::Anchor { ratio: fixed }) = locked(500, 4.5) else {
+        panic!("the seed cannot move")
+    };
+    assert!((fixed - ratio(seed)).abs() < 1e-12);
+    // No step on the light side is darker than the seed.
+    let Err(ScaleError::Unreachable { best }) = locked(400, 4.5) else {
+        panic!("400 cannot be darker than the seed")
+    };
+    assert!(best < 4.5);
+}
+
+#[test]
+fn css_colors_keep_authored_coordinates_and_alpha() {
+    let read = |s| Color::parse(s).map(|c| (c.space(), c.coordinates(), c.alpha()));
+    assert_eq!(
+        read("color(display-p3 1 0 0 / 0.5)"),
+        Some((DisplayP3, [1., 0., 0.], 0.5))
+    );
+    assert_eq!(
+        read(" OKLCH(62.5% 0.25 29.5deg / 50%) "),
+        Some((Oklch, [0.625, 0.25, 29.5], 0.5))
+    );
+    assert_eq!(read("lab(50% 20 -30)"), Some((Lab, [50., 20., -30.], 1.)));
+    assert_eq!(read("#f800").unwrap().2, 0.);
+    for bad in [
+        "",
+        "red",
+        "oklch(0.6 0.2)",
+        "oklch(0.6 0.2 30 1)",
+        "color(rec2020 1 0 0)",
+        "color(display-p3 1 0 0 / 2)",
+        "lab(nan 0 0)",
+        "oklch(0.6 0.2 30",
+        "oklch(0.6 -0.2 30)",
+        "lch(60 nan 30)",
+    ] {
+        assert!(Color::parse(bad).is_none(), "{bad}");
+    }
 }
 
 #[test]

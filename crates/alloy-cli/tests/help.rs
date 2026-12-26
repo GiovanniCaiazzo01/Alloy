@@ -10,7 +10,7 @@ fn help_prints_usage_and_exits_successfully() {
         assert!(output.status.success());
         assert!(output.stderr.is_empty());
         let help = String::from_utf8(output.stdout).unwrap();
-        assert!(help.contains("9-step color scales"));
+        assert!(help.contains("11-step color scales"));
         assert!(help.contains("Usage: alloy"));
         assert!(help.contains("alloy-studio [studio [DIRECTORY]]"));
         assert!(help.contains("alloy-studio lsp"));

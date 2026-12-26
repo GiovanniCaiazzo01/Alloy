@@ -70,3 +70,16 @@ jobs:
       - run: |
           for name in ${{ matrix.tests }}; do files="$files crates/alloy-cli/tests/$name.test.mjs"; done
           node --test --test-concurrency=2 $files
+
+  # Without caches, so that a dependency nobody declared cannot go unnoticed.
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm run check:integration

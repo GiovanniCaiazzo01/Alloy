@@ -1,0 +1,10 @@
+:root {
+  --font-sans: "Inter", sans-serif;
+
+  --color-primary-500: #2563eb;
+
+  --color-neutral-700: #334155;
+
+  --color-action: var(--color-primary-500);
+  --color-note: var(--color-neutral-700);
+}
