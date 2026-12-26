@@ -86,8 +86,30 @@ def bundle_runtime(stage, node, packages):
     shutil.copy2("portable/licenses.txt", licenses / "studio.txt")
     home = Path(node["exe"]).resolve().parent
     copy_license("Node.js", licenses / "node.txt", home / "LICENSE", home.parent / "LICENSE")
+    (licenses / "rust.txt").write_text(crate_licenses(), encoding="utf-8")
     for terms in PROJECT_TERMS:
         shutil.copy2(terms, stage)
+
+
+def crate_licenses():
+    """License texts of the crates compiled into the executable."""
+    metadata = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--locked", "--format-version", "1"], encoding="utf-8"))
+    texts = []
+    for crate in sorted(metadata["packages"], key=lambda crate: crate["name"]):
+        if not crate["source"]:
+            continue
+        folder = Path(crate["manifest_path"]).parent
+        found = sorted(path for path in folder.iterdir()
+                       if path.is_file() and path.name.upper().startswith(("LICENSE", "UNLICENSE", "COPYING", "NOTICE")))
+        if not found and crate["name"].startswith("oxc_"):
+            # Oxc publishes its crates without the text that its npm package has.
+            found = [Path("node_modules/oxc-parser/LICENSE")]
+        if not found:
+            sys.exit(f"{crate['name']} {crate['version']} has no license file")
+        texts.append(f"{crate['name']} {crate['version']} ({crate['license']})\n\n"
+                     + "\n\n".join(path.read_text(encoding="utf-8") for path in found))
+    return f"\n\n{'-' * 72}\n\n".join(texts)
 
 
 def pack_npm(stage, packages, target, package):
@@ -153,7 +175,7 @@ def main():
         # A clean Windows may lack the Visual C++ runtime.
         build_env["RUSTFLAGS"] = "-C target-feature=+crt-static"
     artifacts = subprocess.check_output([
-        "cargo", "build", "--frozen", "--release", "--features", "studio",
+        "cargo", "build", "--locked", "--release", "--features", "studio",
         "--bin", BINARY, "--target-dir", "target/candidate-build", "--message-format=json",
     ], env=build_env, text=True)
     executable, = [item["executable"] for item in map(json.loads, artifacts.splitlines())

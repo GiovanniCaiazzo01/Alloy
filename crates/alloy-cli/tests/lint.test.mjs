@@ -10,7 +10,7 @@ function workspace(t, config) {
   const write = (file,text) => writeFileSync(root+'/'+file,text)
   write('rules.json',JSON.stringify(config))
   function runLint(...args) {
-    return spawnSync('cargo',['run','--quiet','--frozen','--bin','alloy-studio','--','lint',root,'--config','rules.json',...args],{encoding:'utf8'})
+    return spawnSync('cargo',['run','--quiet','--locked','--bin','alloy-studio','--','lint',root,'--config','rules.json',...args],{encoding:'utf8'})
   }
   function lint(status,...args) {
     const run = runLint(...args)
@@ -134,7 +134,7 @@ test('JSX reports unresolved custom properties at their use and counts known use
 
 test('read-only analyze cannot initialize a baseline through lint options', t => {
   const {root} = workspace(t,{})
-  const run = spawnSync('cargo',['run','--quiet','--frozen','--bin','alloy-studio','--',
+  const run = spawnSync('cargo',['run','--quiet','--locked','--bin','alloy-studio','--',
     'analyze',root,'--lint','--init-baseline','debt.json'])
   assert.equal(run.status,1)
   assert.throws(() => readFileSync(root+'/debt.json'),{code:'ENOENT'})

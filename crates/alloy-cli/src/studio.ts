@@ -52,7 +52,8 @@ async function inspection(request: InspectRequest | ({type:'orbit'} & OrbitActio
     }
     if (request.type === 'orbit') return await (await load()).orbit(request,target)
     if (typeof request.selector !== 'string' || !request.selector.trim()) return reject(400,'Enter a CSS selector.')
-    return await (await load()).inspect(target,request.selector)
+    if (![undefined,'light','dark'].includes(request.theme)) return reject(400,'Choose a light or dark color scheme.')
+    return await (await load()).inspect(target,request.selector,request.theme)
   } catch {
     return reject(503,'Check the Alloy dependencies and install matching Playwright Chromium and its system libraries.')
   }

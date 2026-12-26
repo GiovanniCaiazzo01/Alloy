@@ -42,7 +42,7 @@ for (const file of ['README.md', 'site/README.md', ...pages.map(page => join(doc
 console.log(pages.length, 'guides, navigation and local Markdown links passed')
 
 const css = '--number-gap: var(--number-base);'
-const cargo = ['run', '--quiet', '--frozen', '--bin', 'alloy-studio', '--']
+const cargo = ['run', '--quiet', '--locked', '--bin', 'alloy-studio', '--']
 const run = (...args) => execFileSync('cargo', [...cargo, ...args], { encoding: 'utf8' })
 const source = read(article('index')).match(/'({"base":.+})'/)[1]
 assert(execFileSync('cargo', [...cargo, 'build', '-'], { input: source }).includes(css))

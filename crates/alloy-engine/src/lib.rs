@@ -14,6 +14,7 @@ pub mod css;
 mod dtcg;
 pub use dtcg::{Resolved, ResolvedExport, Resolver};
 pub mod color;
+pub mod graph;
 pub use dtcg::compiler;
 pub mod contrast;
 
