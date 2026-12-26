@@ -1290,6 +1290,8 @@ test('Orbit groups draft impact and keeps simulation limitations visible', {time
   await page.setViewportSize({width:320,height:844})
   await frame.evaluate(el => {el.dir='rtl'; document.documentElement.style.fontSize='200%'})
   assert.ok(await impact.evaluate(el => el.scrollWidth <= el.clientWidth))
+  // The toolbars fill a small screen, which pauses the frame below them.
+  await page.getByText('Locate',{exact:true}).click()
   const preview = frame.getByLabel('Preview simulation')
   await preview.selectOption('forced')
   await frame.getByText(/system palettes/).waitFor()

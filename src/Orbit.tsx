@@ -269,7 +269,7 @@ export default function Orbit({theme, prefix, token, workspace}: {
       {draft && <code>{draft.join(" ")}</code>}
       {!playing && <span role="status">{message}</span>}
     </div>
-    {token && !!roles.length && <div className="orbitTools" inert={playing}>
+    {token && !!roles.length && frames.some(f => f.scene===local) && <div className="orbitTools" inert={playing}>
       <strong>Project</strong>
       <select aria-label="Project role" value={role} onChange={e => setRole(e.target.value)}>
         {roles.map(name => <option key={name}>{name}</option>)}
