@@ -176,7 +176,11 @@ impl Reader<'_> {
 
     fn eat(&mut self, byte: u8) -> bool {
         let found = self.peek() == byte;
-        self.pos += usize::from(found);
+        // Rust 1.85 miscompiles `self.pos += usize::from(found)` in release
+        // builds: the position stays the same and reading never ends.
+        if found {
+            self.pos += 1;
+        }
         found
     }
 

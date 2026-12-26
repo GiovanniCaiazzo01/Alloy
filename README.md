@@ -1158,7 +1158,7 @@ dependencies and matching Chromium to exercise this workflow.
 
 ### Search the component registry
 
-Use the same checkout and prerequisites as `styles`. Run
+Component searches need no Node.js. The other `analyze` options still do. Run
 `cargo run --locked --bin alloy-studio -- analyze . --name Button` or use the
 built binary. The existing `alloy` binary accepts the same command.
 
@@ -1175,7 +1175,11 @@ file or JSX tag, including aliases. Supply an exact relative `file:line` or
 filters to narrow results. The first line of each text entry gives the
 definition's editor location.
 
-JSON version 1 has `version`, `components` and `incomplete` (paths). Components
+`No matching components` means that every file was read. When some files were
+not, the message says that the search is incomplete.
+
+JSON version 1 has `version`, `components`, `incomplete` (paths) and `reasons`
+(one per path). Components
 sort by name then definition address. Consumer locations sort by file and
 source position. Lines and UTF-16 columns start at one. JS offsets follow
 `styles`. CSS definitions use zero-based half-open UTF-8 byte ranges
@@ -1197,7 +1201,8 @@ scope. A resolved JSX use in a `.story`, `.stories`, `.test`, `.spec` or
 component, means `present`. A filename candidate alone or incomplete analysis
 of that coverage category means `unknown` when no direct match exists.
 Otherwise the result is `missing`. Syntax errors, unsupported story files and
-unresolved component references in coverage files appear in `incomplete`.
+unresolved component references in coverage files appear in `incomplete`. A
+component from an npm package is unresolved because packages are not indexed.
 Indirect wrapper coverage, runtime rendering and test success are outside the
 report. Run `node --test crates/alloy-cli/tests/*.test.mjs` after the frozen build.
 

@@ -3,7 +3,10 @@ use crate::{
     discover::{discover, pretty, Detail},
     node_command, script,
     server::hash::sha256,
-    source::styles::styles,
+    source::{
+        registry::{registry, Query},
+        styles::styles,
+    },
     workspace_file,
 };
 use alloy_engine::{parse_json, JsonNode as Json};
@@ -40,6 +43,15 @@ pub fn run(command: &OsString, root: PathBuf, args: Vec<OsString>) -> ExitCode {
             print(format!("{report}\n").as_bytes())?;
             Ok(true)
         }));
+    }
+    if command == "analyze" {
+        let text: Vec<_> = args.iter().map(|a| a.to_string_lossy().into()).collect();
+        if let Some(query) = Query::parse(&text) {
+            return finish(registry(&root, &query).and_then(|report| {
+                print(report.as_bytes())?;
+                Ok(true)
+            }));
+        }
     }
     let has = |flag: &str| args.iter().any(|arg| arg == flag);
     let watching = command == "analyze" && has("--watch");

@@ -1,7 +1,7 @@
 //! Class and style attributes in Vue and Svelte markup. Bindings are read as
 //! literals only, and never looked up in the component script.
 use super::{
-    modules::{Element, Modules},
+    modules::{Block, Element, Modules},
     tree::{node, Id, Name, Tree, Value},
 };
 use oxc_span::SourceType;
@@ -224,6 +224,7 @@ pub fn read(modules: &mut Modules, module: usize, file: &str, source: &str) {
     let svelte = file.ends_with(".svelte");
     let name = file.rsplit('/').next().unwrap_or(file);
     let component: Name = name.rsplit_once('.').map_or(name, |(stem, _)| stem).into();
+    let (mut blocks, mut incomplete) = (Vec::new(), None);
     let tree = &mut modules.tree;
     let mark = |tree: &mut Tree, kind: &str, name: &str, start: usize, end: usize| {
         let id = tree.add(kind, vec![("name", Value::Text(name.into()))]);
@@ -258,11 +259,28 @@ pub fn read(modules: &mut Modules, module: usize, file: &str, source: &str) {
                     rest.starts_with('>').then_some((at + offset, after))
                 });
             let (end, after) = ends.next().unwrap_or((source.len(), source.len()));
+            if end == source.len() {
+                incomplete.get_or_insert(format!("unclosed <{}>", tag.name));
+            }
             if svelte && tag.name == "script" {
-                if let Ok(program) = tree.parse(&source[tag.end..end], SourceType::ts()) {
-                    let body = tree.list(program, "body").iter().filter_map(node);
-                    imports.extend(body.filter(|id| &*tree[*id].kind == "ImportDeclaration"));
+                match tree.parse(&source[tag.end..end], SourceType::ts()) {
+                    Ok(program) => {
+                        let body = tree.list(program, "body").iter().filter_map(node);
+                        imports.extend(body.filter(|id| &*tree[*id].kind == "ImportDeclaration"));
+                    }
+                    Err(error) => {
+                        incomplete.get_or_insert(format!("syntax error: {error}"));
+                    }
                 }
+            }
+            if tag.name == "style" {
+                let found = attributes(tag.attributes).into_iter();
+                let found = found.map(|a| (a.name.into(), a.text.unwrap_or("").into()));
+                blocks.push(Block {
+                    start: tag.end,
+                    end,
+                    attributes: found.collect(),
+                });
             }
             at = after;
         } else if svelte || depth > 0 {
@@ -270,6 +288,7 @@ pub fn read(modules: &mut Modules, module: usize, file: &str, source: &str) {
             let attributes = values(tree, module, &tag, svelte);
             let named = svelte && tag.name.starts_with(|c: char| c.is_ascii_uppercase());
             elements.push(Element {
+                node: None,
                 name: named.then(|| mark(tree, "JSXIdentifier", tag.name, start, end)),
                 component: Some(component.clone()),
                 attributes,
@@ -280,5 +299,14 @@ pub fn read(modules: &mut Modules, module: usize, file: &str, source: &str) {
         // Pages can hold only text or render only their children.
         id = Some(mark(tree, "Identifier", &component, 0, 0));
     }
+    if depth > 0 {
+        incomplete.get_or_insert("unclosed <template>".into());
+    } else if id.is_none() {
+        incomplete.get_or_insert("no <template>".into());
+    }
+    if let Some(reason) = incomplete {
+        modules.skip(file, &reason);
+    }
+    modules.list[module].blocks = blocks;
     modules.template(module, id, elements, imports);
 }

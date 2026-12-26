@@ -142,6 +142,31 @@ test('embedded palette opens indexed definitions at their source coordinates', {
   }
 })
 
+test('a renamed export opens at its new position', {timeout:20000}, async t => {
+  const {url,root,write} = await launch(t)
+  write('Icon.tsx','export function Icon() { return <i/> }')
+  write('Page.tsx',"import {Icon} from './Icon'\nexport const Page = () => <Icon/>")
+  const page = await studioPage(t)
+  page.setDefaultTimeout(5000)
+  await page.goto(url.href)
+  await page.getByText(/nodes indexed/).waitFor()
+  const open = async name => {
+    await page.keyboard.press('Control+k')
+    const search = page.getByRole('combobox',{name:/Search commands/})
+    await search.fill(name)
+    await page.getByRole('option',{name:new RegExp(name)}).first().waitFor()
+    await search.press('Enter')
+    return page.getByRole('link',{name:'Open in VS Code'}).getAttribute('href')
+  }
+  const target = 'vscode://file'+encodeURI(root)+'/Icon.tsx:'
+  assert.equal(await open('Icon'),target+'1:17')
+  await page.keyboard.press('Escape')
+  write('Icon.tsx','// Moved\nexport function Glyph() { return <i/> }')
+  write('Page.tsx',"import {Glyph} from './Icon'\nexport const Page = () => <Glyph/>")
+  await page.getByRole('button',{name:'Reindex'}).click()
+  assert.equal(await open('Glyph'),target+'2:17')
+})
+
 async function stories(t) {
   const requests = []
   const server = createServer((req,res) => {

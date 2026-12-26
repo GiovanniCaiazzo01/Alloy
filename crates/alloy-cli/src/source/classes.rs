@@ -2,7 +2,7 @@
 use super::{
     modules::{Found, Modules},
     template::space,
-    tree::{node, Id, Value},
+    tree::{node, Id, Name, Value},
 };
 use std::collections::HashSet;
 
@@ -47,6 +47,10 @@ enum Choice {
 pub struct Classes {
     pub origins: Vec<Origin>,
     pub unknown: bool,
+    /// Axes and names of the recipe variants a call can choose.
+    pub choices: Vec<(String, String)>,
+    /// Keys of a finite map, with the name of the variable that selects one.
+    pub maps: Vec<(Name, Vec<String>)>,
     seen: HashSet<Id>,
 }
 
@@ -57,26 +61,26 @@ pub fn classes(modules: &Modules, expression: Id) -> Classes {
 }
 
 impl Modules {
-    fn kind(&self, id: Id) -> &str {
+    pub fn kind(&self, id: Id) -> &str {
         &self.tree[id].kind
     }
 
-    fn known(&self, id: Option<Id>) -> Option<Id> {
+    pub fn known(&self, id: Option<Id>) -> Option<Id> {
         self.resolve(id).map(|found| found.node)
     }
 
     /// The value of an expression that resolves to a literal.
-    fn literal(&self, id: Option<Id>) -> Option<&Value> {
+    pub fn literal(&self, id: Option<Id>) -> Option<&Value> {
         let id = self.known(id).filter(|id| self.kind(*id) == "Literal")?;
         Some(self.tree.get(id, "value"))
     }
 
-    fn value(&self, property: Id) -> Option<Id> {
+    pub fn value(&self, property: Id) -> Option<Id> {
         self.tree.child(property, "value")
     }
 
     /// Static name of an object property.
-    fn key(&self, property: Id) -> Option<String> {
+    pub fn key(&self, property: Id) -> Option<String> {
         let tree = &self.tree;
         let key = tree.child(property, "key")?;
         if tree.get(property, "computed") == &Value::Bool(true) {
@@ -155,7 +159,7 @@ impl Modules {
 }
 
 /// A primitive written the way JavaScript turns it into a property name.
-fn spelling(value: &Value) -> Option<String> {
+pub fn spelling(value: &Value) -> Option<String> {
     match value {
         Value::Null => Some("null".into()),
         Value::Bool(value) => Some(value.to_string()),
@@ -262,6 +266,7 @@ impl Classes {
                 if wanted.as_ref().is_some_and(|wanted| *wanted != choice) {
                     continue;
                 }
+                self.choices.push((axis.clone(), choice.clone()));
                 let variant = vec![(axis.clone(), Value::Text(choice.as_str().into()))];
                 self.visit(modules, modules.value(property), Some(&variant), true);
             }
@@ -392,6 +397,11 @@ impl Classes {
                 match key {
                     // Any entry of a finite map can be chosen.
                     None => {
+                        let name = child("property").filter(|id| modules.kind(*id) == "Identifier");
+                        if let Some(name) = name.and_then(|id| tree.text(id, "name")) {
+                            let keys = map.0.iter().map(|(key, _)| key.clone());
+                            self.maps.push((name.clone(), keys.collect()));
+                        }
                         for (_, property) in map.0 {
                             self.visit(modules, modules.value(property), variant, wrapped);
                         }
