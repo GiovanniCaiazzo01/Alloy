@@ -80,8 +80,8 @@ Windows x64 are [checked on native runners](DISTRIBUTION.md#check-every-platform
 Linux ARM64 and macOS Intel are unverified. See [candidate packages](DISTRIBUTION.md#private-candidates)
 for archives, offline npm, Homebrew and AUR recipes, checksum verification and uninstall steps.
 
-To install from this checkout with Cargo, use Rust 1.85+ with the wasm32-unknown-unknown target, Node.js 24+,
-Python 3.11+ and npm. Keep the checkout and its
+To install from this checkout with Cargo, use Rust 1.85+ with the wasm32-unknown-unknown target, Node.js 24+
+and npm. Keep the checkout and its
 dependencies in place for analysis. Ensure Cargo’s install bin directory is on PATH.
 
 ```sh
@@ -93,7 +93,7 @@ alloy-studio --help
 
 ## Launch local Studio
 
-Use Node.js 24+, Python 3.11+ and the Rust toolchain below. From the trusted
+Use Node.js 24+ and the Rust toolchain below. From the trusted
 Alloy checkout, build the single-file editor and
 embed it in the native launcher.
 
@@ -118,7 +118,7 @@ not run Git, hooks or project scripts.
 ### Open a project without Node.js
 
 If Node.js 24+ is not on PATH, Studio still opens and indexes CSS custom properties
-and their aliases across every package. Discovery needs Python 3.11+.
+and their aliases across every package.
 **Activity** counts the source files in each package that need Node.js for
 component and route analysis. **Edit source** and page inspection also need
 it. After installing Node.js, restart Studio and select **Reindex**.
@@ -562,8 +562,7 @@ WebAssembly. The browser runs it without a Rust installation.
   dependency-free `no_std` library keeps browser access and file I/O out of
   the domain code.
 - `crates/alloy-cli` builds the `alloy` binary. It compiles tokens and discovers frontend
-  workspaces. Discovery and its integration tests require a trusted Python
-  3.11+ interpreter on PATH as `python3`.
+  workspaces.
 
 Run these commands from the repository root. Cargo’s `--frozen` flag uses
 the committed lockfile and disables network access.
@@ -873,8 +872,7 @@ grammar. Markup matches are candidates and may include examples in comments.
 
 From the Alloy checkout, run `cargo run --frozen -p alloy-cli -- discover ./path/to/project`.
 The built binary accepts `alloy discover [DIRECTORY]` and defaults to the current
-directory. It runs the embedded scanner in isolated mode with the Python
-standard library. It does not install dependencies, invoke package managers,
+directory, which can be the repository root or one package. It does not install dependencies, invoke package managers,
 import project modules or evaluate scripts and configuration files as code.
 
 The JSON report lists the package manager from `packageManager` or pnpm,
@@ -892,14 +890,15 @@ The scanner uses a simple block or inline `packages` list in
 Nested manifests start new package boundaries. The scanner skips symlinks,
 nested Git repositories, dependency directories and common generated trees.
 Nested `.gitignore`, `.ignore` and `.alloyignore` rules support directory
-patterns, root anchoring, wildcards and `!` exceptions.
+patterns, root anchoring, wildcards and `!` exceptions. Links are never followed.
 
 Optionally place `alloy.toml` at the scan root. Paths use forward slashes.
 `*`, `?` and character classes match within a segment, and `**` spans
 segments. Roots replace workspace patterns and select directories with a
 package.json. Use `.` to include the root itself. Exclusions are relative to
 the scan root. Per-package entry patterns replace detection for that field
-and match only visible files inside the package.
+and match only visible files inside the package. The file accepts tables, strings
+and arrays. Multi-line strings and arrays of tables are reported as errors.
 
 ```toml
 roots = ["apps/*", "packages/*"]
@@ -918,7 +917,7 @@ storybook = ["docs/.storybook/main.ts", "docs/**/*.stories.tsx"]
 
 From the Alloy checkout, install the locked dependencies with `npm ci --ignore-scripts`
 and run `cargo run --frozen -p alloy-cli -- styles ./path/to/project`. This command
-requires Python 3.11+, Node.js 24+ and the build checkout with its Node dependencies.
+requires Node.js 24+ and the build checkout with its Node dependencies.
 It defaults to the current directory and uses the same workspace selection and
 ignore rules as discovery. Oxc parses JS (including JSX), JSX, TS and TSX without
 executing the scanned code. A syntax error fails the scan with a file diagnostic.
@@ -982,8 +981,7 @@ to assess compliance.
 Run `cargo run --quiet --frozen --bin alloy-studio -- mcp ./project` from
 the build checkout, or configure a local stdio client to launch the built
 `alloy-studio` binary with arguments `mcp` and the workspace directory.
-The server uses the same static analyzer as the registry (Python 3.11+,
-Node.js 24+ and the checkout with installed npm dependencies). It needs no
+The server uses the same static analyzer as the registry (Node.js 24+ and the checkout with installed npm dependencies). It needs no
 provider key, network connection or write access to the project.
 
 Stdio is the default and uses the current directory if omitted. Each valid
@@ -1307,7 +1305,7 @@ for (const path of causes.paths) console.log(path.map(i => causes.edges[i]))
 ### CSS language server
 
 Run `alloy-studio lsp` over standard input and output for one local workspace.
-Build from the checkout with Node.js 24 and Python 3.11+ on PATH.
+Build from the checkout with Node.js 24 on PATH.
 Run these commands from the Alloy repository.
 
 ```sh

@@ -41,14 +41,8 @@ jobs:
         with:
           node-version: 24
       - uses: actions/setup-python@v5
-        if: runner.os != 'macOS'
         with:
           python-version: '3.13'
-      # Candidates need an interpreter that does not depend on a system framework.
-      - if: runner.os == 'macOS'
-        run: |
-          pipx run uv python install 3.13
-          dirname "$(pipx run uv python find 3.13)" >> "$GITHUB_PATH"
       - run: npm ci
       - run: npx playwright install chromium
       - run: $([ "$RUNNER_OS" = Windows ] && echo python || echo python3) scripts/candidate.py
