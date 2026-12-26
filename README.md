@@ -111,6 +111,18 @@ support Rust-only builds. Rebuild with `npm run build:studio` after UI changes.
 The HTML, styles, scripts and server are embedded. Indexing uses the existing
 checkout's analyzer modules and locked dependencies at runtime.
 
+The toolbar shows the project directory, branch and short revision in every
+view. Studio reads them from Git's files each time the index changes. It does
+not run Git, hooks or project scripts.
+
+### Open a project without Node.js
+
+If Node.js is not on PATH, Studio still opens and indexes CSS custom properties
+and their aliases across every package. Discovery needs Python 3.11+.
+**Activity** counts the source files in each package that need Node.js for
+component and route analysis. **Edit source** and page inspection also need
+it. After installing Node.js, restart Studio and select **Reindex**.
+
 The server listens on an ephemeral IPv4 loopback port and checks Host and
 browser Origin. The read-only index covers the selected directory. Studio starts indexing on connection. The project selector shows the
 directory name and Graph shows the indexed dependencies. Portable theme edits stay in the browser. Select **Reindex** after external
@@ -140,6 +152,11 @@ Authenticated clients can POST the [patch commands](src/studioProtocol.ts)
 to `/patch`. Use the registry range revision and value for each edit.
 Preview or rebase returns the batch ID for apply, which returns an undo ID.
 Apply and undo accept only the command type and ID. A conflict returns 409.
+Switching branches also returns 409 until you reindex.
+
+`GET /api` returns the workspace snapshot, and `/events` sends each update over
+a WebSocket. Both use the [`StudioEvent`](src/studioProtocol.ts) format, with
+`version` set to 1.
 
 Press **Ctrl+K** or **Cmd+K** to find commands, tokens and components.
 Change the shortcut in the palette. Use the arrow keys and Enter to select a

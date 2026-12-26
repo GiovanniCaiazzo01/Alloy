@@ -1,7 +1,8 @@
 import { createServer } from 'node:http'
 import assert from 'node:assert/strict'
-import { watch, readFileSync, renameSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
-import { resolve, join } from 'node:path'
+import { cpSync, mkdtempSync, watch, readFileSync, renameSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
+import { basename, resolve, join } from 'node:path'
+import { execFileSync } from 'node:child_process'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from '@playwright/test'
@@ -1025,4 +1026,163 @@ test('keyboard source journey traces, previews, verifies and undoes after reopen
   await press('Enter')
   await page.getByText('Undo verified').waitFor()
   assert.equal(read(),css)
+})
+
+// Leave only Python on PATH, so that nothing can start Node.js.
+function withoutNode(t) {
+  const bin = mkdtempSync(resolve('target/bin-'))
+  t.after(() => rmSync(bin,{recursive:true,force:true}))
+  const python = execFileSync('python3',['-c','import sys; print(sys.executable)'],{encoding:'utf8'}).trim()
+  symlinkSync(python,join(bin,'python3'))
+  return {...process.env,PATH:bin}
+}
+
+function twoPackages({root,write}) {
+  const sentinel = join(root,'..','sentinel-'+basename(root))
+  const run = 'touch '+JSON.stringify(sentinel)
+  mkdirSync(join(root,'packages/shop'),{recursive:true})
+  mkdirSync(join(root,'packages/theme'),{recursive:true})
+  write('package.json',JSON.stringify({private:true,workspaces:['packages/*'],scripts:{preinstall:run,prepare:run}}))
+  write('packages/theme/package.json',JSON.stringify({name:'@store/theme',scripts:{postinstall:run}}))
+  write('packages/shop/package.json','{"name":"@store/shop"}')
+  write('packages/theme/theme.css','/* é🎨 */ :root { --brand: #123456;\r\n  --action: var(--brand);\r\n}\r\n.dark { --action: var(--brand); --lost: var(--absent) }\n')
+  write('packages/shop/shop.css','.pay { color: var(--action) }\n:root { --pay: calc(var(--action) + var(--action)) }\n')
+  write('packages/shop/Pay.tsx','export function Pay() { return <button className="pay">Pay</button> }\n')
+  const git = (...args) => execFileSync('git',['-c','user.name=Test','-c','user.email=test@example.invalid',...args],{cwd:root,encoding:'utf8'}).trim()
+  git('init','-q','-b','feature/brand')
+  git('add','.')
+  git('commit','-qm','first')
+  const hook = join(root,'.git/hooks/monitor')
+  writeFileSync(hook,'#!/bin/sh\n'+run+'\n',{mode:0o755})
+  git('config','core.fsmonitor',hook)
+  return {sentinel,revision:readFileSync(join(root,'.git/refs/heads/feature/brand'),'utf8').trim(),git}
+}
+
+async function indexed(request) {
+  await request({type:'index'})
+  for (;;) {
+    const event = await (await request()).json()
+    if (!['idle','indexing','linking'].includes(event.status)) return event
+    await delay(50)
+  }
+}
+
+test('Rust serves a two-package workspace without Node on PATH', {timeout:30000}, async t => {
+  const studio = await launch(t,{env:withoutNode(t)})
+  const {url,root,request,write} = studio
+  const {sentinel,revision} = twoPackages(studio)
+  t.after(() => rmSync(sentinel,{force:true}))
+  const outside = mkdtempSync(resolve('target/sibling-'))
+  t.after(() => rmSync(outside,{recursive:true,force:true}))
+  writeFileSync(join(outside,'private.css'),':root { --private: red }')
+  symlinkSync(join(outside,'private.css'),join(root,'packages/theme/link.css'))
+  symlinkSync(outside,join(root,'packages/theme/escape'))
+
+  for (const headers of [{authorization:''},{authorization:'Bearer '+'0'.repeat(64)}])
+    assert.equal((await request({type:'index'},headers)).status,401)
+  for (const path of ['../'+basename(outside),outside,'packages/theme/escape'])
+    assert.equal((await request({type:'index',path})).status,403)
+
+  const event = await indexed(request)
+  assert.equal(event.status,'ready',event.error)
+  assert.equal(event.version,1)
+  assert.equal(event.root,root)
+  assert.equal(event.branch,'feature/brand')
+  assert.equal(event.revision,revision)
+  assert.doesNotMatch(JSON.stringify(event),/private/)
+  assert.ok(event.snapshot.incomplete.some(item =>
+    item.source.file === 'packages/shop' && /1 source file needs Node\.js/.test(item.reason)))
+
+  // The analyzers that need Node report the same tokens for the same files.
+  const full = await launch(t)
+  for (const file of ['package.json','packages']) cpSync(join(root,file),join(full.root,file),{recursive:true})
+  rmSync(join(full.root,'theme.css'))
+  rmSync(join(root,'theme.css'))
+  const native = await indexed(request)
+  const node = await indexed(full.request)
+  const nodes = item => !item.includes('@packages/shop/Pay') && !item.startsWith('route:')
+  assert.deepEqual(native.registry,node.registry.filter(item => item.kind === 'token'))
+  assert.deepEqual(native.snapshot.nodes,node.snapshot.nodes.filter(nodes))
+  assert.deepEqual(native.snapshot.edges,node.snapshot.edges.filter(edge => nodes(edge.to)))
+  const missing = item => item.reason === 'missing token definition'
+  assert.deepEqual(native.snapshot.incomplete.filter(missing),node.snapshot.incomplete.filter(missing))
+  assert.equal(native.snapshot.incomplete.filter(missing).length,1)
+
+  const page = await studioPage(t)
+  page.setDefaultTimeout(5000)
+  await page.route('https://**', route => route.abort())
+  await page.goto(url.href)
+  const button = name => page.getByRole('button',{name,exact:true})
+  const toolbar = page.getByRole('region',{name:'Local workspace'})
+  await toolbar.getByText(/nodes indexed/).waitFor()
+  for (const view of ['Overview','Studio','Components','Graph','Preview','Audit','Changes','Orbit']) {
+    await button(view).click()
+    for (const text of [basename(root),'feature/brand',revision.slice(0,7)])
+      assert.ok(await toolbar.getByText(text).first().isVisible(),view+' hides '+text)
+  }
+  write('packages/theme/theme.css',readFileSync(join(root,'packages/theme/theme.css')))
+  await button('Edit source').click()
+  await page.getByLabel('--brand in packages/theme/theme.css').fill('red')
+  await button('Preview changes').click()
+  await page.getByText('Editing source files needs Node.js 24 or newer. Install it, then try again.').waitFor()
+  assert.throws(() => readFileSync(sentinel),{code:'ENOENT'})
+})
+
+test('a portable document opens separately and leaves the project unchanged', {timeout:30000}, async t => {
+  const studio = await launch(t)
+  const {url,root} = studio
+  const {sentinel} = twoPackages(studio)
+  t.after(() => rmSync(sentinel,{force:true}))
+  const files = ['theme.css','package.json','packages/theme/theme.css','packages/shop/shop.css','packages/shop/Pay.tsx']
+  const read = () => files.map(file => readFileSync(join(root,file),'utf8'))
+  const before = read()
+  const page = await studioPage(t)
+  page.setDefaultTimeout(5000)
+  await page.route('https://**', route => route.abort())
+  await page.goto(url.href)
+  const button = name => page.getByRole('button',{name,exact:true})
+  const toolbar = page.getByRole('region',{name:'Local workspace'})
+  await toolbar.getByText(/nodes indexed/).waitFor()
+  const indexedText = await toolbar.innerText()
+  const project = page.getByRole('button',{name:/^Open project/})
+  const name = await project.innerText()
+  const hex = page.getByLabel('HEX',{exact:true})
+  await button('primary.500').click()
+  await hex.fill('#123456')
+  await hex.press('Enter')
+
+  await project.click()
+  await button('Create design system').click()
+  await page.getByLabel('Project name').fill('Portable')
+  await button('Create design system').click()
+  await button('Import').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.locator('input[type=file]').setInputFiles({name:'portable.json',mimeType:'application/json',
+    buffer:Buffer.from(JSON.stringify({format:'alloy/1',theme:{name:'Portable',fontFamily:'Inter',
+      primitives:{primary:{500:'#abcdef'}},semantics:[],typography:{},breakpoints:{}}}))})
+  await dialog.getByRole('button',{name:'Replace',exact:true}).click()
+  await dialog.getByRole('button',{name:'Apply import',exact:true}).click()
+  await button('primary.500').click()
+  assert.equal((await hex.inputValue()).toLowerCase(),'#abcdef')
+  assert.equal(await toolbar.innerText(),indexedText)
+
+  await project.click()
+  await page.getByRole('dialog').getByRole('button',{name,exact:true}).click()
+  await button('primary.500').click()
+  assert.equal((await hex.inputValue()).toLowerCase(),'#123456')
+  assert.deepEqual(read(),before)
+})
+
+test('source edits stop when another branch is checked out', {timeout:20000}, async t => {
+  const studio = await launch(t)
+  const {git,sentinel} = twoPackages(studio)
+  rmSync(join(studio.root,'packages/shop/Pay.tsx'))
+  t.after(() => rmSync(sentinel,{force:true}))
+  const {edits,post} = await patchClient(studio,name => name === '--brand' ? 'red' : undefined)
+  const batch = edits.filter(edit => edit.after)
+  const review = await post({type:'preview',edits:batch},200)
+  git('symbolic-ref','HEAD','refs/heads/other')
+  assert.match((await post({type:'apply',id:review.id},409)).error,/branch changed/)
+  git('symbolic-ref','HEAD','refs/heads/feature/brand')
+  await post({type:'apply',id:review.id},200)
 })

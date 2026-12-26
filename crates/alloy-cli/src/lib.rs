@@ -1,5 +1,7 @@
 mod mcp;
+mod server;
 use alloy_engine::PRIMITIVE_STEPS;
+pub use server::serve;
 use std::{
     env,
     process::{Command, ExitCode},
@@ -15,13 +17,31 @@ fn runtime() -> Option<std::path::PathBuf> {
     )
 }
 
+// Write text as a JSON string.
+fn quote(text: &str) -> String {
+    use std::fmt::Write;
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '\0'..='\x1f' => write!(out, "\\u{:04x}", c as u32).unwrap(),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 fn script(name: &str) -> std::path::PathBuf {
     runtime()
         .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src"))
         .join(name)
 }
 
-pub fn inspector_path() -> std::path::PathBuf {
+fn inspector_path() -> std::path::PathBuf {
     match runtime() {
         Some(dir) => dir.join("inspect.mjs"),
         None => script("inspect.ts"),
@@ -41,7 +61,7 @@ const NODE: &str = if cfg!(windows) {
     "bin/node"
 };
 
-pub fn node_command() -> Command {
+fn node_command() -> Command {
     match runtime() {
         Some(dir) => bundled_command(&dir, NODE),
         None => Command::new("node"),

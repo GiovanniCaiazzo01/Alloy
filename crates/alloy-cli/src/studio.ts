@@ -1,138 +1,61 @@
+// Edits CSS files and drives a browser for the Rust server, which owns the
+// session and the workspace state. Each input line is one request and gets one
+// output line with the same id. Requests are already authenticated.
 import { createInterface } from 'node:readline'
-import type { StudioRequest, StudioEvent, PatchRequest, SourceEdit, Definition } from "../../../src/studioProtocol.ts"
-import { spawn, spawnSync, type ChildProcess } from "node:child_process"
+import type { StudioEvent, PatchRequest, InspectRequest, OrbitAction, SourceEdit, Definition } from "../../../src/studioProtocol.ts"
+import { spawnSync } from "node:child_process"
 import { closeSync, constants, fstatSync, openSync, readSync, readFileSync, realpathSync, statSync, ftruncateSync, writeSync } from "node:fs"
-import type { Duplex } from "node:stream"
 import { createHash, randomBytes } from 'node:crypto'
-import { createServer, type IncomingMessage } from 'node:http'
 import { pathToFileURL } from 'node:url'
-import { basename, join, relative, toNamespacedPath } from 'node:path'
+import { join, relative } from 'node:path'
 
-const [, cli, directory, size, inspector] = process.argv
-// Rust canonical paths on Windows use a namespace prefix that Node removes.
-const root = process.platform === 'win32' ? realpathSync(directory) : directory
-if (toNamespacedPath(root) !== toNamespacedPath(directory)) throw Error('Workspace changed')
+const [, cli, root, origin, inspector] = process.argv
 const selected = statSync(root,{bigint:true})
-const html = Buffer.alloc(Number(size))
-let offset = 0
-process.stdin.on('end', shutdown)
-process.stdin.on('data', chunk => {
-  offset += chunk.copy(html,offset)
-  if (offset === html.length) server.listen(0,'127.0.0.1', () => {
-    const address = server.address()
-    if (!address || typeof address === 'string') throw Error('Missing local address')
-    origin = 'http://127.0.0.1:' + address.port
-    console.log(origin + '/#' + token)
-  })
-})
+let state: StudioEvent
 
-const token = randomBytes(32).toString('hex')
-let origin: string
-function local(req: IncomingMessage) {
-  return 'http://' + req.headers.host === origin &&
-    (req.headers.origin === undefined || req.headers.origin === origin)
-}
+createInterface({input:process.stdin}).on('line', async line => {
+  const {id,type,...message} = JSON.parse(line)
+  const reply = type === 'patch' ? edit(message.request,message.state) : await inspection(message.request)
+  process.stdout.write(JSON.stringify({id,...reply}) + '\n')
+}).on('close', () => process.exit())
 
-const server = createServer(async (req,res) => {
-  if (!local(req)) return res.writeHead(403).end()
-  res.setHeader('Cache-Control','no-store')
-  res.setHeader('Referrer-Policy','no-referrer')
-  res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'self' ws://" + req.headers.host + "; frame-ancestors 'none'; base-uri 'none'")
-  if (req.url === '/' && req.method === 'GET') {
-    return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(html)
-  }
-  if (req.url !== '/api' && req.url !== '/patch') return res.writeHead(404).end()
-  if (req.headers.authorization !== 'Bearer '+token) return res.writeHead(401).end()
-  res.setHeader('Content-Type','application/json')
-  if (req.method === 'GET' && req.url === '/api') return res.end(JSON.stringify(state))
-  if (req.method !== 'POST') return res.writeHead(405).end()
+function edit(request: PatchRequest, current: StudioEvent) {
+  state = current
+  const changed = () => state === current ? undefined : state
   try {
-    req.setEncoding('utf8')
-    let body = ''
-    for await (const chunk of req) {
-      body += chunk
-      if (Buffer.byteLength(body) > (req.url === '/patch' ? 65536 : 1024)) return res.writeHead(413).end()
-    }
-    if (req.url === '/patch') {
-      const request = JSON.parse(body)
-      const previous = state
-      try {
-        return res.end(JSON.stringify(patch(request)))
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Source patch failed'
-        // The socket update may arrive after the user discards the draft.
-        const index = request?.type === 'rebase' && previous !== state ? state : undefined
-        return res.writeHead(409).end(JSON.stringify({error:message,index}))
-      }
-    }
-    const request = parseRequest(body)
-    if (request?.type === 'orbit' && request.action !== 'open') {
-      const {orbit} = await import(pathToFileURL(inspector).href)
-      const result = await orbit(request)
-      return res.writeHead(result.code).end(JSON.stringify(result.body))
-    }
-    if (request?.type === 'inspect' || request?.type === 'orbit') {
-      const target = typeof request.url === 'string' && URL.parse(request.url)
-      if (request.authorized !== true || !target || target.protocol !== 'http:' ||
-          !['localhost','127.0.0.1','[::1]'].includes(target.hostname) ||
-          target.username || target.password || target.port === new URL(origin).port) {
-        return res.writeHead(403).end(JSON.stringify({error:'Authorize a local HTTP page outside Studio.'}))
-      }
-      if (request.type === 'inspect' && (typeof request.selector !== 'string' || !request.selector.trim())) {
-        return res.writeHead(400).end(JSON.stringify({error:'Enter a CSS selector.'}))
-      }
-      try {
-        // Resolve Playwright only from the trusted Alloy installation.
-        const {inspect,orbit}: typeof import('./inspect.ts') = await import(pathToFileURL(inspector).href)
-        const result = request.type === 'orbit' ? await orbit(request,target) : await inspect(target,request.selector)
-        return res.writeHead(result.code).end(JSON.stringify(result.body))
-      } catch {
-        return res.writeHead(503).end(JSON.stringify({
-          error:'Check the Alloy dependencies and install matching Playwright Chromium and its system libraries.',
-        }))
-      }
-    }
-    const result = dispatch(request)
-    res.writeHead(result.code).end(JSON.stringify(result.event))
-  } catch {
-    res.writeHead(400).end()
-  }
-})
-
-const workspace = {root,id:randomBytes(16).toString('hex'), workspace:basename(root) || root}
-let state: StudioEvent = {...workspace,sequence:0,status:'idle',stale:false}
-let worker: ChildProcess | undefined
-const clients = new Set<Duplex>()
-
-function publish(status: StudioEvent['status'], snapshot = state.snapshot, error?: string, registry = state.registry) {
-  state = {...workspace, sequence:(state.sequence ?? 0)+1, registry, status, snapshot, error,
-    stale:status !== 'ready' && (!!snapshot || (!!registry && status !== 'linking'))}
-  const message = frame(JSON.stringify(state))
-  for (const socket of clients) {
-    if (socket.writableNeedDrain) socket.destroy()
-    else socket.write(message)
+    const body = patch(request)
+    return {code:200,body,state:changed()}
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Source patch failed'
+    // The socket update may arrive after the user discards the draft.
+    const index = request?.type === 'rebase' ? changed() : undefined
+    return {code:409,body:{error:message,index},state:changed()}
   }
 }
 
-function cancel() {
-  const running = worker
-  worker = undefined
-  if (!running?.pid) return
-  // The graph command starts Python and Node descendants in this group.
+async function inspection(request: InspectRequest | ({type:'orbit'} & OrbitAction)) {
+  const reject = (code:number,error:string) => ({code,body:{error}})
   try {
-    if (process.platform === 'win32') spawnSync('taskkill.exe',['/pid',String(running.pid),'/T','/F'])
-    else process.kill(-running.pid, 'SIGKILL')
+    // Resolve Playwright only from the trusted Alloy installation.
+    const load = (): Promise<typeof import('./inspect.ts')> => import(pathToFileURL(inspector).href)
+    if (request.type === 'orbit' && request.action !== 'open') return await (await load()).orbit(request)
+    const target = typeof request.url === 'string' && URL.parse(request.url)
+    if (request.authorized !== true || !target || target.protocol !== 'http:' ||
+        !['localhost','127.0.0.1','[::1]'].includes(target.hostname) ||
+        target.username || target.password || target.port === new URL(origin).port) {
+      return reject(403,'Authorize a local HTTP page outside Studio.')
+    }
+    if (request.type === 'orbit') return await (await load()).orbit(request,target)
+    if (typeof request.selector !== 'string' || !request.selector.trim()) return reject(400,'Enter a CSS selector.')
+    return await (await load()).inspect(target,request.selector)
   } catch {
-    // Already exited before the close event.
+    return reject(503,'Check the Alloy dependencies and install matching Playwright Chromium and its system libraries.')
   }
 }
 
-function shutdown() {
-  cancel()
-  process.exit()
+function publish(snapshot: StudioEvent['snapshot'], registry: Definition[]) {
+  state = {...state,sequence:(state.sequence ?? 0)+1,registry,status:'ready',snapshot,error:undefined,stale:false}
 }
-process.on('SIGINT', shutdown)
-process.on('SIGTERM', shutdown)
 
 function checkRoot() {
   const current = statSync(root,{bigint:true})
@@ -144,123 +67,6 @@ function checkRoot() {
 const graphArgs = ['analyze',root,'--graph']
 const scanEnv = {...process.env,ALLOY_STUDIO_SCAN:'1'}
 const prefix = 'studio:linking '
-
-function index() {
-  publish('indexing')
-  try {
-    checkRoot()
-    const job = spawn(cli,graphArgs, {
-      detached:process.platform !== 'win32', stdio:['ignore','pipe','pipe'],
-      env:scanEnv,
-    })
-    worker = job
-    createInterface({input:job.stderr}).on('line', line => {
-      if (worker !== job || !line.startsWith(prefix)) return
-      try {
-        publish('linking',state.snapshot,undefined,JSON.parse(line.slice(prefix.length)))
-      } catch {
-        cancel()
-        publish('error',state.snapshot,'Cannot read the registry. Retry indexing.')
-      }
-    })
-    const chunks: Buffer[] = []
-    job.stdout.on('data', chunk => chunks.push(chunk))
-    let failedToStart = false
-    job.on('error', () => { failedToStart = true })
-    job.on('close', code => {
-      if (worker !== job) return
-      worker = undefined
-      if (failedToStart) return publish('error',state.snapshot,'Cannot start the analyzer. Check the installation and retry.')
-      try {
-        if (code !== 0) throw Error()
-        publish('ready', JSON.parse(Buffer.concat(chunks).toString()))
-      } catch {
-        publish('error',state.snapshot,'Indexing failed. Check workspace configuration and retry.')
-      }
-    })
-  } catch {
-    publish('error',state.snapshot,'Workspace unavailable. Restore the directory and retry.')
-  }
-}
-
-function parseRequest(body: string) {
-  try {
-    return JSON.parse(body)
-  } catch {
-    return undefined
-  }
-}
-
-function dispatch(request: StudioRequest | undefined) {
-  const reject = (code:number,error:string) => ({
-    code,event:{...state,status:'error',error} satisfies StudioEvent,
-  })
-  if (request === undefined) return reject(400,'Expected JSON')
-  if (!request || !['index','cancel'].includes(request.type)) return reject(400,'Unknown request')
-  // Only the launch directory is addressable. Never join client input to it.
-  if ('path' in request && request.path !== '.') return reject(403,'Outside selected workspace')
-  if (request.type === 'index' && !worker) index()
-  if (request.type === 'cancel' && worker) {
-    cancel()
-    publish('cancelled')
-  }
-  return {code:200,event:state}
-}
-
-function frame(text: string) {
-  const data = Buffer.from(text)
-  const size = data.length
-  const head = Buffer.alloc(size < 126 ? 2 : size <= 65535 ? 4 : 10)
-  head[0] = 0x81
-  head[1] = head.length === 2 ? size : head.length === 4 ? 126 : 127
-  if (head.length === 4) head.writeUInt16BE(size,2)
-  if (head.length === 10) head.writeBigUInt64BE(BigInt(size),2)
-  return Buffer.concat([head,data])
-}
-
-server.on('upgrade',(req,socket,head) => {
-  const key = req.headers['sec-websocket-key']
-  if (!local(req) || req.headers.origin !== origin || req.method !== 'GET' ||
-      req.url !== '/events' || req.headers.upgrade?.toLowerCase() !== 'websocket' ||
-      req.headers['sec-websocket-version'] !== '13' || !key || !/^[\w+/]{22}==$/.test(key) ||
-      req.headers['sec-websocket-protocol'] !== token) {
-    return socket.destroy()
-  }
-  const accept = createHash('sha1').update(key+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
-  socket.write(['HTTP/1.1 101 Switching Protocols','Upgrade: websocket','Connection: Upgrade',
-    'Sec-WebSocket-Accept: '+accept,'Sec-WebSocket-Protocol: '+token,'',''].join('\r\n'))
-  clients.add(socket)
-  socket.on('error',() => socket.destroy())
-  socket.on('close',() => clients.delete(socket))
-  socket.on('end',() => socket.end())
-  socket.write(frame(JSON.stringify(state)))
-
-  // Commands fit in one short, masked text frame. Reject extensions,
-  // fragmentation and larger payloads before buffering their contents.
-  let pending = Buffer.alloc(0)
-  function receive(chunk: Buffer) {
-    pending = Buffer.concat([pending,chunk])
-    while (pending.length >= 2) {
-      const opcode = pending[0]
-      const size = pending[1] & 127
-      if (!(pending[1] & 128) || size > 125 || ![0x81,0x88,0x89,0x8a].includes(opcode)) {
-        return socket.destroy()
-      }
-      if (pending.length < 6 + size) return
-      const data = pending.subarray(6,6+size)
-      for (let i=0;i<size;i++) data[i] ^= pending[2+i%4]
-      pending = pending.subarray(6+size)
-      if (opcode === 0x88) return socket.end(Buffer.from([0x88,0]))
-      if (opcode === 0x89) socket.write(Buffer.concat([Buffer.from([0x8a,size]),data]))
-      if (opcode === 0x81) {
-        const result = dispatch(parseRequest(data.toString()))
-        if (result.code !== 200) socket.write(frame(JSON.stringify(result.event)))
-      }
-    }
-  }
-  socket.on('data',receive)
-  receive(head)
-})
 
 // Only the analyzer supplies file paths and byte offsets. Clients review a
 // complete batch and can commit it only by its opaque, single-use id.
@@ -315,7 +121,7 @@ function plan(edits:SourceEdit[], rebase:boolean) {
   const fresh = rebase ? scan() : undefined
   const registry = fresh?.registry ?? state.registry ?? []
   // Discard must load current values even when the draft conflicts.
-  if (fresh) publish('ready',fresh.snapshot,undefined,registry)
+  if (fresh) publish(fresh.snapshot,registry)
   const groups = new Map<string,Definition[]>()
   const replacements = new Map<Definition,string>()
   const diff = edits.map(edit => {
@@ -433,7 +239,7 @@ function commitBatch({changes,edits,original}:Batch) {
           !registry.some(d => d.source.file === change.file && d.range?.revision === digest(change.after)))
         throw Error(changed)
     }
-    publish('ready',snapshot,undefined,registry)
+    publish(snapshot,registry)
     return baseline
   } catch (error) {
     const failed = []
@@ -453,7 +259,6 @@ function commitBatch({changes,edits,original}:Batch) {
 }
 
 function patch(request:PatchRequest) {
-  if (worker || state.status !== 'ready') throw Error('Wait for a complete index')
   if (request.type === 'preview' || request.type === 'rebase') return plan(request.edits,request.type === 'rebase')
   if (Object.keys(request).some(key => key !== 'type' && key !== 'id')) throw Error('Apply or undo the entire review by id')
   const batch = request.type === 'apply' ? preview : request.type === 'undo' ? undo : undefined

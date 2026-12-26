@@ -9,6 +9,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 - [Generate a scale around any step](README.md#editing-and-recovering-a-studio-session) in Studio from a hex, Display P3, Lab or OKLCH source, set the lightness of each end, see which steps clip to sRGB or run from dark to light, and hold one step to a minimum contrast ([#77](../../issues/77)).
 - Export a [Tailwind v3 preset](README.md#use-the-tailwind-v3-preset) from Studio or with `alloy build --format tailwind-v3`.
 - Build and check private [macOS Apple Silicon and Windows x64 candidates](DISTRIBUTION.md#check-every-platform) alongside Linux x64, including `npx` and Cargo entry points ([#113](../../issues/113)).
+- Open a project in [Studio without Node.js](README.md#open-a-project-without-nodejs) to browse its CSS tokens, and see the checked-out branch and revision in every view ([#74](../../issues/74)).
 
 ### Changed
 

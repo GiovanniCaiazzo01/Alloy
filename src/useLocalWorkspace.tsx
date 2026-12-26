@@ -65,7 +65,11 @@ export function useLocalWorkspace() {
   const toolbar = (
     <section className="local-workspace" aria-label="Local workspace">
       <FolderOpen size={16} />
-      <strong>{event?.workspace}</strong>
+      <strong title={event?.root}>{event?.workspace}</strong>
+      {event && <span className="checkout">
+        <span title={event.branch}>{event.branch ?? (event.revision ? "Detached" : "No Git branch")}</span>
+        {event.revision && <code title={event.revision}>{event.revision.slice(0, 7)}</code>}
+      </span>}
       <span role="status">
         {offline ? "Disconnected" : event ? describe(event) : "Connecting…"}
         {(event?.status === "linking" || !!issues.length) && " · Partial results"}

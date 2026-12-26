@@ -2,10 +2,15 @@
 export type StudioRequest = { type: 'index', path?: '.' } | { type: 'cancel' }
 
 export type StudioEvent = {
+  /** Schema of this event. */
+  version: 1
   sequence?: number
   id: string
   workspace: string
   root?: string
+  /** Read from Git's files. Absent outside a repository or on a detached HEAD. */
+  branch?: string
+  revision?: string
   registry?: Definition[]
   status: 'idle' | 'indexing' | 'linking' | 'ready' | 'cancelled' | 'error'
   stale: boolean
