@@ -24,11 +24,14 @@ async function fixture(t) {
       </style><div id=tile></div>
         ${dynamic ? '<script>document.getElementById("tile").style.background = "var(--" + "accent)"</script>' : ''}`)
     }
+    if (req.url === '/edge') return res.writeHead(200,{'Content-Type':'text/html'}).end(`<style>
+      div {position:absolute;left:50px;top:20px;width:40px;height:20px;box-shadow:0 0 0 1px rgb(${++requests*40},0,0)}
+    </style><div id=edge></div>`)
     if (req.url.startsWith('/card')) return res.writeHead(200,{'Content-Type':'text/html'}).end(`<style>
       :root {--accent:${color}} div {position:absolute;top:20px;width:20px;height:20px}
       #move {left:${color === 'blue' ? 60 : 10}px;background:black}
       #paint {left:120px;background:var(--accent)}
-      #clock {left:200px;width:120px}
+      #clock {left:200px;width:120px;text-indent:8px}
     </style><div id=move></div><div id=paint></div>
     ${req.url.endsWith('clock') ? '<div id=clock></div><script>clock.textContent = performance.now().toFixed(1)</script>' : ''}`)
     if (req.url === '/data') return res.end(JSON.stringify(++requests))
@@ -108,6 +111,13 @@ test('unmasked changing data prevents recording and names the region that moved'
   assert.equal(review.unstable,true)
   const [x,y,width,height] = review.findings[0].before
   assert.ok(x >= 8 && y > 30 && x+width <= 168 && height < 40,JSON.stringify(review.findings))
+})
+
+test('paint one pixel outside a box still names its element', async t => {
+  const {run,url} = await fixture(t)
+  const {elements,report} = await run('record','unstable',{url:url+'edge',masks:[]})
+  assert.deepEqual(elements,['Pixels in #edge'])
+  assert.deepEqual(JSON.parse(await readFile(report,'utf8')).findings[0].before,[49,19,42,22])
 })
 
 test('a report lists the masked clock and the bounds of an unmasked move', async t => {

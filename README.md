@@ -401,6 +401,8 @@ URLs, selectors and visible content. The required environment label should
 identify your OS image and font set. Viewport and light/dark color scheme
 default to the values shown. Omit masks and data when unused. Each CSS mask
 must match a visible element. Playwright covers matching boxes in pink.
+Text can paint a pixel outside its box, so mask a slightly larger parent if
+a masked region stays unstable at its edge.
 Data maps exact local paths including queries to JSON responses for fetch
 and XHR. Other requests reach the local server.
 

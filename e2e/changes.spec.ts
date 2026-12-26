@@ -95,7 +95,7 @@ test("a masked clock is listed and an unstable run cannot be approved", async ({
   let left = 10;
   const server = createServer((_,res) => res.writeHead(200,{"Content-Type":"text/html"}).end(
     `<style>div{position:absolute;top:10px;height:40px} #tile{background:black;width:40px;left:${left}px}
-    #clock{left:180px;width:120px}</style><div id="tile"></div><div id="clock"></div>
+    #clock{left:180px;width:120px;text-indent:8px}</style><div id="tile"></div><div id="clock"></div>
     <script>document.getElementById("clock").textContent = performance.now().toFixed(1)</script>`));
   try {
     await new Promise<void>(resolve => server.listen(0,"127.0.0.1",resolve));
