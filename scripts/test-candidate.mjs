@@ -232,10 +232,10 @@ test('private npm dry run, npx and offline installation include a working launch
   const files = report.files.map(file => file.path)
   for (const required of ['launch.cjs',executable,'runtime/analyze.mjs','runtime/inspect.mjs',
     'runtime/accessibility.mjs','node_modules/playwright-core/index.mjs','node_modules/axe-core/axe.min.js',
-    'licenses/studio.txt','licenses/node.txt','LICENSE-MIT','LICENSE-APACHE','THIRD_PARTY_NOTICES.md']) {
+    'licenses/studio.txt','licenses/node.txt','licenses/rust.txt','LICENSE-MIT','LICENSE-APACHE','THIRD_PARTY_NOTICES.md']) {
     assert.ok(files.includes(required),required)
   }
-  for (const [file,holder] of [['studio',/Material-UI SAS/],['node',/Node\.js contributors/]]) {
+  for (const [file,holder] of [['studio',/Material-UI SAS/],['node',/Node\.js contributors/],['rust',/oxc_parser[^]*VoidZero/]]) {
     assert.match(readFileSync(join(output,name,'licenses',file + '.txt'),'utf8'),holder)
   }
   assert.ok(files.some(path => path.endsWith('.node')))

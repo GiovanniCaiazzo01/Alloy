@@ -7,7 +7,7 @@ Context Protocol client. It can read project metadata, CSS values and paths.
 Set its working directory to the checkout root and configure this stdio command.
 
 ```sh
-cargo run --quiet --frozen --bin alloy-studio -- mcp ./project
+cargo run --quiet --locked --bin alloy-studio -- mcp ./project
 ```
 
 Set the executable to `cargo` and supply each following word as a separate
