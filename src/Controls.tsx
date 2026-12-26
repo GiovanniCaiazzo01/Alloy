@@ -67,7 +67,10 @@ export function Modal({
     return () => {
       d.close();
       if (trigger instanceof HTMLElement)
-        requestAnimationFrame(() => trigger.focus());
+        // Someone may already have moved on by the next frame.
+        requestAnimationFrame(() => {
+          if (!document.activeElement || document.activeElement === document.body) trigger.focus();
+        });
     };
   }, []);
   return (
