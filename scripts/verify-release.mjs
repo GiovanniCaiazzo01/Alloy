@@ -19,7 +19,6 @@ for (const pkg of packages) {
   assert.equal(pkg.version,version,pkg.name)
   assert.deepEqual(pkg.publish,[])
 }
-assert.ok(read('DISTRIBUTION.md').includes('Linux x86_64 is the only candidate target for ' + version + '.'))
 for (const ext of ['tar.gz','tgz']) {
   assert.ok(read('DISTRIBUTION.md').includes('alloy-studio-' + version + '-linux-x64.' + ext))
 }

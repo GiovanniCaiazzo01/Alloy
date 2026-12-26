@@ -60,7 +60,8 @@ function VisiblePreview({ children }: {children: (visible:boolean) => React.Reac
   return <div ref={box} className="orbitPreview">{!visible && <p>Suspended</p>}{children(visible)}</div>;
 }
 
-export default function Orbit({theme, prefix, token, workspace}: {
+export default function Orbit({theme, prefix, token, workspace, hidden, back}: {
+  hidden:boolean; back:() => void;
   theme:Theme; prefix:string; token?:string; workspace?:StudioEvent;
 }) {
   const key = "alloy:workspace:" + prefix + "orbit:1";
@@ -192,7 +193,7 @@ export default function Orbit({theme, prefix, token, workspace}: {
     if (end) drag.current = null;
   }
 
-  return <main className="orbit">
+  return <main className="orbit" style={hidden ? {display:"none"} : undefined}>
     <div className="orbitTools" inert={playing}>
       <strong>Orbit</strong>
       {["Design","Interact","Inspect"].map(m =>
@@ -337,7 +338,7 @@ export default function Orbit({theme, prefix, token, workspace}: {
                   y:Math.min(50000,Math.max(0,f.y+[0,0,-step,step][n]))},i);
               }}><GripHorizontal />{title(f,i)}</button>
             <VisiblePreview>{visible =>
-              f.scene===local ? token ? <LocalFrame key={f.theme+f.width} token={token} visible={visible} shared={shared}
+              f.scene===local ? token ? <LocalFrame key={f.theme+f.width} token={token} visible={visible} shared={shared} back={back}
                 workspace={workspace} width={f.width} dark={f.theme==="Dark"} mode={mode} /> : <p>Launch local Studio to authorize this frame.</p>
                 : visible && <div inert={mode==="Design"}>
                   <Scene orbit key={f.scene+f.completed} t={t} scene={f.scene} narrow={f.width===360}

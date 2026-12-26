@@ -58,7 +58,8 @@ console.log('Verified private metadata, bundled skill terms,', Object.keys(packa
   'lockfile records and', Object.keys(manifest.dependencies).length, 'direct dependency licenses')
 
 for (const [platform, target] of [
-  ['Linux x86_64', 'linux-x64'], ['Linux ARM64', 'linux-arm64'], ['macOS Intel', 'darwin-x64'],
+  ['Linux x86_64', 'linux-x64'], ['Linux ARM64', 'linux-arm64'], ['macOS Apple Silicon', 'darwin-arm64'],
+  ['macOS Intel', 'darwin-x64'], ['Windows x64', 'win32-x64'],
 ]) {
   assert.ok(distribution.includes('| ' + platform + ' | `' + target + '` |'))
   assert.ok(readme.includes(platform))

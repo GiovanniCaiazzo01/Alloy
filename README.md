@@ -75,9 +75,10 @@ file, run `npm run portable` and open `portable/index.html`.
 
 ## Private release candidates
 
-Private candidates need no Rust to run. Linux x86_64, macOS Apple Silicon and
-Windows x64 are [checked on native runners](DISTRIBUTION.md#check-every-platform).
-Linux ARM64 and macOS Intel are unverified. See [candidate packages](DISTRIBUTION.md#private-candidates)
+Private candidates need no Rust to run. Linux x86_64, Linux ARM64,
+macOS Apple Silicon, macOS Intel and Windows x64 are
+[checked on native runners](DISTRIBUTION.md#check-every-platform), which also lists
+what is untested. See [candidate packages](DISTRIBUTION.md#private-candidates)
 for archives, offline npm, Homebrew and AUR recipes, checksum verification and uninstall steps.
 
 To install from this checkout with Cargo, use Rust 1.85+ with the wasm32-unknown-unknown target, Node.js 24+
@@ -262,6 +263,8 @@ effects on the local server. Orbit takes a new screenshot after each click.
 Use **Refresh** for delayed updates. **Inspect** reads the element at the
 clicked point without activating it. The frame shows its DOM, computed styles,
 viewport and [token provenance](#inspect-a-local-page) from the open session.
+Studio reads the same element again after each action. If the page removed or
+replaced it, the frame marks its provenance as unknown until you inspect again.
 
 If the local server stops, the frame keeps the last preview and says so.
 Restart the server, then select **Reload page** to open the authorized URL
@@ -290,7 +293,8 @@ can prevent a visible change.
 Moving a frame offscreen pauses its scripts and timers. Bring it back to
 continue from the same state. Dedicated workers keep running while paused.
 Orbit allows six concurrent local sessions, including paused ones. Stop a
-frame, change its settings or leave Orbit to close it. Idle sessions expire
+frame, change its settings or leave Orbit to close it. Following a token to **Graph**
+pauses the frames until you return. Idle sessions expire
 after five minutes. URLs and sessions are never saved with the layout.
 
 ### Check accessibility in Orbit
@@ -409,7 +413,9 @@ unavailable evidence and differences between the served and indexed CSS show
 **Unknown provenance**. Equal colors alone cannot identify a token.
 
 Expand **Open token** to see its definition, indexed alias ranges and VS Code
-link without leaving the capture. A `data-component="Button"` attribute and
+link without leaving the capture. **Show in graph** opens the token in
+**Graph**, where you can also use **Edit source**. **Return to inspected
+element** goes back to the same capture or Orbit frame. A `data-component="Button"` attribute and
 declared variant attributes such as `data-tone="quiet"` can suggest a component
 source. Studio labels these as hints because DOM attributes alone cannot prove
 which component rendered an element.
