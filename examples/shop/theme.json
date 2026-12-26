@@ -1,0 +1,17 @@
+{
+  "format": "alloy/1",
+  "theme": {
+    "name": "Shop",
+    "fontFamily": "Inter",
+    "primitives": {
+      "primary": { "500": "#2563eb" },
+      "neutral": { "700": "#334155" }
+    },
+    "semantics": [
+      { "name": "action", "value": "primary.500", "type": "color" },
+      { "name": "note", "value": "neutral.700", "type": "color" }
+    ],
+    "typography": {},
+    "breakpoints": {}
+  }
+}
