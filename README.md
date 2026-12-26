@@ -128,6 +128,8 @@ browser Origin. The read-only index covers the selected directory. Studio starts
 directory name and Graph shows the indexed dependencies. Portable theme edits stay in the browser. Select **Reindex** after external
 edits. The previous snapshot is marked stale during refresh and remains
 available after cancellation or failure. Fix the issue and retry in place.
+If files change during a scan, Studio discards the result and scans again. It
+reports an error if they keep changing.
 
 Use **Edit source** to draft changes to indexed CSS custom properties.
 **Preview changes** shows the old and new values by file and selector.
