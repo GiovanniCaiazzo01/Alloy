@@ -14,7 +14,7 @@ if (verifyTag(tag, version, process.argv[3] === '--rehearse')) {
 }
 const release = read('CHANGELOG.md').match(/^## Unreleased\n\n## \[([^\]]+)\] - \d{4}-\d{2}-\d{2}$/m)
 assert.equal(release?.[1],version,'First changelog release')
-const {packages} = JSON.parse(run('cargo','metadata','--format-version','1','--no-deps','--frozen'))
+const {packages} = JSON.parse(run('cargo','metadata','--format-version','1','--no-deps','--locked'))
 for (const pkg of packages) {
   assert.equal(pkg.version,version,pkg.name)
   assert.deepEqual(pkg.publish,[])

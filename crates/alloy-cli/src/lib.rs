@@ -2,6 +2,7 @@ mod discover;
 mod mcp;
 mod scan;
 mod server;
+mod source;
 use alloy_engine::PRIMITIVE_STEPS;
 pub use server::serve;
 use std::{

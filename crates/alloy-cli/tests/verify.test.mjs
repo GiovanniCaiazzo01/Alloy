@@ -21,7 +21,7 @@ function fixture(t) {
     const input = calls.map((args,id) => JSON.stringify({jsonrpc:'2.0',id,
       ...(args === 'list' ? {method:'tools/list'} :
         {method:'tools/call',params:{name:'verify_css',arguments:args}})})).join('\n')+'\n'
-    const result = spawnSync('cargo',['run','--quiet','--frozen','--bin','alloy-studio','--','mcp',root],{
+    const result = spawnSync('cargo',['run','--quiet','--locked','--bin','alloy-studio','--','mcp',root],{
       input,encoding:'utf8',timeout:30000,
       env:{...process.env,ALLOY_MCP_VERIFY:JSON.stringify({file:'theme.css',...policy})},
     })

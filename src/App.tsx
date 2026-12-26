@@ -444,7 +444,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
         </button>
       </nav>}
       {page === "Orbit" ? <Suspense fallback={<p>Loading Orbit…</p>}>
-        <Orbit theme={t} prefix={prefix} token={local?.token} />
+        <Orbit theme={t} prefix={prefix} token={local?.token} workspace={workspace} />
       </Suspense> : page !== "Studio" && page !== "Preview" ?
         <ProjectView source={source && workspace?.root && (source.kind === "token" ? page === "Graph" : page === "Components")
           ? <SourceSelection item={source} root={workspace.root} tr={tr} /> : undefined}

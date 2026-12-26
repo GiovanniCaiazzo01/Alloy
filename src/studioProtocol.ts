@@ -96,11 +96,16 @@ export type Simulation = 'none'|'forced'|'reduced'|'protanopia'|'deuteranopia'|'
 export type OrbitAction =
   | {action:'simulate',id:string,mode:Simulation}
   | {action:'open', authorized:true, url:string, width:number, theme:'light'|'dark'}
-  | {action:'close'|'refresh'|'accessibility'|'escape', id:string}
+  | {action:'close'|'refresh'|'reload'|'suspend'|'accessibility'|'escape', id:string}
   | {action:'click'|'inspect', id:string, x:number, y:number}
   | {action:'draft', id:string, name:string, value:string}
 
-export type OrbitResult = {id:string, image:string, detail?:string, report?:AccessibilityReport, draftLost?:boolean}
+export type OrbitResult = {
+  id:string, image:string, detail?:string, report?:AccessibilityReport, inspection?:Inspection
+  /** The local server refused a connection, so the image can be out of date. */
+  stopped?:boolean
+  draftLost?:boolean
+}
 
 export type AccessibilityReport = {
   impact:AuditItem[]
