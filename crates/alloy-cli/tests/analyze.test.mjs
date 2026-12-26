@@ -11,7 +11,7 @@ function workspace(t, files) {
     mkdirSync(dirname(join(root, file)), {recursive:true})
     writeFileSync(join(root, file), text)
   }
-  const run = (...args) => execFileSync('cargo', ['run','--quiet','--frozen','--bin','alloy-studio','--','analyze', root, ...args], {encoding:'utf8'})
+  const run = (...args) => execFileSync('cargo', ['run','--quiet','--locked','--bin','alloy-studio','--','analyze', root, ...args], {encoding:'utf8'})
   run.write = (file, text) => writeFileSync(join(root,file),text)
   return Object.assign(run,{root})
 }
