@@ -170,9 +170,10 @@ impl Config {
     }
 }
 
-struct Finding {
-    rule: &'static str,
-    file: String,
+pub struct Finding {
+    pub rule: &'static str,
+    pub file: String,
+    pub start: usize,
     /// JSON of the position.
     source: String,
     /// Where to look, for people.
@@ -198,6 +199,17 @@ impl Finding {
             quote(&self.context),
             self.detail
         )
+    }
+
+    /// The detail as text.
+    pub fn plain(&self) -> String {
+        fn words(node: &Json) -> String {
+            match node.array() {
+                Ok(items) => items.iter().map(words).collect::<Vec<_>>().join(", "),
+                Err(_) => node.text().map_or(node.raw.clone(), String::from),
+            }
+        }
+        parse_json(&self.detail, 0).map_or(self.detail.clone(), |detail| words(&detail))
     }
 
     fn json(&self) -> String {
@@ -241,6 +253,7 @@ impl Finding {
 /// Where a finding is.
 struct Site<'a> {
     file: &'a str,
+    start: usize,
     json: String,
     place: String,
 }
@@ -249,6 +262,7 @@ impl<'a> From<&'a rows::Place> for Site<'a> {
     fn from(place: &'a rows::Place) -> Self {
         Self {
             file: place.file(),
+            start: place.start(),
             json: place.json(),
             place: place.address(),
         }
@@ -259,6 +273,7 @@ impl<'a> From<&'a Source> for Site<'a> {
     fn from(source: &'a Source) -> Self {
         Self {
             file: &source.file,
+            start: source.start,
             json: source.json(),
             place: source.address(),
         }
@@ -273,7 +288,25 @@ struct Lint<'a> {
     used: HashSet<String>,
 }
 
-impl Lint<'_> {
+impl<'a> Lint<'a> {
+    fn new(config: &'a Config, tokens: &'a Tokens) -> Self {
+        Self {
+            config,
+            tokens,
+            findings: Vec::new(),
+            excluded: Vec::new(),
+            used: HashSet::new(),
+        }
+    }
+
+    fn mentions(&mut self) {
+        let tokens = self.tokens;
+        for mention in &tokens.mentions {
+            let site = Site::from(&mention.source);
+            self.reference(&mention.name, mention.fallback, &site, &mention.context);
+        }
+    }
+
     fn report(
         &mut self,
         rule: &'static str,
@@ -291,6 +324,7 @@ impl Lint<'_> {
         let finding = Finding {
             rule,
             file: site.file.into(),
+            start: site.start,
             source: site.json.clone(),
             place: site.place.clone(),
             context: context.into(),
@@ -371,7 +405,12 @@ impl Lint<'_> {
                     }
                     let place = registry.locate(origin.node).address();
                     let json = format!(r#"{{"file":{},"start":{start},"end":{end}}}"#, quote(file));
-                    let site = Site { file, json, place };
+                    let site = Site {
+                        file,
+                        start,
+                        json,
+                        place,
+                    };
                     for utility in &origin.tokens {
                         self.references(utility, &site, "class");
                         if arbitrary(utility) {
@@ -439,6 +478,17 @@ impl Lint<'_> {
             }
         }
     }
+}
+
+/// Check only custom properties in stylesheets, with the default settings.
+pub fn lint_css(tokens: &Tokens) -> Vec<Finding> {
+    let Some(config) = Config::new(None) else {
+        return Vec::new();
+    };
+    let mut lint = Lint::new(&config, tokens);
+    lint.mentions();
+    lint.bindings(&tokens.bindings);
+    lint.findings
 }
 
 /// A color that could be a token.
@@ -565,26 +615,12 @@ pub fn lint(root: &Path, options: &Options) -> Result<(String, bool)> {
         let mut modules = load(root, packages, false)?;
         let tokens = tokens::load(root, packages, &mut modules, false)?;
         let registry = Registry::new(packages, &mut modules, &tokens);
-        let mut lint = Lint {
-            config: &config,
-            tokens: &tokens,
-            findings: Vec::new(),
-            excluded: Vec::new(),
-            used: HashSet::new(),
-        };
+        let mut lint = Lint::new(&config, &tokens);
         for component in &registry.components {
             let names = component.confirmed.tokens.iter();
             lint.used.extend(names.map(|token| token.name.clone()));
         }
-        for reference in &tokens.mentions {
-            let site = Site::from(&reference.source);
-            lint.reference(
-                &reference.name,
-                reference.fallback,
-                &site,
-                &reference.context,
-            );
-        }
+        lint.mentions();
         lint.stories(&registry.components);
         lint.classes(&registry);
         for row in tokens.rows.iter().chain(&rows::inline(&registry)) {

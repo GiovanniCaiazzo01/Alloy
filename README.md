@@ -1427,18 +1427,16 @@ for (const path of causes.paths) console.log(path.map(i => causes.edges[i]))
 ### CSS language server
 
 Run `alloy-studio lsp` over standard input and output for one local workspace.
-Build from the checkout with Node.js 24 on PATH.
-Run these commands from the Alloy repository.
+It does not need Node.js. If `alloy-studio` is not installed, build it from
+the Alloy repository.
 
 ```sh
-npm ci
 cargo build --locked --bin alloy-studio
 export PATH="$PWD/target/debug:$PATH"
 ```
 
 If you use a custom Cargo target directory, put its debug directory on PATH
-instead. Keep the checkout and its Node dependencies available. For example,
-add this minimal client to Neovim 0.11's `init.lua` and start Neovim from
+instead. For example, add this minimal client to Neovim 0.11's `init.lua` and start Neovim from
 the project you want to inspect.
 
 ```lua
@@ -1458,14 +1456,19 @@ Comments and quoted strings stay intact. Names use ASCII letters, digits,
 underscores and hyphens after `--`. Rename treats all declarations with the
 same name as one token across selectors. Review edits before saving.
 
-The server uses the incremental graph's `.cache/alloy/` index for files on
-disk and keeps unsaved full-document updates in memory. Open, save and close
+The server reads the same token index as `analyze` and `lint`, and keeps
+unsaved full-document updates in memory. It writes no files. Open, save and close
 refresh discovery. Clients should send a file `rootUri` and support UTF-16
 positions and versioned `documentChanges`. Open files carry their current
 version and closed files carry `null`. Only the client applies edits.
 Default CSS token warnings and incomplete syntax appear on open buffers.
 Use a code action on a missing reference to replace it with a defined token.
-JSX, embedded styles and token JSON are outside this editor integration.
+An editor should refuse an edit made for an older version of an open file.
+
+Only `.css` files are supported. Any other open document, or a stylesheet that
+Alloy does not discover, gets an `unsupported` information message. Rename
+does not change JSX, Vue, Svelte or Sass files, but a warning lists those that
+contain the old name.
 
 ### Lint design rules
 

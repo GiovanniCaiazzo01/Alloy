@@ -1,4 +1,5 @@
 mod discover;
+mod lsp;
 mod mcp;
 mod scan;
 mod server;
@@ -107,21 +108,14 @@ pub fn run() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Some(command) if command == "lsp" && args.len() == 0 => {
-            let Ok(exe) = env::current_exe() else {
-                return ExitCode::FAILURE;
+            return match lsp::serve() {
+                Ok(true) => ExitCode::SUCCESS,
+                Ok(false) => ExitCode::FAILURE,
+                Err(error) => {
+                    eprintln!("Language server stopped: {error}");
+                    ExitCode::FAILURE
+                }
             };
-            let mut server = node_command();
-            server.arg(script("lsp.mjs")).arg(exe);
-            #[cfg(unix)]
-            {
-                use std::os::unix::process::CommandExt;
-                eprintln!("Cannot start language server: {}", server.exec());
-            }
-            #[cfg(not(unix))]
-            if server.status().is_ok_and(|status| status.success()) {
-                return ExitCode::SUCCESS;
-            }
-            return ExitCode::FAILURE;
         }
         Some(command) if command == "mcp" => {
             let mut server = node_command();

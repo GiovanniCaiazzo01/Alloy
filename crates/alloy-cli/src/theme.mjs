@@ -1,4 +1,3 @@
-import { uncached } from './incremental.mjs'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -16,13 +15,13 @@ export function* aliases(value) {
   }
 }
 
-export function themeIndex(root, executable, packages, {tokens:file,context=[],bind=[]}, memo = uncached) {
+export function themeIndex(root, executable, packages, {tokens:file,context=[],bind=[]}) {
   const values = new Map(), bindings = new Map()
   if (file === undefined && !context.length && !bind.length) return {values,bindings}
   if (!packages.some(pkg => pkg.jsonFiles.includes(file))) throw new Error('Expected a discovered --tokens JSON file')
   const input = readFileSync(join(root,file))
   const format = JSON.parse(input).version === '2025.10' ? 'manifest' : 'group'
-  const rows = memo(file,input,() => execFileSync(executable,['__tokens',format,...context],{input,encoding:'utf8',maxBuffer:64*1024*1024}))
+  const rows = execFileSync(executable,['__tokens',format,...context],{input,encoding:'utf8',maxBuffer:64*1024*1024})
   for (const row of rows.split('\n')) {
     if (!row) continue
     const [start,end,path] = row.split('\t')
