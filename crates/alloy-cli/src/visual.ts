@@ -20,10 +20,15 @@ function selection({graph,story,changed}:{graph:Snapshot,story:string,changed:st
     const index = ids.findIndex(id => changed.includes(id))
     if (index >= 0) return {reason:[...ids.slice(0,index+1).reverse(),story].join(' → ')}
   }
-  const uncertainty = dependencies.incomplete[0]?.reason ||
-    (dependencies.cycles.length && 'dependency cycle') ||
-    (dependencies.edges.some(edge => !['confirmed','configured'].includes(edge.evidence)) && 'uncertain dependency')
-  if (uncertainty) return {reason:story+' · '+uncertainty}
+  // A page file names its own route. Layouts stay uncertain because their
+  // global CSS can reach a page without an edge in the graph.
+  const uncertain = dependencies.edges.find(edge =>
+    !['confirmed','configured'].includes(edge.evidence) && edge.type !== 'route')
+  const [issue] = dependencies.incomplete
+  const uncertainty = issue ? [issue.node ?? issue.source?.file,issue.reason]
+    : dependencies.cycles.length ? ['dependency cycle']
+    : uncertain && [`${uncertain.from} → ${uncertain.to}`,'uncertain '+uncertain.type]
+  if (uncertainty) return {reason:[story,...uncertainty.filter(part => part && part !== story)].join(' · ')}
   return {status:'skipped',reason:story+' · no affected dependency'}
 }
 
