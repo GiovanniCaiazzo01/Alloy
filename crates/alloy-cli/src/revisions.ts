@@ -105,7 +105,7 @@ function escapeText(value:string) {
 async function renderReport(base:string,head:string,result:Awaited<ReturnType<Capture>>) {
   const {status} = result
   if (status === 'passed' ? !result.baseline : !result.report) throw Error('Missing capture artifacts')
-  const diff:Awaited<ReturnType<typeof compare>> & {masked?:Masked} | undefined = result.report ? JSON.parse(await readFile(result.report,'utf8')) : undefined
+  const diff:Awaited<ReturnType<typeof compare>> & {masked?:Masked,browser?:string,unavailable?:string[]} | undefined = result.report ? JSON.parse(await readFile(result.report,'utf8')) : undefined
   const pixels:number = diff?.pixels ?? 0
   const unstable = status === 'unstable'
   const figures = diff ? [[unstable ? 'First visit' : 'Base',diff.original],[unstable ? 'Second visit' : 'Head',diff.current],['Difference',diff.heatmap]]
@@ -123,6 +123,7 @@ main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1
 pre{white-space:pre-wrap}details{margin:1rem 0}figure{margin:0}img{width:100%;margin-top:1rem;background:#303342}</style>
 <h1>Visual comparison · ${status}</h1>
 <p>Base <code>${base}</code><p>Head <code>${head}</code><p>${pixels} changed pixels</p>
+${diff?.browser ? `<p>${escapeText(diff.browser)}${diff.unavailable ? ' · not available: '+escapeText(diff.unavailable.join(', ')) : ''}</p>` : ''}
 ${unstable ? '<p>Two visits to the same revision disagreed, so the revisions were not compared.</p>' : ''}
 <main>${figures.map(([label,src]) => `<figure><figcaption>${label}</figcaption><img alt="${label}" src="${src}"></figure>`).join('')}</main>
 ${masked ? '<h2>Excluded regions (x, y, width, height)</h2><ul>'+masked+'</ul>' : ''}
