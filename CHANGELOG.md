@@ -23,6 +23,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 ### Fixed
 
 - **Inspect local page** no longer reports a [contrast ratio](README.md#check-text-contrast) when the pixels behind the text disagree with computed styles, can prefer a dark color scheme, and names the locks that make a correction impossible ([#105](../../issues/105)).
+- Closing a Studio dialog no longer takes focus back from a control you already moved to.
 - `alloy-studio mcp --http` explains when its [loopback port is unavailable](README.md#optional-streamable-http) instead of printing a stack trace ([#110](../../issues/110)).
 - Include third-party license texts in the web app, the standalone file and [private candidates](DISTRIBUTION.md#private-candidates) ([#112](../../issues/112)).
 - Cancelling or failing a refresh in Studio [keeps the last complete index](README.md#launch-local-studio) instead of pairing new definitions with the older graph, and saving files during a scan no longer mixes two versions ([#75](../../issues/75)).
