@@ -17,6 +17,8 @@ pub struct Source {
     pub file: Rc<str>,
     pub start: usize,
     pub end: usize,
+    /// Line and column, when an editor needs them.
+    pub place: Option<(usize, usize)>,
 }
 
 /// Where a rule uses a token, in UTF-16 code units.
@@ -217,6 +219,7 @@ fn sheet(file: &str, source: &str, range: (usize, usize), scoped: bool, sass: bo
                         file: sheet.file.clone(),
                         start: offset,
                         end: offset + name.len(),
+                        place: None,
                     };
                     let known = sheet.variables.contains_key(&canonical(name));
                     let value = (!known).then_some(Variable { offset, definition });

@@ -1,6 +1,7 @@
 //! Components with their props, variants, tokens, consumers, stories and tests.
 use super::{
     classes::{classes, inline, spelling},
+    graph::route,
     modules::{files, folder, join, load, Element, Modules},
     sass::{Reference, Source},
     scan,
@@ -9,7 +10,13 @@ use super::{
     tree::{node, Id, Name, Value},
 };
 use crate::{discover, quote};
-use std::{collections::HashMap, fmt::Write, path::Path, rc::Rc};
+use alloy_engine::JsonNode as Json;
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt::Write,
+    path::Path,
+    rc::Rc,
+};
 
 /// What `alloy analyze` was asked to show.
 #[derive(Default)]
@@ -48,20 +55,20 @@ impl Query {
 
 /// A position in a file, in UTF-16 code units. Lines and columns start at 1.
 #[derive(Clone, Default)]
-struct Location {
-    file: Rc<str>,
-    start: usize,
-    end: usize,
-    line: usize,
-    column: usize,
+pub struct Location {
+    pub file: Rc<str>,
+    pub start: usize,
+    pub end: usize,
+    pub line: usize,
+    pub column: usize,
 }
 
 impl Location {
-    fn address(&self) -> String {
+    pub fn address(&self) -> String {
         format!("{}:{}:{}", self.file, self.line, self.column)
     }
 
-    fn json(&self) -> String {
+    pub fn json(&self) -> String {
         format!(
             r#""file":{},"start":{},"end":{},"line":{},"column":{}"#,
             quote(&self.file),
@@ -81,15 +88,25 @@ struct Use {
     tag: Option<(Option<Name>, String)>,
 }
 
-struct Token {
-    name: String,
-    definitions: Vec<Source>,
+/// The rule that connects a class to a token.
+#[derive(Clone)]
+pub enum Rule {
+    Css(Source),
+    Sass(Rc<Reference>),
+}
+
+pub struct Token {
+    pub name: String,
+    pub definitions: Vec<Source>,
     references: Vec<Rc<Reference>>,
+    /// The first attribute that uses the token, and the rule it matches.
+    pub attribute: Id,
+    pub rule: Option<Rule>,
 }
 
 /// Values by name, in order of appearance.
 #[derive(Default)]
-struct Choices(Vec<(String, Vec<Value>)>);
+pub struct Choices(Vec<(String, Vec<Value>)>);
 
 impl Choices {
     fn add(&mut self, key: &str, value: Value) {
@@ -113,23 +130,25 @@ impl Choices {
 
 /// What the source proves or suggests about a component.
 #[derive(Default)]
-struct Evidence {
-    tokens: Vec<Token>,
-    variants: Choices,
+pub struct Evidence {
+    pub tokens: Vec<Token>,
+    pub variants: Choices,
 }
 
-struct Component {
-    name: String,
-    definition: Location,
+pub struct Component {
+    /// The function, class or template.
+    pub node: Id,
+    pub name: String,
+    pub definition: Location,
     /// Absent for templates, whose props are not read.
     props: Option<Vec<String>>,
     consumers: Vec<Use>,
-    confirmed: Evidence,
-    inferred: Evidence,
+    pub confirmed: Evidence,
+    pub inferred: Evidence,
     observed: Choices,
     stories: Coverage,
     tests: Coverage,
-    unknown: Vec<String>,
+    pub unknown: Vec<String>,
 }
 
 #[derive(Default)]
@@ -141,12 +160,12 @@ struct Coverage {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Kind {
+pub enum Kind {
     Stories,
     Tests,
 }
 
-fn kind(file: &str) -> Option<Kind> {
+pub fn kind(file: &str) -> Option<Kind> {
     let name = file.rsplit('/').next().unwrap_or(file);
     let marked = |marks: [&str; 2]| {
         let mut parts = name.rsplit('.').skip(1);
@@ -162,75 +181,34 @@ fn kind(file: &str) -> Option<Kind> {
     }
 }
 
-fn component_name(name: &str) -> bool {
+pub fn component_name(name: &str) -> bool {
     name.starts_with(char::is_uppercase)
 }
 
-/// Whether a file declares a route, and if so whether it is a layout.
-fn route(file: &str) -> Option<bool> {
-    let (path, extension) = file.rsplit_once('.')?;
-    if !["js", "jsx", "ts", "tsx"].contains(&extension) {
-        return None;
-    }
-    let parts: Vec<_> = path.split('/').collect();
-    let (name, folders) = parts.split_last()?;
-    if folders.contains(&"app") && ["page", "layout"].contains(name) {
-        return Some(*name == "layout");
-    }
-    let root = folders.iter().position(|part| *part == "pages")?;
-    let name = parts[root + 1..].join("/");
-    let route =
-        !name.is_empty() && !name.starts_with("api/") && name != "_document" && name != "_error";
-    route.then_some(name == "_app")
-}
-
-struct Registry<'a> {
-    modules: &'a Modules,
+pub struct Registry<'a> {
+    pub modules: &'a Modules,
     tokens: &'a Tokens,
     /// First UTF-16 offset of each line.
     lines: Vec<Vec<usize>>,
-    components: Vec<Component>,
+    pub components: Vec<Component>,
     /// Component of each function, class or template.
-    nodes: HashMap<Id, usize>,
+    pub nodes: HashMap<Id, usize>,
+    /// Files that were not analyzed completely, and why.
+    pub incomplete: BTreeMap<String, String>,
 }
 
 pub fn registry(root: &Path, query: &Query) -> Result<String, String> {
     scan(root, |packages| {
         let mut modules = load(root, packages, false)?;
-        let tokens = tokens::load(root, packages, &mut modules)?;
-        for file in files(packages, "storybook") {
-            if kind(file).is_some() && !modules.has(file) {
-                modules.skip(file, "unsupported file type");
-            }
-        }
-        let mut registry = Registry {
-            lines: modules.list.iter().map(|m| lines(&m.source)).collect(),
-            modules: &modules,
-            tokens: &tokens,
-            components: Vec::new(),
-            nodes: HashMap::new(),
-        };
-        for module in 0..modules.list.len() {
-            registry.declare(module);
-        }
-        let mut incomplete = modules.incomplete.clone();
-        for module in 0..modules.list.len() {
-            if let Some(reason) = registry.consume(module) {
-                let file = modules.list[module].file.clone();
-                incomplete.entry(file).or_insert(reason);
-            }
-        }
-        // Files without unresolved names can still be coverage candidates.
-        let candidates = modules.list.iter().map(|module| &module.file);
-        let mut candidates: Vec<_> = candidates.chain(modules.incomplete.keys()).collect();
-        candidates.retain(|file| kind(file).is_some());
-        candidates.sort_unstable();
-        let mut components = registry.components;
-        for component in &mut components {
-            component.finish(&candidates, incomplete.keys());
-        }
+        let tokens = tokens::load(root, packages, &mut modules, false)?;
+        let registry = Registry::new(packages, &mut modules, &tokens);
+        let Registry {
+            mut components,
+            incomplete,
+            ..
+        } = registry;
         components.retain(|component| component.matches(query));
-        components.sort_by_cached_key(|c| (c.name.clone(), c.definition.address()));
+        sort(&mut components);
         if query.json {
             let components = list(components.iter().map(Component::json));
             let files = list(incomplete.keys().map(|file| quote(file)));
@@ -261,6 +239,14 @@ pub fn registry(root: &Path, query: &Query) -> Result<String, String> {
     })
 }
 
+/// Order components by name, then by position.
+pub fn sort<T: std::borrow::Borrow<Component>>(components: &mut [T]) {
+    components.sort_by_cached_key(|component| {
+        let component = component.borrow();
+        (component.name.clone(), component.definition.address())
+    });
+}
+
 fn lines(source: &str) -> Vec<usize> {
     let mut starts = vec![0];
     let mut offset = 0;
@@ -279,8 +265,44 @@ fn lines(source: &str) -> Vec<usize> {
     starts
 }
 
-impl Registry<'_> {
-    fn locate(&self, id: Id) -> Location {
+impl<'a> Registry<'a> {
+    /// Find every component and use.
+    pub fn new(packages: &[&Json], modules: &'a mut Modules, tokens: &'a Tokens) -> Self {
+        for file in files(packages, "storybook") {
+            if kind(file).is_some() && !modules.has(file) {
+                modules.skip(file, "unsupported file type");
+            }
+        }
+        let modules = &*modules;
+        let mut registry = Registry {
+            lines: modules.list.iter().map(|m| lines(&m.source)).collect(),
+            modules,
+            tokens,
+            components: Vec::new(),
+            nodes: HashMap::new(),
+            incomplete: modules.incomplete.clone(),
+        };
+        for module in 0..modules.list.len() {
+            registry.declare(module);
+        }
+        for module in 0..modules.list.len() {
+            if let Some(reason) = registry.consume(module) {
+                let file = modules.list[module].file.clone();
+                registry.incomplete.entry(file).or_insert(reason);
+            }
+        }
+        // Files without unresolved names can still be coverage candidates.
+        let candidates = modules.list.iter().map(|module| &module.file);
+        let mut candidates: Vec<_> = candidates.chain(modules.incomplete.keys()).collect();
+        candidates.retain(|file| kind(file).is_some());
+        candidates.sort_unstable();
+        for component in &mut registry.components {
+            component.finish(&candidates, registry.incomplete.keys());
+        }
+        registry
+    }
+
+    pub fn locate(&self, id: Id) -> Location {
         let (Some((file, start, end)), Some(module)) =
             (self.modules.span(id), self.modules.tree[id].file)
         else {
@@ -299,6 +321,7 @@ impl Registry<'_> {
 
     fn add(&mut self, node: Id, name: &str, definition: Location, props: bool) -> usize {
         let mut component = Component {
+            node,
             name: name.into(),
             definition,
             props: None,
@@ -335,13 +358,13 @@ impl Registry<'_> {
         }
         // Default route functions can be anonymous or pass children through
         // without any markup.
-        let default = route(&file.file).and_then(|layout| {
+        let default = route(&file.file).and_then(|route| {
             let found = modules.known(modules.default_export(module))?;
             let function = matches!(
                 modules.kind(found),
                 "FunctionDeclaration" | "FunctionExpression" | "ArrowFunctionExpression"
             );
-            (function && tree[found].file == Some(module)).then_some((found, layout))
+            (function && tree[found].file == Some(module)).then_some((found, route.layout))
         });
         if let Some((found, layout)) = default {
             let outer = tree[found]
@@ -372,7 +395,7 @@ impl Registry<'_> {
     }
 
     /// The component around a tag, and the identifier that names it.
-    fn owner(&self, element: Id) -> Option<(Id, Id)> {
+    pub fn owner(&self, element: Id) -> Option<(Id, Id)> {
         let tree = &self.modules.tree;
         let mut next = tree[element].parent;
         while let Some(id) = next {
@@ -613,24 +636,26 @@ impl Component {
     /// Connect the class and style attributes of one element to tokens.
     fn link(&mut self, modules: &Modules, tokens: &Tokens, element: &Element) {
         for (attribute, expression) in &element.attributes {
+            let site = modules.attribute(*expression);
             let unknown = match &**attribute {
                 "style" => {
                     let found = inline(modules, *expression);
                     for (_, value) in &found.properties {
                         if let Value::Text(value) = value {
-                            self.references(tokens, value);
+                            self.references(tokens, value, site);
                         }
                     }
                     found.unknown
                 }
                 "class" | "className" => {
                     if let Some(names) = module_class(modules, tokens, *expression) {
-                        for name in names {
-                            self.token(tokens, false, name, None, None);
+                        for (name, source) in names {
+                            let rule = Some(Rule::Css(source.clone()));
+                            self.token(tokens, false, name, None, rule, site);
                         }
                         continue;
                     }
-                    self.classes(modules, tokens, *expression)
+                    self.classes(modules, tokens, *expression, site)
                 }
                 _ => continue,
             };
@@ -640,13 +665,13 @@ impl Component {
         }
     }
 
-    fn references(&mut self, tokens: &Tokens, value: &str) {
+    fn references(&mut self, tokens: &Tokens, value: &str, site: Id) {
         for name in references(value) {
-            self.token(tokens, true, name, None, None);
+            self.token(tokens, true, name, None, None, site);
         }
     }
 
-    fn classes(&mut self, modules: &Modules, tokens: &Tokens, expression: Id) -> bool {
+    fn classes(&mut self, modules: &Modules, tokens: &Tokens, expression: Id, site: Id) -> bool {
         let found = classes(modules, expression);
         for (axis, choice) in found.choices {
             let choice = Value::Text(choice.into());
@@ -662,7 +687,7 @@ impl Component {
         let file = modules.tree[expression].file;
         let file = file.map(|file| &*modules.list[file].file);
         for class in found.origins.iter().flat_map(|origin| &origin.tokens) {
-            self.references(tokens, class);
+            self.references(tokens, class, site);
             for item in tokens.rules.get(class).into_iter().flatten() {
                 if item.reference.scoped && Some(&*item.reference.file) != file {
                     continue;
@@ -674,13 +699,14 @@ impl Component {
                     }
                     Some(name) => {
                         let definition = item.definition.as_ref();
-                        let reference = Some(&item.reference);
-                        self.token(tokens, false, name, definition, reference);
+                        let rule = Some(Rule::Sass(item.reference.clone()));
+                        self.token(tokens, false, name, definition, rule, site);
                     }
                 }
             }
-            for name in tokens.selectors.get(class).into_iter().flatten() {
-                self.token(tokens, false, name, None, None);
+            for (name, source) in tokens.selectors.get(class).into_iter().flatten() {
+                let rule = Some(Rule::Css(source.clone()));
+                self.token(tokens, false, name, None, rule, site);
             }
         }
         found.unknown
@@ -692,7 +718,8 @@ impl Component {
         confirmed: bool,
         name: &str,
         definition: Option<&Source>,
-        reference: Option<&Rc<Reference>>,
+        rule: Option<Rule>,
+        site: Id,
     ) {
         let group = if confirmed {
             &mut self.confirmed
@@ -714,13 +741,15 @@ impl Component {
                 name: name.into(),
                 definitions,
                 references: Vec::new(),
+                attribute: site,
+                rule: rule.clone(),
             });
             group.tokens.len() - 1
         });
-        if let Some(reference) = reference {
+        if let Some(Rule::Sass(reference)) = rule {
             let references = &mut group.tokens[index].references;
-            if !references.iter().any(|known| Rc::ptr_eq(known, reference)) {
-                references.push(reference.clone());
+            if !references.iter().any(|known| Rc::ptr_eq(known, &reference)) {
+                references.push(reference);
             }
         }
     }
@@ -868,7 +897,11 @@ impl Component {
 
 /// Tokens of a class that is imported from a CSS Module. Its source name must
 /// never match ordinary selectors.
-fn module_class<'a>(modules: &Modules, tokens: &'a Tokens, expression: Id) -> Option<&'a [String]> {
+fn module_class<'a>(
+    modules: &Modules,
+    tokens: &'a Tokens,
+    expression: Id,
+) -> Option<&'a [(String, Source)]> {
     let tree = &modules.tree;
     if modules.kind(expression) != "MemberExpression" {
         return None;
@@ -907,7 +940,7 @@ impl Evidence {
 }
 
 impl Choices {
-    fn json(&self) -> String {
+    pub fn json(&self) -> String {
         let fields = self.0.iter().map(|(name, values)| {
             let values = list(values.iter().map(json));
             format!("{}:{values}", quote(name))
@@ -938,14 +971,7 @@ impl Use {
 
 impl Token {
     fn json(&self) -> String {
-        let definitions = list(self.definitions.iter().map(|source| {
-            format!(
-                r#"{{"file":{},"byteStart":{},"byteEnd":{}}}"#,
-                quote(&source.file),
-                source.start,
-                source.end
-            )
-        }));
+        let definitions = list(self.definitions.iter().map(Source::json));
         let references = if self.references.is_empty() {
             String::new()
         } else {
@@ -955,6 +981,29 @@ impl Token {
         format!(
             r#"{{"name":{},"definitions":{definitions}{references}}}"#,
             quote(&self.name)
+        )
+    }
+}
+
+impl Rule {
+    pub fn json(&self) -> String {
+        match self {
+            Self::Css(source) => source.json(),
+            Self::Sass(reference) => reference.json(),
+        }
+    }
+}
+
+impl Source {
+    pub fn json(&self) -> String {
+        let place = self.place.map_or(String::new(), |(line, column)| {
+            format!(r#","line":{line},"column":{column}"#)
+        });
+        format!(
+            r#"{{"file":{},"byteStart":{},"byteEnd":{}{place}}}"#,
+            quote(&self.file),
+            self.start,
+            self.end
         )
     }
 }

@@ -117,11 +117,9 @@ not run Git, hooks or project scripts.
 
 ### Open a project without Node.js
 
-If Node.js 24+ is not on PATH, Studio still opens and indexes CSS custom properties
-and their aliases across every package.
-**Activity** counts the source files in each package that need Node.js for
-component and route analysis. **Edit source** and page inspection also need
-it. After installing Node.js, restart Studio and select **Reindex**.
+If Node.js 24+ is not on PATH, Studio still opens and indexes tokens, components
+and routes across every package. **Edit source** and page inspection need it.
+After installing Node.js, restart Studio.
 
 The server listens on an ephemeral IPv4 loopback port and checks Host and
 browser Origin. The read-only index covers the selected directory. Studio starts indexing on connection. The project selector shows the
@@ -1158,7 +1156,8 @@ dependencies and matching Chromium to exercise this workflow.
 
 ### Search the component registry
 
-Component searches need no Node.js. The other `analyze` options still do. Run
+Component searches and [graph queries](#trace-a-token-change) need no Node.js.
+`--suggest`, `--snapshot`, `--incremental` and `--watch` still do. Run
 `cargo run --locked --bin alloy-studio -- analyze . --name Button` or use the
 built binary. The existing `alloy` binary accepts the same command.
 
@@ -1289,7 +1288,8 @@ engine and parser versions, aliases and theme options. Each scan reuses
 unchanged file parses and rebuilds cross-file links in discovery order so
 moves, deletions and new import targets take effect. Corrupt records are
 rebuilt on access. Delete the directory to reset the index. Graph queries
-without either flag stay read-only and bypass the cache.
+without either flag stay read-only and bypass the cache. They also say why a
+file is incomplete, such as `incomplete analysis: unclosed block`.
 
 For DTCG, use a discovered project-relative JSON file and repeat
 `--context axis=choice` and `--bind token.path=--property` as needed.
@@ -1300,6 +1300,8 @@ local value pointers, including composite fields. It does not evaluate
 expressions or validate types. CSS scopes remain possible candidates across
 themes because static analysis cannot determine the runtime cascade.
 
+In Rust, `alloy_engine::graph::trace(&edges, start, Direction::Forward)` follows
+`(dependency, consumer)` pairs and returns the reached nodes, paths and cycles.
 Use the same graph for multiple library queries from a root-level ES module.
 
 ```js

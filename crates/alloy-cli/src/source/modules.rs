@@ -250,6 +250,18 @@ impl Modules {
         Some((&module.file, unit(node.start), unit(node.end)))
     }
 
+    /// The attribute around its value. Template attributes are only a value.
+    pub fn attribute(&self, value: Id) -> Id {
+        let mut next = Some(value);
+        while let Some(id) = next {
+            if &*self.tree[id].kind == "JSXAttribute" {
+                return id;
+            }
+            next = self.tree[id].parent;
+        }
+        value
+    }
+
     /// What a file exports by default.
     pub fn default_export(&self, module: usize) -> Option<Id> {
         self.list[module].exports.get("default").copied().flatten()

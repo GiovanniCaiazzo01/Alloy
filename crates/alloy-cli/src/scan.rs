@@ -4,6 +4,7 @@ use crate::{
     node_command, script,
     server::hash::sha256,
     source::{
+        graph::{self, graph},
         registry::{registry, Query},
         styles::styles,
     },
@@ -25,6 +26,8 @@ type Result<T> = std::result::Result<T, String>;
 
 struct Scan {
     root: PathBuf,
+    /// A query that needs no other program.
+    graph: Option<graph::Query>,
     /// The analyzer and everything after its root argument.
     script: PathBuf,
     args: Vec<OsString>,
@@ -44,8 +47,10 @@ pub fn run(command: &OsString, root: PathBuf, args: Vec<OsString>) -> ExitCode {
             Ok(true)
         }));
     }
+    let mut graph = None;
     if command == "analyze" {
         let text: Vec<_> = args.iter().map(|a| a.to_string_lossy().into()).collect();
+        graph = graph::Query::parse(&text);
         if let Some(query) = Query::parse(&text) {
             return finish(registry(&root, &query).and_then(|report| {
                 print(report.as_bytes())?;
@@ -63,6 +68,7 @@ pub fn run(command: &OsString, root: PathBuf, args: Vec<OsString>) -> ExitCode {
     };
     let scan = Scan {
         root,
+        graph,
         script: script("analyze.mjs"),
         args: [exe.into(), command.clone()]
             .into_iter()
@@ -76,8 +82,12 @@ pub fn run(command: &OsString, root: PathBuf, args: Vec<OsString>) -> ExitCode {
         return finish(scan.stable(studio));
     }
     finish(scan.report().and_then(|report| {
-        let output = scan.analyze(&report, false, false)?;
-        Ok(output.status.success())
+        if scan.graph.is_none() {
+            let output = scan.analyze(&report, false, false)?;
+            return Ok(output.status.success());
+        }
+        print(&scan.result(&report, false)?.1)?;
+        Ok(true)
     }))
 }
 
@@ -132,6 +142,26 @@ impl Scan {
         })
     }
 
+    /// Whether the analysis succeeded, and its output. Progress goes to stderr.
+    fn result(&self, report: &str, studio: bool) -> Result<(bool, Vec<u8>)> {
+        let Some(query) = &self.graph else {
+            let output = self.analyze(report, true, false)?;
+            return Ok((output.status.success(), output.stdout));
+        };
+        let show = |found: &str| eprintln!("studio:linking {found}");
+        let show: Option<&(dyn Fn(&str) + Sync)> = if studio { Some(&show) } else { None };
+        let graph = graph(&self.root, report, query, show)?;
+        // Tests interrupt a scan here, or save files before it finishes.
+        #[cfg(debug_assertions)]
+        if let Some(hold) = env::var_os("ALLOY_TEST_HOLD").filter(|_| studio) {
+            thread::sleep(Duration::from_millis(100));
+            while std::path::Path::new(&hold).exists() {
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+        Ok((true, (graph + "\n").into_bytes()))
+    }
+
     /// The inventory, and a digest of everything the analyzer will read.
     fn snapshot(&self, tokens: Option<&str>) -> Result<(String, [u8; 32])> {
         let report = self.report()?;
@@ -166,11 +196,11 @@ impl Scan {
     fn stable(&self, studio: bool) -> Result<bool> {
         for _ in 0..2 {
             let (report, key) = self.snapshot(None)?;
-            // Progress goes to stderr while the result is held back.
-            let result = self.analyze(&report, true, false)?;
+            // Hold back the result, but not the progress.
+            let (success, output) = self.result(&report, studio)?;
             if self.snapshot(None)?.1 == key {
-                print(&result.stdout)?;
-                return Ok(result.status.success());
+                print(&output)?;
+                return Ok(success);
             }
         }
         if studio {

@@ -1,7 +1,7 @@
 //! The local Studio server. Rust owns the listener, the session and the
 //! versioned workspace snapshot. Analyzers and the browser driver run as
 //! child processes and never hold the authoritative state.
-use crate::{discover, inspector_path, node_command, quote};
+use crate::{inspector_path, node_command, quote};
 use alloy_engine::{parse_json, JsonNode as Json};
 use std::{
     collections::HashMap,
@@ -23,7 +23,6 @@ use std::{
 mod git;
 pub(crate) mod hash;
 mod http;
-mod native;
 mod process;
 
 /// Schema of the workspace event shared by HTTP and WebSocket clients.
@@ -234,14 +233,13 @@ impl Workspace {
     }
 
     fn index(self: Arc<Self>, number: u64) {
-        let result = self.scan(number);
+        let result = self.run(number, &["analyze", "--graph"]);
         let Some(mut state) = self.active(number) else {
             return;
         };
         state.job = None;
         match result {
-            Ok((registry, snapshot)) => {
-                state.registry = registry.or(state.registry.take());
+            Ok(snapshot) => {
                 state.snapshot = Some(snapshot);
                 state.previous = None;
                 self.publish(&mut state, "ready", None);
@@ -261,32 +259,6 @@ impl Workspace {
             }
             self.publish(&mut state, "linking", None);
         }
-    }
-
-    fn scan(self: &Arc<Self>, number: u64) -> Result<(Option<String>, String), String> {
-        if supported(node_command(), 24) {
-            return Ok((None, self.run(number, &["analyze", "--graph"])?));
-        }
-        // Discovery and reading are separate steps here. Accept a result only
-        // when two reads agree, so that it cannot mix versions of the files.
-        let read = || {
-            discover::discover(&self.root, discover::Detail::Summary)
-                .and_then(|discovery| native::snapshot(&self.root, &discovery))
-                .map_err(|error| format!("Indexing failed. {error}"))
-        };
-        let mut found = read()?;
-        self.linking(number, found.registry.clone());
-        for _ in 0..2 {
-            if self.active(number).is_none() {
-                break;
-            }
-            let again = read()?;
-            if again == found {
-                return Ok((Some(found.registry), found.graph));
-            }
-            found = again;
-        }
-        Err(KEPT_CHANGING.into())
     }
 
     /// Run one analyzer command and return its JSON output.
@@ -429,17 +401,6 @@ impl Workspace {
         }
         receiver.recv().ok()
     }
-}
-
-/// Whether a tool runs and reports at least this major version.
-fn supported(mut command: Command, minimum: u32) -> bool {
-    let Ok(output) = command.arg("--version").stdin(Stdio::null()).output() else {
-        return false;
-    };
-    // Node.js prints `v24.1.0`.
-    let text = String::from_utf8_lossy(&output.stdout);
-    let major = text.trim().trim_start_matches('v').split('.').next();
-    output.status.success() && major.and_then(|major| major.parse::<u32>().ok()) >= Some(minimum)
 }
 
 /// Replace lone UTF-16 surrogates, which JavaScript escapes but text cannot hold.
@@ -617,20 +578,5 @@ mod tests {
         ] {
             assert_eq!(well_formed(json), expected);
         }
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn tool_versions_are_compared_by_number() {
-        let reports = |text: &str| {
-            let mut command = Command::new("sh");
-            command.args(["-c", &format!("echo '{text}'")]);
-            command
-        };
-        assert!(supported(reports("v24.0.0"), 24));
-        assert!(supported(reports("v100.0.0"), 24));
-        assert!(!supported(reports("v18.20.1"), 24));
-        assert!(!supported(reports(""), 24));
-        assert!(!supported(Command::new("/missing/tool"), 24));
     }
 }

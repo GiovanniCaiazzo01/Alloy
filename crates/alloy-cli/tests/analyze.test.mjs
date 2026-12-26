@@ -641,3 +641,29 @@ test('component search needs no Node.js', t => {
   assert.deepEqual([source.slice(selector.start,selector.end),source.slice(start,end)],['.card','palette.$ink'])
   assert.ok(unknown.includes('dynamic style'))
 })
+
+test('a primitive reaches cart and pay through a layout in both themes without Node.js', t => {
+  const page = "export default function Page() { return <p>x</p> }"
+  const run = workspace(t,{
+    'theme.css':`:root { --blue: #00f; --ink: var(--blue) }
+.dark { --ink: var(--blue) }
+.shop { color: var(--ink) }`,
+    'app/(shop)/layout.tsx':'export default function Shop({children}) { return <main className="shop">{children}</main> }',
+    'app/(shop)/cart/page.tsx':page, 'app/(shop)/pay/page.tsx':page, 'app/help/page.tsx':page,
+  })
+  run()
+  const trace = (...args) => JSON.parse(execFileSync(resolve('target/debug/alloy-studio'),['analyze',run.root,...args],{env:{PATH:''},encoding:'utf8'}))
+  const forward = trace('--forward','--blue')
+  assert.deepEqual(forward.consumers.filter(id => id.startsWith('route:')).sort(),['route:/cart','route:/pay'])
+  const from = path => forward.edges[path[0]].to
+  assert.deepEqual([...new Set(forward.paths.map(from))],['--ink','context:.dark:--ink@theme.css:51'])
+  assert.equal(new Set(forward.paths.map(String)).size,4)
+
+  const reverse = trace('--reverse','route:/pay')
+  assert.ok(reverse.consumers.includes('--blue'))
+  assert.ok(!reverse.consumers.some(id => id.includes('cart')))
+  const uses = reverse.edges.find(edge => edge.type === 'uses')
+  assert.equal(uses.evidence,'inferred')
+  assert.equal(uses.source.file,'app/(shop)/layout.tsx')
+  assert.equal(uses.source.selectorReference.file,'theme.css')
+})
