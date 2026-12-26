@@ -29,6 +29,13 @@ impl Renderer<'_> {
         self.value(ty, raw.find(key).unwrap_or(value), value)
     }
     pub(super) fn typography(&mut self, key: &str, raw: &Node, v: &Node) -> Result<()> {
+        // Browsers discard the whole declaration for these.
+        if number(field(field(v, "fontSize")?, "value")?)? < 0.0 {
+            return Err("fontSize must not be negative".into());
+        }
+        if number(field(v, "lineHeight")?)? < 0.0 {
+            return Err("lineHeight must not be negative".into());
+        }
         let target = reference(raw);
         let mut property = |field: &str, ty: &str, suffix: &str| -> Result<String> {
             if let Some(target) = &target {

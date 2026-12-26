@@ -506,8 +506,22 @@ fn dtcg(resolver: super::Resolver, format: Format, span: &mut crate::Span) -> Re
             .warnings
             .insert("resolver manifest flattened to default context".into());
     }
+    let mut omitted: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for (path, (ty, raw, v)) in resolved {
-        *span = tokens.definitions[&path].1.span;
+        let token = tokens.definitions[&path].1;
+        *span = token.span;
+        for field in ["$description", "$deprecated", "$extensions"] {
+            // Alloy's own extension is applied or reported above.
+            let lost = token.find(field).is_some_and(|value| {
+                field != "$extensions"
+                    || value.object().map_or(true, |keys| {
+                        keys.iter().any(|(key, _)| key.text().ok() != Some("alloy"))
+                    })
+            });
+            if lost {
+                omitted.entry(field).or_default().push(path.clone());
+            }
+        }
         let key = &names[&path];
         // A version 3 theme takes literals, so every alias uses its resolved value.
         let raw = if format == Format::TailwindV3 {
@@ -543,6 +557,11 @@ fn dtcg(resolver: super::Resolver, format: Format, span: &mut crate::Span) -> Re
             .value(&ty, if flatten { &v } else { &raw }, &v)
             .map_err(|e| format!("{path}: {e}"))?;
         sheet.variable(key, &value)?;
+    }
+    for (field, paths) in omitted {
+        sheet
+            .warnings
+            .insert(format!("{field} omitted from {}", paths.join(", ")));
     }
     sheet.render(None)
 }

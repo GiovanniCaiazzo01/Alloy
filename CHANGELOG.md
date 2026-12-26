@@ -15,6 +15,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 
 ### Changed
 
+- Stylesheets built from DTCG tokens warn about omitted `$description`, `$deprecated` and `$extensions`, and fail on negative font sizes and line heights, which browsers discard. [JSON output](README.md#compile-tokens) keeps the metadata ([#78](../../issues/78)).
 - `alloy build` errors give the [byte range](README.md#compile-tokens) of the declaration, matching the library’s `span`. They ended with `at byte N`, or no position for token errors such as cycles ([#79](../../issues/79)).
 - Alloy is now licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at your option. The private npm candidate is named `alloy-studio` instead of `@alloy/studio` ([#112](../../issues/112)).
 - Repository analysis [no longer needs Python](README.md#discover-a-frontend-workspace), and private candidates no longer include it. Discovery finds the same files as before. In `alloy.toml`, multi-line strings and arrays of tables are now errors ([#80](../../issues/80)).
