@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { GripHorizontal, Minus, Plus } from "lucide-react";
 import { DARK_PRESET, DEFAULT_PRESET } from "./constants";
 import { color, steps, type Theme } from "./model";
 import { scenes } from "./preferences";
 import Scene from "./Scene";
-import LocalFrame from "./LocalFrame";
+import LocalFrame, { type RoleDraft } from "./LocalFrame";
+import { binding } from "./definitions";
 import ReportData from "./ReportData";
 import Reports from "./Reports";
 import { advance, exportScenario, initialDashboard, themes, type Dashboard, type Step } from "./scenario";
@@ -17,7 +18,7 @@ const widths = [360, 768, 1280];
 type Frame = {
   id:string; x: number; y: number; width: number; scene: string; theme: typeof themes[number]; completed: boolean;
 };
-type Layout = { frames: Frame[]; zoom: number };
+type Layout = { frames: Frame[]; zoom: number; pan?: number[] };
 const first: Frame = {id:"first", x:24, y:24, width:360, scene:"Dashboard", theme:"Light", completed:false};
 const initial: Layout = {frames:[first, {...first, id:"second", theme:"Dark", x:416}], zoom:1};
 
@@ -25,6 +26,7 @@ function restore(key: string): Layout {
   try {
     const data: Layout = JSON.parse(localStorage.getItem(key) ?? "null");
     if (data && Number.isFinite(data.zoom) && data.zoom >= .25 && data.zoom <= 2 &&
+      (!data.pan || (Array.isArray(data.pan) && data.pan.every(Number.isFinite))) &&
       Array.isArray(data.frames) && data.frames.length && data.frames.length <= 24 &&
       new Set(data.frames.map(f => f.id)).size === data.frames.length &&
       data.frames.every(f => typeof f.id === "string" && [f.x,f.y].every(n => Number.isFinite(n) && n >= 0 && n <= 50000)
@@ -62,7 +64,7 @@ export default function Orbit({theme, prefix, token, workspace}: {
   theme:Theme; prefix:string; token?:string; workspace?:StudioEvent;
 }) {
   const key = "alloy:workspace:" + prefix + "orbit:1";
-  const [{frames,zoom}, layout] = useState(() => restore(key));
+  const [{frames,zoom,pan}, layout] = useState(() => restore(key));
   const [selected, select] = useState(0);
   const [mode, setMode] = useState("Design");
   const [message, report] = useState("");
@@ -70,8 +72,20 @@ export default function Orbit({theme, prefix, token, workspace}: {
   const [name, choose] = useState("primary.500");
   const [value, change] = useState("#028470");
   const canvas = useRef<HTMLDivElement>(null);
+  const [origin] = useState(pan);
+  useLayoutEffect(() => { if (origin) canvas.current?.scrollTo(origin[0],origin[1]); }, [origin]);
   const drag = useRef<{index:number; x:number; y:number; left:number; top:number} | null>(null);
   const current = frames[selected];
+  const registry = workspace?.registry;
+  const roles = useMemo(() => [...new Set(registry?.flatMap(({kind,name}) => {
+    const {value} = binding(registry,name);
+    return kind === "token" && value && !value.includes("var(") && CSS.supports("color",value) ? [name] : [];
+  }))], [registry]);
+  const [picked, setRole] = useState("");
+  const role = roles.includes(picked) ? picked : roles[0];
+  const bound = binding(registry,role);
+  const [roleColor, setRoleColor] = useState("#028470");
+  const [shared, share] = useState<RoleDraft>();
   const [included, include] = useState<string[]>([]);
   const [sync, synchronize] = useState(false);
   const [states, setStates] = useState(new Map<string,Dashboard>());
@@ -213,7 +227,8 @@ export default function Orbit({theme, prefix, token, workspace}: {
       }}>Remove</button>
       <button className="solid" onClick={() => {
         try {
-          localStorage.setItem(key,JSON.stringify({frames,zoom}));
+          localStorage.setItem(key,JSON.stringify({frames,zoom,
+            pan:[canvas.current?.scrollLeft ?? 0,canvas.current?.scrollTop ?? 0]}));
           report("Layout saved");
         } catch { report("Storage unavailable. Layout not saved."); }
       }}>Save layout</button>
@@ -254,6 +269,20 @@ export default function Orbit({theme, prefix, token, workspace}: {
       {draft && <code>{draft.join(" ")}</code>}
       {!playing && <span role="status">{message}</span>}
     </div>
+    {token && !!roles.length && frames.some(f => f.scene===local) && <div className="orbitTools" inert={playing}>
+      <strong>Project</strong>
+      <select aria-label="Project role" value={role} onChange={e => setRole(e.target.value)}>
+        {roles.map(name => <option key={name}>{name}</option>)}
+      </select>
+      <input type="color" aria-label="Project role color" value={roleColor} onChange={e => setRoleColor(e.target.value)} />
+      <button onClick={() => share({name:role,value:roleColor})}>Preview in local frames</button>
+      <button disabled={!shared} onClick={() => share(undefined)}>Discard project draft</button>
+      {shared && <code>{shared.name} {shared.value}</code>}
+      <span>{bound.path.join(" → ")} · {bound.definitions.map(d =>
+        [d.source.file+":"+d.source.line,d.context].filter(Boolean).join(" · ")).join(", ")}</span>
+      {bound.definitions.some(d => d.context?.includes("@theme inline")) &&
+        <span>Tailwind can fix this value at build time. If a frame does not change, edit the source, rebuild, then select Reload page.</span>}
+    </div>}
     {playing && <div className="orbitTools">
       <span role="status">{message}</span>
       <button onClick={() => {
@@ -308,7 +337,7 @@ export default function Orbit({theme, prefix, token, workspace}: {
                   y:Math.min(50000,Math.max(0,f.y+[0,0,-step,step][n]))},i);
               }}><GripHorizontal />{title(f,i)}</button>
             <VisiblePreview>{visible =>
-              f.scene===local ? token ? <LocalFrame key={f.theme+f.width} token={token} visible={visible}
+              f.scene===local ? token ? <LocalFrame key={f.theme+f.width} token={token} visible={visible} shared={shared}
                 workspace={workspace} width={f.width} dark={f.theme==="Dark"} mode={mode} /> : <p>Launch local Studio to authorize this frame.</p>
                 : visible && <div inert={mode==="Design"}>
                   <Scene orbit key={f.scene+f.completed} t={t} scene={f.scene} narrow={f.width===360}
