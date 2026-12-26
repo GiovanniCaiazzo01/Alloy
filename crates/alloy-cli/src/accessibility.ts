@@ -7,16 +7,21 @@ const require = createRequire(import.meta.url)
 type Identity = {ids:WeakMap<Element,number>, next:number}
 export type AuditHistory = {
   identity?:JSHandle<Identity>
+  /** Counts loaded documents, since element numbers restart in each one. */
+  documents:number
   baseline?:Map<string,AuditItem>
   unresolved?:Map<string,AuditItem>
 }
+
+// axe can tell that a name is missing or present, never what it should say.
+const naming = /(-name|-alt|-title|^label|^empty-heading)$/
 
 async function rules(page:Page, history:AuditHistory, draft?:{name:string,style:JSHandle<Node>}) {
   // Selectors can change or be reused after a rerender. Only the same DOM
   // element can supply positive evidence for a previously failing check.
   history.identity ??= await page.evaluateHandle(() => ({ids:new WeakMap<Element,number>(),next:1}))
   await page.addScriptTag({path:require.resolve('axe-core/axe.min.js')})
-  const checks = await page.evaluate(async ({identity,style}) => {
+  const checks = await page.evaluate(async ({identity,style,documents}) => {
     const {axe} = window as unknown as {axe:typeof import('axe-core')}
     const result = await axe.run(document,{
       rules:{'target-size':{enabled:true},'focus-order-semantics':{enabled:true}},
@@ -47,6 +52,8 @@ async function rules(page:Page, history:AuditHistory, draft?:{name:string,style:
       }
     }
     const checks = []
+    // The same element can sit on another background after client-side navigation.
+    const context = documents+' '+location.pathname+location.search
     for (const kind of ['violations','incomplete','passes'] as const) {
       for (const rule of result[kind]) for (const node of rule.nodes) {
         const element = node.element
@@ -55,7 +62,7 @@ async function rules(page:Page, history:AuditHistory, draft?:{name:string,style:
         const target = node.target.join(' ')
         checks.push({
           affected:!!element && rule.id === 'color-contrast' && before.has(element) && before.get(element) !== paint(element),
-          key:JSON.stringify([rule.id,id ?? target]), target, identifiable:!!id,
+          key:JSON.stringify([rule.id,context,id ?? target]), target, identifiable:!!id,
           component:element?.closest('[data-component]')?.getAttribute('data-component') || 'Unmapped component',
           rule:rule.id, help:rule.help, severity:node.impact ?? rule.impact ?? 'Unknown',
           pass:kind === 'passes', review:kind === 'incomplete' || rule.id === 'target-size',
@@ -63,7 +70,7 @@ async function rules(page:Page, history:AuditHistory, draft?:{name:string,style:
       }
     }
     return checks
-  },{identity:history.identity,style:draft?.style})
+  },{identity:history.identity,style:draft?.style,documents:history.documents})
   return checks
 }
 
@@ -81,7 +88,9 @@ function compare(history:AuditHistory,checks:Awaited<ReturnType<typeof rules>>,m
       remaining.delete(key)
       if (previous.status === 'Manual review') {
         current.set(key,previous)
-        impact.push({...previous,change,help:'Automated recheck passed. Confirm the earlier exception manually.'})
+        impact.push({...previous,change,help:naming.test(item.rule)
+          ? 'A name is now present. Confirm that it describes the control.'
+          : 'Automated recheck passed. Confirm the earlier exception manually.'})
       } else {
         impact.push({...previous,change,coverage:'Checked',status:'Verified fixes',target:item.target,
           help:'Passed on rerun',token:affected ? draft : undefined})
@@ -90,8 +99,10 @@ function compare(history:AuditHistory,checks:Awaited<ReturnType<typeof rules>>,m
     }
     remaining.delete(key)
     findings.push((review ? 'Review' : 'Violation')+' · '+item.rule+' · '+item.target+' · '+item.help)
+    const named = naming.test(item.rule)
     const row:AuditItem = {...item,change,token:affected ? draft : undefined,
-      coverage:review ? 'Incomplete' : 'Checked',status:review ? 'Manual review' : 'Suggested changes'}
+      help:item.help+(named ? ' · Choose the text yourself. Alloy does not suggest any.' : ''),
+      coverage:review ? 'Incomplete' : 'Checked',status:review || named ? 'Manual review' : 'Suggested changes'}
     current.set(key,row)
     impact.push(row)
   }

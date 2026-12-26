@@ -269,7 +269,7 @@ export async function restrictToOrigin(context: BrowserContext, target: URL, dat
 }
 
 // A capability lives only while its frame is mounted. Expire abandoned tabs.
-type Session = {target:URL, paused?:CDPSession, simulation?:CDPSession, history:AuditHistory, token?:string, browser:Browser, page:Page, timer:NodeJS.Timeout, busy:boolean, draft?:ElementHandle<Node>, opener?:ElementHandle<Element>}
+type Session = {target:URL, paused?:CDPSession, simulation?:CDPSession, history:AuditHistory, token?:string, browser:Browser, page:Page, timer:NodeJS.Timeout, busy:boolean, draftLost?:boolean, draft?:ElementHandle<Node>, opener?:ElementHandle<Element>}
 const sessions = new Map<string,Session>()
 let opening = 0
 
@@ -314,7 +314,16 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
       browser = await chromium.launch()
       const page = await isolatedPage(browser,target,{width:request.width,height:640},request.theme)
       await load(page,target)
-      sessions.set(id,{target,history:{},browser,page,busy:false,timer:setTimeout(() => closeFrame(id),300000)})
+      const session:Session = {target,history:{documents:0},browser,page,busy:false,timer:setTimeout(() => closeFrame(id),300000)}
+      // Handles die with their document. Keep the earlier findings for review.
+      page.on('domcontentloaded',() => {
+        session.history.documents++
+        session.history.identity = undefined
+        session.opener = undefined
+        if (session.draft) session.draftLost = true
+        session.draft = session.token = undefined
+      })
+      sessions.set(id,session)
     } catch {
       // The caller explains how to install a missing browser.
       if (!browser) throw Error('Chromium did not start')
@@ -355,8 +364,6 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
         // again, since reloading the current page could repeat a submission.
         if (stopped) break
         await load(page,session.target)
-        session.history = {}
-        session.draft = session.token = session.opener = undefined
         break
       case 'simulate': {
         const {mode} = request
@@ -448,7 +455,10 @@ export async function orbit(request:import('../../../src/studioProtocol.ts').Orb
       default: return failure(400,'Unknown preview action.')
     }
     const image = (await page.screenshot({animations:'disabled'})).toString('base64')
-    return {code:200,body:{id,image,detail,report,inspection,stopped}}
+    const {draftLost} = session
+    session.draftLost = undefined
+    if (draftLost) detail = ['The page loaded again without the CSS draft. Apply it again to keep comparing.',detail].filter(Boolean).join(' ')
+    return {code:200,body:{id,image,detail,report,inspection,stopped,draftLost}}
   } catch {
     await closeFrame(id)
     return failure(502,'Preview stopped. Authorize again.')

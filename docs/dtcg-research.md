@@ -39,6 +39,43 @@ The [integration tests](../crates/alloy-engine/tests/dtcg.rs) include two
 brands sharing a palette. In dark mode the sun brand resolves to sRGB
 `[0.5,0,0]` and the sea brand retains `[0,0,1]`.
 
+### Coverage by construct
+
+Stylesheet output adds its own limits, given in the last column. The
+[integration tests](../crates/alloy-engine/tests/dtcg.rs) check the resolver
+column in `every_2025_10_construct_resolves_or_names_what_is_unsupported`.
+
+| Construct | Resolver | CSS and Tailwind v4 |
+| --- | --- | --- |
+| `color` | Resolves. Channel ranges and the color space name are not checked | sRGB, linear sRGB, Display P3, A98, ProPhoto, Rec. 2020, XYZ, Lab, LCH, OKLab and OKLCH. `hsl` and `hwb` fail with `unsupported color space`, and `none` channels with `expected finite number` |
+| `dimension`, `number`, `fontFamily`, `border`, `shadow`, `gradient`, `typography` | Resolves | Supported |
+| `fontWeight` | Resolves. Unknown names are not checked | Unknown names fail with `invalid font weight` |
+| `strokeStyle` | Resolves both forms | Keywords only. The object form fails with `unsupported stroke style object` |
+| `duration`, `cubicBezier`, `transition` | Resolves | Fails with `unsupported CSS type` |
+| Custom `$type` | Fails with `unsupported type` | Same |
+| Group `$type`, `$root` | Resolves | Supported |
+| `$description`, `$deprecated`, `$extensions` | Kept by `export()` | Left out |
+| Brace alias, `{"$ref":"#/path/$value"}` | Resolves | `var()` reference |
+| Pointer into a value, `#/path/$value/width` | Resolves | Flattened with a warning, except typography properties |
+| Group `$extends` or `$ref` | Fails with `unsupported field` | Same |
+| Pointer to another file | Fails with `unsupported reference` | Same |
+| Sets, modifiers, contexts, `default` | Resolves | Default context, with a warning |
+| `$ref` as a source, to a file or another set | Fails with `unsupported source reference` | Same |
+| Inline set or modifier in `resolutionOrder` | Fails with `unsupported inline entry` | Same |
+
+### Inspect one context
+
+The library request `{ op: 'inspect', source, context }` returns every token
+of one context. A token that fails keeps its message and the range of the
+declaration to fix (`at`), and the others keep their values. A cycle points
+to the token that the loop returns to, and a missing reference to the
+declaration that names it. An unsupported construct in a selected source fails
+the whole request.
+
+In Studio, choose **Import**, load a file and open **Inspect resolved tokens**.
+Try [two brands with six axes](../examples/brands/tokens.json), which also
+holds a cycle, a missing reference and a type conflict on purpose.
+
 ### Conformance gaps
 
 - This is a progressive implementation. Only local references and inline

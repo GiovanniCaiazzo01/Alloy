@@ -1,4 +1,5 @@
 import { generateShades } from "./engine";
+import { TokenInspector } from "./TokenInspector";
 import { useText } from "./language";
 import { useState, useRef, useEffect, type ReactNode } from "react";
 import { Button } from "@base-ui/react/button";
@@ -67,7 +68,10 @@ export function Modal({
     return () => {
       d.close();
       if (trigger instanceof HTMLElement)
-        requestAnimationFrame(() => trigger.focus());
+        // Someone may already have moved on by the next frame.
+        requestAnimationFrame(() => {
+          if (!document.activeElement || document.activeElement === document.body) trigger.focus();
+        });
     };
   }, []);
   return (
@@ -254,6 +258,7 @@ export function Transfer({
         <p>{txt("Missing collections in partial files use Manrope defaults.")}</p>
       )}
       {(issue || problem) && <p role="alert">{issue || problem}</p>}
+      {text.includes('"$value"') && <TokenInspector key={text} source={text} />}
       {next && (
         <>
           {["Colors", "Roles", "Text styles", "Breakpoints"].map((k, i) => (

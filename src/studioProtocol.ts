@@ -104,6 +104,7 @@ export type OrbitResult = {
   id:string, image:string, detail?:string, report?:AccessibilityReport, inspection?:Inspection
   /** The local server refused a connection, so the image can be out of date. */
   stopped?:boolean
+  draftLost?:boolean
 }
 
 export type AccessibilityReport = {
