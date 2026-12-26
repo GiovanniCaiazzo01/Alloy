@@ -29,6 +29,8 @@ mod process;
 /// Schema of the workspace event shared by HTTP and WebSocket clients.
 const VERSION: u32 = 1;
 const LINKING: &str = "studio:linking ";
+const UNSTABLE: &str = "studio:unstable";
+const KEPT_CHANGING: &str = "Files kept changing during indexing. Retry when edits settle.";
 const EDIT_NEEDS_NODE: &str =
     "Editing source files needs Node.js 24 or newer. Install it, then try again.";
 const INSPECT_NEEDS_NODE: &str =
@@ -82,11 +84,23 @@ struct State {
     checkout: git::Checkout,
     registry: Option<String>,
     snapshot: Option<String>,
+    /// The registry that belongs to `snapshot` while a scan replaces it.
+    previous: Option<String>,
     error: Option<String>,
     job: Option<Job>,
     jobs: u64,
     clients: Vec<Client>,
     joined: u64,
+}
+
+impl State {
+    /// Return to the last complete index, so that an interrupted scan does not
+    /// leave new definitions beside an older graph.
+    fn restore(&mut self) {
+        if let Some(registry) = self.previous.take() {
+            self.registry = Some(registry);
+        }
+    }
 }
 
 struct Workspace {
@@ -206,6 +220,7 @@ impl Workspace {
             }
         } else if command == Some("cancel") && state.job.is_some() {
             self.cancel(&mut state);
+            state.restore();
             self.publish(&mut state, "cancelled", None);
         }
         (200, self.current(&state))
@@ -228,34 +243,60 @@ impl Workspace {
             Ok((registry, snapshot)) => {
                 state.registry = registry.or(state.registry.take());
                 state.snapshot = Some(snapshot);
+                state.previous = None;
                 self.publish(&mut state, "ready", None);
             }
-            Err(error) => self.publish(&mut state, "error", Some(&error)),
+            Err(error) => {
+                state.restore();
+                self.publish(&mut state, "error", Some(&error));
+            }
         }
     }
 
     fn linking(&self, number: u64, registry: String) {
         if let Some(mut state) = self.active(number) {
-            state.registry = Some(registry);
+            let replaced = state.registry.replace(registry);
+            if state.snapshot.is_some() && state.previous.is_none() {
+                state.previous = replaced;
+            }
             self.publish(&mut state, "linking", None);
         }
     }
 
     fn scan(self: &Arc<Self>, number: u64) -> Result<(Option<String>, String), String> {
-        let failed = || "Indexing failed. Check workspace configuration and retry.".to_string();
-        let (native, mut command) = if supported(node_command(), (24, 0)) {
-            let mut command = Command::new(env::current_exe().map_err(|_| failed())?);
-            command.arg("analyze").arg(&self.root).arg("--graph");
-            (false, command)
-        } else {
-            if !supported(python_command(), (3, 11)) {
-                return Err("Indexing needs Python 3.11 or newer. Install it, then retry.".into());
-            }
-            let mut command = Command::new(env::current_exe().map_err(|_| failed())?);
-            command.arg("discover").arg(&self.root);
-            (true, command)
+        if supported(node_command(), (24, 0)) {
+            return Ok((None, self.run(number, &["analyze", "--graph"])?));
+        }
+        if !supported(python_command(), (3, 11)) {
+            return Err("Indexing needs Python 3.11 or newer. Install it, then retry.".into());
+        }
+        // Discovery and reading are separate steps here. Accept a result only
+        // when two reads agree, so that it cannot mix versions of the files.
+        let read = || {
+            let discovery = self.run(number, &["discover"])?;
+            native::snapshot(&self.root, &discovery)
+                .map_err(|error| format!("Indexing failed. {error}"))
         };
+        let mut found = read()?;
+        self.linking(number, found.registry.clone());
+        for _ in 0..2 {
+            let again = read()?;
+            if again == found {
+                return Ok((Some(found.registry), found.graph));
+            }
+            found = again;
+        }
+        Err(KEPT_CHANGING.into())
+    }
+
+    /// Run one analyzer command and return its JSON output.
+    fn run(self: &Arc<Self>, number: u64, args: &[&str]) -> Result<String, String> {
+        let failed = || "Indexing failed. Check workspace configuration and retry.".to_string();
+        let mut command = Command::new(env::current_exe().map_err(|_| failed())?);
         command
+            .arg(args[0])
+            .arg(&self.root)
+            .args(&args[1..])
             .env("ALLOY_STUDIO_SCAN", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -278,7 +319,9 @@ impl Workspace {
         let workspace = self.clone();
         let progress = thread::spawn(move || {
             let mut readable = true;
+            let mut stable = true;
             for line in stderr.lines().map_while(Result::ok) {
+                stable &= line != UNSTABLE;
                 if let Some(registry) = line.strip_prefix(LINKING) {
                     // An analyzer that stops early can leave part of a line.
                     let registry = well_formed(registry);
@@ -288,11 +331,11 @@ impl Workspace {
                     }
                 }
             }
-            readable
+            (readable, stable)
         });
         let mut output = String::new();
         let read = child.stdout.take().unwrap().read_to_string(&mut output);
-        let readable = progress.join().unwrap_or(false);
+        let (readable, stable) = progress.join().unwrap_or((false, true));
         // The group id is only safe to signal until the child is reaped.
         if let Some(mut state) = self.active(number) {
             state.job = Some(Job {
@@ -302,21 +345,18 @@ impl Workspace {
         }
         process::forget();
         let status = child.wait().map_err(|_| failed())?;
+        if !stable {
+            return Err(KEPT_CHANGING.into());
+        }
         if read.is_err() || !status.success() {
             return Err(failed());
         }
         if !readable {
             return Err("Cannot read the registry. Retry indexing.".into());
         }
-        if !native {
-            let output = well_formed(&output);
-            parse_json(&output, 0).map_err(|_| failed())?;
-            return Ok((None, output));
-        }
-        let found = native::snapshot(&self.root, &output)
-            .map_err(|error| format!("Indexing failed. {error}"))?;
-        self.linking(number, found.registry.clone());
-        Ok((Some(found.registry), found.graph))
+        let output = well_formed(&output);
+        parse_json(&output, 0).map_err(|_| failed())?;
+        Ok(output)
     }
 
     /// Run a source edit. The helper receives the current event and returns the

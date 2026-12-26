@@ -11,6 +11,7 @@ use std::{
     path::Path,
 };
 
+#[derive(PartialEq)]
 pub struct Snapshot {
     pub registry: String,
     pub graph: String,

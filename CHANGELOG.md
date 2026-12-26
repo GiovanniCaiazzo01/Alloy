@@ -18,6 +18,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 ### Fixed
 
 - Include third-party license texts in the web app, the standalone file and [private candidates](DISTRIBUTION.md#private-candidates) ([#112](../../issues/112)).
+- Cancelling or failing a refresh in Studio [keeps the last complete index](README.md#launch-local-studio) instead of pairing new definitions with the older graph, and saving files during a scan no longer mixes two versions ([#75](../../issues/75)).
 
 ## [1.0.0] - 2026-12-20
 

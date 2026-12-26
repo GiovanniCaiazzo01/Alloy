@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from '@playwright/test'
-import { launch, listen, studioPage } from './launch.mjs'
+import { cli, launch, listen, studioPage } from './launch.mjs'
 
 test('default launch serves offline Studio and protects the selected workspace', {timeout:15000}, async t => {
   const {url, request,root} = await launch(t,{explicit:false})
@@ -1243,4 +1243,134 @@ test('a crashed analyzer or an old Node.js leaves a usable workspace', {timeout:
   const old = await indexed(request)
   assert.equal(old.status,'ready',old.error)
   assert.deepEqual(old.registry.map(item => item.name),['--ink'])
+})
+
+// Run the real analyzer, but keep its graph back while a file named `hold`
+// exists. Studio then waits in the linking stage for as long as a test needs.
+function pausedNode(t, before = '') {
+  const bin = mkdtempSync(resolve('target/bin-'))
+  t.after(() => rmSync(bin,{recursive:true,force:true}))
+  const hold = join(bin,'hold')
+  const quote = path => "'"+path+"'"
+  writeFileSync(join(bin,'node'),`#!/bin/sh
+case "$1" in *analyze.mjs) ;; *) exec ${quote(process.execPath)} "$@" ;; esac
+${before}
+${quote(process.execPath)} "$@" > ${quote(join(bin,'graph'))} || exit
+while [ -e ${quote(hold)} ]; do sleep 0.02; done
+cat ${quote(join(bin,'graph'))}
+`,{mode:0o755})
+  return {
+    env:{...process.env,PATH:bin+':'+process.env.PATH},
+    pause:() => writeFileSync(hold,''),
+    resume:() => rmSync(hold,{force:true}),
+  }
+}
+
+async function until(request, ...statuses) {
+  for (;;) {
+    const event = await (await request()).json()
+    if (statuses.includes(event.status)) return event
+    await delay(20)
+  }
+}
+
+const firstRevision = ':root { --ink: blue; --label: var(--ink) }\nbutton { color: var(--label) }\n'
+const secondRevision = ':root { --brand: blue; --title: var(--brand) }\nbutton { color: var(--title) }\n'
+
+test('an interrupted refresh keeps the last index and a retry matches the CLI', {timeout:30000}, async t => {
+  const {env,pause,resume} = pausedNode(t)
+  const {url,root,request,write} = await launch(t,{env})
+  write('theme.css',firstRevision)
+  const page = await studioPage(t)
+  page.setDefaultTimeout(5000)
+  await page.route('https://**', route => route.abort())
+  await page.goto(url.href)
+  const button = name => page.getByRole('button',{name,exact:true})
+  const toolbar = page.getByRole('region',{name:'Local workspace'})
+  await toolbar.getByText(/nodes indexed/).waitFor()
+  const first = await (await request()).json()
+
+  // The new registry is visible while linking, but only as a stale, partial result.
+  write('theme.css',secondRevision)
+  pause()
+  await button('Reindex').click()
+  await toolbar.getByText('Linking dependencies… · Partial results · Previous index is stale').waitFor()
+  const partial = await (await request()).json()
+  assert.equal(partial.stale,true)
+  assert.ok(partial.registry.some(item => item.name === '--brand'))
+
+  await button('Cancel indexing').click()
+  await toolbar.getByText('Indexing cancelled · Previous index is stale').waitFor()
+  const check = async event => {
+    assert.equal(event.stale,true)
+    assert.deepEqual(event.registry,first.registry)
+    assert.deepEqual(event.snapshot,first.snapshot)
+  }
+  const cancelled = await (await request()).json()
+  assert.equal(cancelled.status,'cancelled')
+  await check(cancelled)
+
+  // A released scan must not reach a client that connects after the cancellation.
+  resume()
+  await page.goto('about:blank')
+  await page.goto(url.href)
+  await toolbar.getByText('Indexing cancelled · Previous index is stale').waitFor()
+  await delay(500)
+  assert.deepEqual(await (await request()).json(),cancelled)
+
+  // Closing the page does not stop a refresh. Its result is there on return.
+  pause()
+  await button('Reindex').click()
+  await until(request,'linking')
+  await page.goto('about:blank')
+  resume()
+  const ready = await until(request,'ready')
+  assert.equal(ready.stale,false)
+  await page.goto(url.href)
+  await toolbar.getByText(/nodes indexed$/).waitFor()
+
+  const query = execFileSync(cli,['analyze',root,'--forward','--brand'],{encoding:'utf8',env})
+  const {consumers} = JSON.parse(query)
+  assert.ok(consumers.includes('--title'))
+  await button('Graph').click()
+  await page.getByLabel('Start node').selectOption('--brand')
+  await page.locator('.impactNode[title="--title"]').first().waitFor()
+  const shown = await page.locator('.impactNode').evaluateAll(nodes => nodes.map(node => node.title))
+  assert.deepEqual([...new Set(shown)].filter(node => node !== '--brand').sort(),[...consumers].sort())
+
+  // A failure during linking also restores the last index.
+  pause()
+  write('theme.css',firstRevision)
+  await request({type:'index'})
+  await until(request,'linking')
+  write('package.json','{')
+  resume()
+  const failed = await until(request,'error')
+  assert.equal(failed.stale,true)
+  assert.deepEqual(failed.registry,ready.registry)
+  assert.deepEqual(failed.snapshot,ready.snapshot)
+})
+
+test('files saved during a scan never produce a mixed index', {timeout:30000}, async t => {
+  const {env,pause,resume} = pausedNode(t)
+  const {request,write} = await launch(t,{env})
+  write('theme.css',firstRevision)
+  pause()
+  await request({type:'index'})
+  await until(request,'linking')
+  write('theme.css',secondRevision)
+  resume()
+  const event = await until(request,'ready','error')
+  assert.equal(event.status,'ready',event.error)
+  assert.deepEqual(event.registry.map(item => item.name),['--brand','--title'])
+  assert.ok(event.snapshot.nodes.includes('--brand'))
+  assert.ok(!event.snapshot.nodes.includes('--ink'))
+
+  // Every scan sees another save, so none of them can become current.
+  const busy = pausedNode(t,'echo "/* */" >> "$2/theme.css"')
+  const other = await launch(t,{env:busy.env})
+  const result = await indexed(other.request)
+  assert.equal(result.status,'error')
+  assert.equal(result.error,'Files kept changing during indexing. Retry when edits settle.')
+  assert.equal(result.snapshot,undefined)
 })

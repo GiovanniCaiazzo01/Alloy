@@ -280,13 +280,15 @@ def run_node(report, **options):
 
 
 def stable_snapshot(root):
-    # Discard an in-flight MCP result if the workspace changed during analysis.
+    # Discard an in-flight result if the workspace changed during analysis.
     for _ in range(2):
         report, key = snapshot(root, None)
         result = run_node(report, stdout=subprocess.PIPE)
         if snapshot(root, None)[1] == key:
             print(result.stdout, end="")
             return result.returncode
+    if studio_scan:
+        print("studio:unstable", file=sys.stderr)
     raise ValueError("workspace changed during analysis")
 
 
@@ -329,10 +331,12 @@ def watch(root):
         time.sleep(0.15)
 
 
+studio_scan = os.environ.get("ALLOY_STUDIO_SCAN") == "1" and len(sys.argv) > 2
+
 try:
     if sys.argv[4:5] == ["analyze"] and "--watch" in sys.argv[5:]:
         sys.exit(watch(Path(sys.argv[1])))
-    if "--snapshot" in sys.argv[4:]:
+    if studio_scan or "--snapshot" in sys.argv[4:]:
         sys.exit(stable_snapshot(Path(sys.argv[1])))
     report = json.dumps(discover(Path(sys.argv[1])), indent=2)
     if len(sys.argv) > 2:
