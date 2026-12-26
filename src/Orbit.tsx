@@ -8,6 +8,7 @@ import LocalFrame from "./LocalFrame";
 import ReportData from "./ReportData";
 import Reports from "./Reports";
 import { advance, exportScenario, initialDashboard, themes, type Dashboard, type Step } from "./scenario";
+import type { StudioEvent } from "./studioProtocol";
 import "./orbit.css";
 
 const local = "Local page";
@@ -46,7 +47,7 @@ function preview(theme: Theme, draft?: [string,string]) {
     [scale]:{...theme.primitives[scale], [key.slice(dot+1)]:value}}};
 }
 
-function VisiblePreview({ children }: {children: React.ReactNode}) {
+function VisiblePreview({ children }: {children: (visible:boolean) => React.ReactNode}) {
   const box = useRef<HTMLDivElement>(null);
   const [visible, show] = useState(false);
   useEffect(() => {
@@ -54,10 +55,12 @@ function VisiblePreview({ children }: {children: React.ReactNode}) {
     observer.observe(box.current!);
     return () => observer.disconnect();
   }, []);
-  return <div ref={box} className="orbitPreview">{visible ? children : <p>Suspended</p>}</div>;
+  return <div ref={box} className="orbitPreview">{!visible && <p>Suspended</p>}{children(visible)}</div>;
 }
 
-export default function Orbit({theme, prefix, token}: {theme:Theme; prefix:string; token?:string}) {
+export default function Orbit({theme, prefix, token, workspace}: {
+  theme:Theme; prefix:string; token?:string; workspace?:StudioEvent;
+}) {
   const key = "alloy:workspace:" + prefix + "orbit:1";
   const [{frames,zoom}, layout] = useState(() => restore(key));
   const [selected, select] = useState(0);
@@ -304,10 +307,10 @@ export default function Orbit({theme, prefix, token}: {theme:Theme; prefix:strin
                 update({x:Math.min(50000,Math.max(0,f.x+[ -step,step,0,0 ][n])),
                   y:Math.min(50000,Math.max(0,f.y+[0,0,-step,step][n]))},i);
               }}><GripHorizontal />{title(f,i)}</button>
-            <VisiblePreview>
-              {f.scene===local ? token ? <LocalFrame key={f.theme+f.width} token={token}
-                width={f.width} dark={f.theme==="Dark"} mode={mode} /> : <p>Launch local Studio to authorize this frame.</p>
-                : <div inert={mode==="Design"}>
+            <VisiblePreview>{visible =>
+              f.scene===local ? token ? <LocalFrame key={f.theme+f.width} token={token} visible={visible}
+                workspace={workspace} width={f.width} dark={f.theme==="Dark"} mode={mode} /> : <p>Launch local Studio to authorize this frame.</p>
+                : visible && <div inert={mode==="Design"}>
                   <Scene orbit key={f.scene+f.completed} t={t} scene={f.scene} narrow={f.width===360}
                     completed={f.completed} inspect={mode==="Inspect"}
                     pick={k => {
@@ -317,8 +320,8 @@ export default function Orbit({theme, prefix, token}: {theme:Theme; prefix:strin
                     {interactive && f.scene==="Dashboard" &&
                       <Reports sample={sample} state={states.get(f.id) ?? initialDashboard} send={step => send(f,step)} />}
                   </Scene>
-                </div>}
-            </VisiblePreview>
+                </div>
+            }</VisiblePreview>
           </section>;
         })}
       </div>

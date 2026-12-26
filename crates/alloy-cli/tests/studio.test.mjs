@@ -230,6 +230,9 @@ test('missing Chromium explains recovery while static indexing stays available',
   assert.equal(state.status,'ready')
   assert.ok(state.snapshot.nodes.includes('--ink'))
   assert.ok(state.registry.some(item => item.name === '--ink'))
+  const orbit = await request({type:'orbit',action:'open',authorized:true,url:origin,width:360,theme:'light'})
+  assert.equal(orbit.status,503)
+  assert.match((await orbit.json()).error,/Playwright.*Chromium/)
   assert.deepEqual(requests,[])
 })
 
@@ -393,6 +396,170 @@ test('Orbit isolates local frames, clicks, inspects and discards CSS without wri
   await inspect(first,'rgb(18, 52, 86)')
   assert.equal(readFileSync(join(root,'demo.html'),'utf8'),source)
   for (const frame of [first,frames.last()]) await frame.getByText('Stop',{exact:true}).click()
+})
+
+test('indexing never runs project code or contacts a local page', {timeout:20000}, async t => {
+  const {request,root,write} = await launch(t)
+  const {origin,requests} = await stories(t)
+  const effect = `require('node:fs').writeFileSync(${JSON.stringify(join(root,'ran'))},'');fetch('${origin}')`
+  mkdirSync(join(root,'.storybook'))
+  for (const file of ['vite.config.ts','.storybook/main.ts','Button.stories.tsx','index.html'])
+    write(file,file.endsWith('html') ? `<script>${effect}</script>` : effect)
+  write('package.json',JSON.stringify({name:'demo',scripts:{prepare:`node -e "${effect.replaceAll('"','\\"')}"`}}))
+  await request({type:'index'})
+  assert.equal((await until(request,'ready')).status,'ready')
+  assert.throws(() => readFileSync(join(root,'ran')),/ENOENT/)
+  assert.deepEqual(requests,[])
+})
+
+test('revoking one local session leaves the other origin working', {timeout:30000}, async t => {
+  const {request} = await launch(t)
+  const visits = {first:[],second:[]}
+  const origins = {}
+  for (const name of ['first','second']) origins[name] = await listen(t,createServer((req,res) => {
+    visits[name].push(req.url)
+    res.setHeader('content-type','text/html')
+    if (req.url !== '/') return res.end()
+    res.end(`<style>button{width:200px;height:80px}</style><button></button><script>
+      const button = document.querySelector('button'), seen = document.cookie
+      document.cookie = 'owner=${name}'
+      for (const other of ${JSON.stringify(Object.values(origins))}) fetch(other+'/from-${name}',{mode:'no-cors'}).catch(() => {})
+      const states = Promise.all(['geolocation','notifications','clipboard-read','camera'].map(async name =>
+        (await navigator.permissions.query({name})).state))
+      states.then(list => button.textContent = '${name} '+(seen || 'empty')+' '+list.includes('granted'))
+      button.onclick = () => button.textContent = '${name} clicked'
+      setInterval(() => fetch('/tick').catch(() => {}),50)</script>`)
+  }))
+  const act = async body => {
+    const response = await request({type:'orbit',...body})
+    return {status:response.status,...await response.json()}
+  }
+  const open = name => act({action:'open',authorized:true,url:origins[name],width:360,theme:'light'})
+  const [first,second] = await Promise.all([open('first'),open('second')])
+  const point = {x:50,y:40}
+  // Cookies ignore ports, so only separate browsers keep these apart.
+  assert.match((await act({action:'inspect',id:first.id,...point})).detail,/first empty false/)
+  assert.match((await act({action:'inspect',id:second.id,...point})).detail,/second empty false/)
+  const [, click] = await Promise.all([act({action:'close',id:first.id}),act({action:'click',id:second.id,...point})])
+  assert.equal(click.status,200)
+  assert.equal((await act({action:'refresh',id:first.id})).status,410)
+  const count = visits.first.length
+  const before = visits.second.length
+  assert.match((await act({action:'inspect',id:second.id,...point})).detail,/second clicked/)
+  await delay(300)
+  assert.equal(visits.first.length,count)
+  assert.ok(visits.second.length > before)
+  assert.ok(visits.first.includes('/from-first') && !visits.first.includes('/from-second'))
+  assert.ok(visits.second.includes('/from-second') && !visits.second.includes('/from-first'))
+  await act({action:'close',id:second.id})
+})
+
+test('a hidden local frame pauses, resumes and recovers when its server restarts', {timeout:45000}, async t => {
+  const {url} = await launch(t)
+  const visits = []
+  let label = 'Save'
+  const serve = () => createServer((req,res) => {
+    visits.push(req.url)
+    res.setHeader('content-type','text/html')
+    res.end(req.url === '/' ? `<style>button{width:200px;height:80px}</style>
+      <button onclick="this.textContent='Saved'">${label}</button>
+      <script>setInterval(() => fetch('/tick').catch(() => {}),50)</script>` : '')
+  })
+  const server = serve()
+  const origin = await listen(t,server)
+  const page = await studioPage(t)
+  page.setDefaultTimeout(8000)
+  await page.setViewportSize({width:500,height:900})
+  await page.goto(url.href)
+  await page.getByLabel('View',{exact:true}).selectOption('Orbit')
+  await page.getByLabel('Frame scene').selectOption('Local page')
+  const frame = page.locator('.orbitFrame').first()
+  const status = text => frame.getByText(text).waitFor()
+  await frame.getByLabel('Local page or story URL').fill(origin)
+  await frame.getByText('Authorize preview').click()
+  await status('Preview rebuilt')
+  const point = {position:{x:50,y:40}}
+  await page.getByRole('button',{name:'Interact',exact:true}).click()
+  await frame.locator('img').click(point)
+  await status('Preview rebuilt')
+  const list = page.getByLabel('Frame list')
+  await page.setViewportSize({width:360,height:900})
+  await list.selectOption('1')
+  await status('Suspended')
+  await delay(300)
+  const paused = visits.length
+  await delay(400)
+  assert.equal(visits.length,paused)
+  await list.selectOption('0')
+  await status('Preview rebuilt')
+  await page.getByRole('button',{name:'Inspect',exact:true}).click()
+  await frame.locator('img').click(point)
+  await status(/^button · Saved ·/)
+  assert.equal(visits.filter(path => path === '/').length,1)
+
+  server.closeAllConnections()
+  await new Promise(resolve => server.close(resolve))
+  await frame.getByText('Refresh',{exact:true}).click()
+  await status(/local server stopped/)
+  await frame.getByText('Reload page',{exact:true}).click()
+  await status(/local server stopped/)
+  assert.ok(await frame.locator('img').isVisible())
+  label = 'Restarted'
+  const again = serve()
+  await new Promise(resolve => again.listen(new URL(origin).port,'127.0.0.1',resolve))
+  t.after(() => again.close())
+  await frame.getByText('Reload page',{exact:true}).click()
+  await frame.getByText(/local server stopped/).waitFor({state:'detached'})
+  await frame.locator('img').click(point)
+  await status(/^button · Restarted ·/)
+})
+
+test('Orbit stops a local page that no longer responds', {timeout:30000}, async t => {
+  const {url} = await launch(t)
+  const origin = await listen(t,createServer((_req,res) => {
+    res.setHeader('content-type','text/html')
+    res.end('<style>button{width:200px;height:80px}</style><button onclick="for(;;);">Freeze</button>')
+  }))
+  const page = await studioPage(t)
+  page.setDefaultTimeout(5000)
+  await page.goto(url.href)
+  await page.getByRole('button',{name:'Orbit',exact:true}).click()
+  await page.getByLabel('Frame scene').selectOption('Local page')
+  const frame = page.locator('.orbitFrame').first()
+  await frame.getByLabel('Local page or story URL').fill(origin)
+  await frame.getByText('Authorize preview').click()
+  await frame.getByText('Preview rebuilt').waitFor()
+  await page.getByRole('button',{name:'Interact',exact:true}).click()
+  await frame.locator('img').click({position:{x:50,y:40}})
+  await frame.getByText('Rebuilding preview…').waitFor()
+  await frame.getByText('Stop',{exact:true}).click()
+  await frame.getByText('Authorize preview').waitFor()
+  assert.equal(await frame.getByLabel('Local page or story URL').inputValue(),origin)
+})
+
+test('Orbit inspects an element inside the authorized session', {timeout:30000}, async t => {
+  const {url,origin} = await tracedButton(t)
+  const page = await studioPage(t)
+  page.setDefaultTimeout(8000)
+  await page.goto(url.href)
+  await page.getByText(/nodes indexed/).waitFor()
+  await page.getByRole('button',{name:'Orbit',exact:true}).click()
+  await page.getByLabel('Frame scene').selectOption('Local page')
+  const frame = page.locator('.orbitFrame').first()
+  await frame.getByLabel('Local page or story URL').fill(origin)
+  await frame.getByText('Authorize preview').click()
+  await frame.getByText('Preview rebuilt').waitFor()
+  await page.getByRole('button',{name:'Inspect',exact:true}).click()
+  await frame.locator('img').click({position:{x:20,y:18}})
+  const evidence = frame.getByRole('region',{name:'Last successful inspection'})
+  await evidence.waitFor()
+  const text = await evidence.innerText()
+  assert.match(text,/button:nth-child\(1\) · 360 × 640/)
+  assert.match(text,/<button data-component="Button" data-tone="quiet">Save<\/button>/)
+  assert.match(text,/Verified · color · rgb\(18, 52, 86\)/)
+  assert.match(text,/--action → --ink/)
+  await evidence.getByText('Computed styles').click()
+  assert.match(await evidence.innerText(),/"color": "rgb\(18, 52, 86\)"/)
 })
 
 test('reviewed CSS edits refuse stale revisions, rebase and undo both files byte-for-byte', {timeout:30000}, async t => {
