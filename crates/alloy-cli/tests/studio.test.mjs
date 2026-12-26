@@ -858,6 +858,78 @@ test('rendered contrast rechecks light and dark suggestions and flags uncertain 
   assert.doesNotMatch(await panel.innerText(),/Pass|Suggested/)
 })
 
+// Fills the inspector form and returns its contrast panel and evidence.
+async function inspector(t) {
+  const studio = await launch(t)
+  const page = await studioPage(t)
+  await page.goto(studio.url.href)
+  await page.getByRole('button',{name:'Inspect local page'}).click()
+  const evidence = page.getByRole('region',{name:'Last successful inspection'})
+  const panel = page.getByRole('region',{name:'Rendered state'})
+  async function inspect(url,theme = 'Light') {
+    await page.getByLabel('Page or story URL').fill(url)
+    await page.getByLabel('Preferred color scheme').selectOption(theme)
+    await page.getByRole('button',{name:'Authorize and inspect'}).click()
+    await evidence.locator('p').filter({hasText:url}).filter({hasText:'· '+theme.toLowerCase()}).first().waitFor({timeout:8000})
+    return evidence.innerText()
+  }
+  return {...studio,panel,inspect}
+}
+
+test('a locked correction passes in both color schemes after export', {timeout:30000}, async t => {
+  const {root,write,panel,inspect} = await inspector(t)
+  let label = '#777777'
+  const origin = await listen(t,createServer((req,res) => {
+    write('theme.json',JSON.stringify({format:'alloy/1',theme:{name:'Label',fontFamily:'Inter',
+      primitives:{neutral:{500:label}},semantics:[{name:'label',value:'neutral.500',type:'color'}],typography:{},breakpoints:{}}}))
+    const css = execFileSync(cli,['build',join(root,'theme.json')],{encoding:'utf8'})
+    res.setHeader('content-type','text/html')
+    res.end(`<!doctype html><style>${css} body { background:white }
+      @media (prefers-color-scheme:dark) { body { background:black } }
+      button { all:unset; font:400 16px sans-serif; color:var(--color-label) }</style><button>Label</button>`)
+  }))
+  assert.match(await inspect(origin+'/before'),/4\.478:1 · Fail/)
+  await panel.getByLabel('Red').check()
+  await panel.getByLabel('Green').check()
+  const text = await panel.innerText()
+  label = /Suggested text (#[\da-f]{6})/.exec(text)[1]
+  assert.match(label,/^#7777(?!77)/)
+  for (const [theme,background] of [['Light','#ffffff'],['Dark','#000000']]) {
+    const evidence = await inspect(origin+'/after-'+theme,theme)
+    assert.match(evidence,new RegExp(label+' on .*\\n+[\\d.]+:1 · Pass · minimum 4\\.5:1'))
+    assert.ok(evidence.includes('Computed background · '+background),evidence)
+    assert.ok(evidence.includes('Observed background · '+background),evidence)
+  }
+})
+
+test('pixels behind the text overrule computed backgrounds', {timeout:30000}, async t => {
+  const {request,panel,inspect} = await inspector(t)
+  const label = (style = '') => `<button style="all:unset;position:relative;font:400 16px sans-serif;color:#777;${style}">Label</button>`
+  const cover = color => `<div style="position:absolute;inset:0;background:${color};pointer-events:none"></div>`
+  const pages = {
+    behind:cover('black')+label(), scrim:label()+cover('#fff8'),
+    split:cover('linear-gradient(90deg,white 20px,black 20px)')+label(),
+    plain:label(), faint:label('color:#7773'),
+  }
+  const origin = await listen(t,createServer((req,res) => {
+    res.setHeader('content-type','text/html')
+    res.end('<!doctype html><body style="background:white">'+pages[req.url.slice(1)])
+  }))
+  for (const [name,observed] of [['behind','#000000'],['scrim','covered'],['split','mixed']]) {
+    const evidence = await inspect(origin+'/'+name)
+    assert.match(evidence,/Unknown contrast/)
+    assert.doesNotMatch(evidence,/Pass|Fail|Suggested/)
+    assert.ok(evidence.includes('Computed background · #ffffff'),evidence)
+    assert.ok(evidence.includes('Observed background · '+observed),evidence)
+  }
+  await inspect(origin+'/plain')
+  for (const name of ['Red','Green','Blue']) await panel.getByLabel(name).check()
+  assert.match(await panel.innerText(),/No feasible.*Unlock Red or Green or Blue to reach 4\.5:1/)
+  await inspect(origin+'/faint')
+  assert.match(await panel.innerText(),/No feasible.*No color at this alpha reaches 4\.5:1/)
+  assert.equal((await request({type:'inspect',authorized:true,url:origin,selector:'button',theme:'sepia'})).status,400)
+})
+
 test('Orbit overlays observed Tab stops and exposes semantics and axe findings', {timeout:30000}, async t => {
   const {url} = await launch(t)
   const target = await listen(t,createServer((req,res) => {
