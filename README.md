@@ -291,9 +291,13 @@ cannot establish accessibility conformance.
    original root value and proposed override. This changes only the preview.
 3. Run **Check accessibility** again. The whole page is rescanned to catch
    regressions outside the expected components. A verified fix requires an
-   explicit axe pass for the same rule and DOM element. Replaced elements,
+   explicit axe pass for the same rule, page address and DOM element. Fixing
+   one of two matching buttons leaves the other open. Replaced elements,
    missing checks, incomplete results, target exceptions and keyboard or
-   reflow concerns need manual review. Suggested changes are open violations.
+   reflow concerns need manual review. So do missing names and text
+   alternatives: Orbit never proposes the text, and a name that appears later
+   still needs your confirmation. Suggested changes are open violations.
+   Loading another page drops the CSS draft and keeps earlier findings open.
    Discard the draft and rerun to compare the original again.
 
 Component hints use the nearest `data-component`. A token link means
@@ -303,7 +307,8 @@ Unmapped results remain visible. Review source separately in **Edit source**.
 
 **Preview simulation** switches Chromium to forced colors, reduced motion
 or one of three approximate color vision filters. Real system palettes and
-individual perception vary. Reduced motion requests a preference and still
+individual perception vary. Every simulation is marked as unverified, and
+color vision filters as illustrative. Reduced motion requests a preference and still
 screenshots cannot establish animation behavior. Turn simulation off before
 comparing checks. Verify with real settings and assistive technology.
 

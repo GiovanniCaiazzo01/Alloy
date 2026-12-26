@@ -22,6 +22,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 
 ### Fixed
 
+- [Orbit accessibility comparisons](README.md#compare-accessibility-impact) survive a page load, no longer verify a fix on a different route, leave names and text alternatives for you to decide, and mark simulations as unverified ([#107](../../issues/107)).
 - `alloy-studio mcp --http` explains when its [loopback port is unavailable](README.md#optional-streamable-http) instead of printing a stack trace ([#110](../../issues/110)).
 - Include third-party license texts in the web app, the standalone file and [private candidates](DISTRIBUTION.md#private-candidates) ([#112](../../issues/112)).
 - Cancelling or failing a refresh in Studio [keeps the last complete index](README.md#launch-local-studio) instead of pairing new definitions with the older graph, and saving files during a scan no longer mixes two versions ([#75](../../issues/75)).
