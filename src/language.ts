@@ -73,5 +73,9 @@ const italian: Record<string, string> = {
     "Uno spazio tranquillo per pianificare la prossima avventura. Raccogli percorsi, idee e appunti.",
   Search: "Cerca", "New document": "Nuovo documento", "Open workspace": "Apri area di lavoro",
   "Invite member": "Invita membro", "Manage account": "Gestisci account", Done: "Fatto",
+  "Inspect resolved tokens": "Esamina token risolti", tokens: "token", "with problems": "con problemi", line: "riga",
+  "Type declared on the token": "Tipo dichiarato sul token",
+  "Type inherited from a group": "Tipo ereditato da un gruppo",
+  "Type taken from the reference": "Tipo ricavato dal riferimento",
   "New to Meridian?": "Prima volta su Meridian?", "Create account": "Crea account",
 };
