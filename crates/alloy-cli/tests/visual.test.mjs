@@ -102,7 +102,7 @@ test('unmasked changing data prevents recording and names the region that moved'
   const {baseline,reason,elements,report} = await run('record','unstable',{masks:[]})
   await assert.rejects(readFile(baseline+'.png'),{code:'ENOENT'})
   assert.equal(reason,'two visits disagree')
-  assert.deepEqual(elements,['Pixels in body > aside:nth-child(3)'])
+  assert.deepEqual(elements,['Pixels in html > body:nth-child(2) > aside:nth-child(2)'])
   const review = JSON.parse(await readFile(report,'utf8'))
   assert.equal(review.unstable,true)
   const [x,y,width,height] = review.findings[0].before

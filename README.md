@@ -413,6 +413,9 @@ The command prints one JSON result. Only `recorded`, `passed` and `skipped` exit
 A stable difference gives `changed`, disagreeing visits give `unstable`,
 and unavailable pages, assets, masks or incomplete baseline pairs give
 `missing`. Set `"exclude": "reason"` to report `excluded` without visiting.
+An unstable result lists the `elements` that differed and a `report` with
+both visits to open in [Changes](#review-visual-changes). Pin their data or
+mask them, then run again.
 These outcomes and `unsupported` exit 1. Configuration, other startup and
 file errors exit 2.
 
@@ -471,8 +474,9 @@ and always get full capture even with an impact filter. Git hooks are
 disabled. The command removes its temporary worktrees on completion,
 failure, Ctrl-C or SIGTERM. Existing output files are preserved.
 
-Open the new HTML file offline for commit IDs, captures and a heatmap
-when changed. Keep it private because it embeds screenshots. JSON stdout
+Open the new HTML file offline for commit IDs, captures, masked regions and
+a heatmap when changed. If two visits to one revision disagree, the status is
+`unstable` and the report shows both visits instead. Keep it private because it embeds screenshots. JSON stdout
 includes status, base and head commit IDs and, for completed comparisons,
 changed pixel count. Exit 0 means passed, 1 means changed or unavailable
 (check status), and 2 means a command error.
@@ -502,7 +506,7 @@ summary. The action deletes the private report and uploads nothing.
 
 ### Review visual changes
 
-A changed check runs the frozen Rust workspace locally and prints a
+A changed or unstable run uses the frozen Rust workspace locally and prints a
 `report` path. In **Changes**, choose **Open visual report** and select that
 `.changes.json` file. It contains both screenshots and a heatmap, so keep it
 private with the baseline. No fixture server is needed during review.
@@ -524,7 +528,10 @@ Use Tab and Enter or Space to switch between **Side by side**, **Slider**,
 End for reveal or opacity. Heat runs from yellow to red by maximum absolute
 RGB channel difference. Select an element to outline its old and new bounds.
 Counts cover the union of those bounds and can overlap across elements.
-Pixels outside changed boxes appear together in a separate finding.
+Pixels outside changed boxes appear together in a separate finding, with
+their bounds and the smallest element that contains them. Changes lists each
+mask with its position as excluded from comparison. For an unstable run it
+shows the first and second visits, and nothing can be approved.
 
 Give elements stable IDs for matching. Without an ID, Alloy uses DOM
 position. Evidence covers visible, unmasked light DOM elements in the

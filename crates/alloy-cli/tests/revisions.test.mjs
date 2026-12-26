@@ -78,15 +78,15 @@ test('compare committed assets offline and leave staged and dirty files intact',
 
 test('offline report names masked regions and explains an unstable revision',async t => {
   const {dir,start,report,unchanged} = await fixture(t,['red','blue'],
-    '<b id="clock"></b><script>clock.textContent = performance.now()</script>')
+    '<div id="clock" style="width:150px;height:20px;overflow:hidden"></div><script>clock.textContent = performance.now()</script>')
   const settings = {url:'http://localhost/private.html',environment:'private',viewport:{width:200,height:100}}
   const result = await start('--allow-project-code').done
   assert.equal(result.code,1,result.stderr)
   assert.equal(JSON.parse(result.stdout).status,'unstable')
   assert.doesNotMatch(result.stdout,/private|clock/i)
   const unstable = await readFile(report,'utf8')
-  assert.match(unstable,/Two visits to the same revision disagreed/)
-  assert.match(unstable,/Pixels in #clock/)
+  assert.ok(unstable.includes('Two visits to the same revision disagreed'))
+  assert.ok(unstable.includes('Pixels in #clock'))
   await rm(report)
   await writeFile(join(dir,'fixture.json'),JSON.stringify({...settings,masks:['#clock']}))
   assert.equal(JSON.parse((await start('--allow-project-code').done).stdout).status,'changed')
