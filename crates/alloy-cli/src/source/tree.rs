@@ -3,7 +3,12 @@
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
-use std::{collections::HashSet, rc::Rc};
+use std::{
+    borrow::Cow,
+    collections::HashSet,
+    hash::{BuildHasherDefault, Hasher},
+    rc::Rc,
+};
 
 pub type Id = usize;
 pub type Name = Rc<str>;
@@ -40,7 +45,29 @@ pub struct Node {
 #[derive(Default)]
 pub struct Tree {
     nodes: Vec<Node>,
-    names: HashSet<Name>,
+    names: HashSet<Name, BuildHasherDefault<Fnv>>,
+}
+
+/// Names come from the project itself and are short, so speed matters more
+/// than resistance to crafted collisions.
+struct Fnv(u64);
+
+impl Default for Fnv {
+    fn default() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Hasher for Fnv {
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 = (self.0 ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3);
+        }
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
 }
 
 impl std::ops::Index<Id> for Tree {
@@ -163,13 +190,13 @@ pub fn node(value: &Value) -> Option<Id> {
 }
 
 /// Reads the compact JSON that Oxc writes. It is always well formed.
-struct Reader<'a> {
-    tree: &'a mut Tree,
+struct Reader<'a, 't> {
+    tree: &'t mut Tree,
     text: &'a str,
     pos: usize,
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a, '_> {
     fn peek(&self) -> u8 {
         self.text.as_bytes().get(self.pos).copied().unwrap_or(0)
     }
@@ -200,18 +227,23 @@ impl Reader<'_> {
                 }
                 Value::List(items)
             }
-            _ => {
-                let rest = &self.text[self.pos..];
-                let end = rest.find([',', ']', '}']).unwrap_or(rest.len());
-                self.pos += end;
-                match &rest[..end] {
-                    "null" => Value::Null,
-                    "true" => Value::Bool(true),
-                    "false" => Value::Bool(false),
-                    number => Value::Number(number.into()),
-                }
-            }
+            _ => match self.word() {
+                "null" => Value::Null,
+                "true" => Value::Bool(true),
+                "false" => Value::Bool(false),
+                number => Value::Number(number.into()),
+            },
         }
+    }
+
+    /// A number, `true`, `false` or `null`.
+    fn word(&mut self) -> &'a str {
+        let rest = &self.text[self.pos..];
+        let mut bytes = rest.bytes();
+        let end = bytes.position(|byte| matches!(byte, b',' | b']' | b'}'));
+        let end = end.unwrap_or(rest.len());
+        self.pos += end;
+        &rest[..end]
     }
 
     fn object(&mut self) -> Value {
@@ -222,13 +254,24 @@ impl Reader<'_> {
         while !self.eat(b'}') && self.pos < self.text.len() {
             let key = self.string();
             self.eat(b':');
+            if matches!(&*key, "start" | "end") {
+                let offset = self.word().parse().unwrap_or(0);
+                let node = &mut self.tree[id];
+                *(if key == "start" {
+                    &mut node.start
+                } else {
+                    &mut node.end
+                }) = offset;
+                self.eat(b',');
+                continue;
+            }
             let value = self.value();
             self.eat(b',');
             match (&*key, value) {
                 (_, Value::Null) => {}
+                // An absent list is empty.
+                (_, Value::List(items)) if items.is_empty() => {}
                 ("type", Value::Text(kind)) => self.tree[id].kind = kind,
-                ("start", Value::Number(n)) => self.tree[id].start = n.parse().unwrap_or(0),
-                ("end", Value::Number(n)) => self.tree[id].end = n.parse().unwrap_or(0),
                 (key, value) => {
                     other |= matches!(key, "regex" | "bigint");
                     fields.push((self.tree.name(key), value));
@@ -243,19 +286,24 @@ impl Reader<'_> {
         Value::Node(id)
     }
 
-    fn string(&mut self) -> String {
+    fn string(&mut self) -> Cow<'a, str> {
         self.pos += 1;
         let mut out = String::new();
         loop {
             let rest = &self.text[self.pos..];
-            let Some(end) = rest.find(['"', '\\']) else {
+            let mut bytes = rest.bytes();
+            let Some(end) = bytes.position(|byte| matches!(byte, b'"' | b'\\')) else {
                 self.pos = self.text.len();
-                return out;
+                return out.into();
             };
+            if out.is_empty() && rest.as_bytes()[end] == b'"' {
+                self.pos += end + 1;
+                return rest[..end].into();
+            }
             out.push_str(&rest[..end]);
             self.pos += end + 1;
             if rest.as_bytes()[end] == b'"' {
-                return out;
+                return out.into();
             }
             let escape = self.peek();
             self.pos += 1;
