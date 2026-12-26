@@ -29,7 +29,7 @@ async function fixture(t) {
       #paint {left:120px;background:var(--accent)}
       #clock {left:200px;width:120px}
     </style><div id=move></div><div id=paint></div>
-    ${req.url.endsWith('clock') ? '<div id=clock></div><script>clock.textContent = performance.now()</script>' : ''}`)
+    ${req.url.endsWith('clock') ? '<div id=clock></div><script>clock.textContent = performance.now().toFixed(1)</script>' : ''}`)
     if (req.url === '/data') return res.end(JSON.stringify(++requests))
     if (req.url === '/font') {
       if (color === 'broken') return res.writeHead(404).end()
