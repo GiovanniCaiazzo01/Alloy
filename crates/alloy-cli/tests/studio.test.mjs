@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from '@playwright/test'
+import { orbit } from '../src/inspect.ts'
 import { cli, launch, listen, studioPage } from './launch.mjs'
 
 test('default launch serves offline Studio and protects the selected workspace', {timeout:15000}, async t => {
@@ -1340,6 +1341,47 @@ test('Orbit keeps earlier findings open after navigation', async t => {
   assert.ok(click.draftLost || loaded.draftLost)
   assert.match((click.detail ?? '')+loaded.detail,/without the CSS draft/)
   assert.deepEqual(loaded.rows,[['Suggested changes','Checked'],['Manual review','Missing']])
+})
+
+test('Orbit captures the new page when documents switch during a capture', {timeout:30000}, async t => {
+  const url = new URL(await listen(t,createServer((req,res) => {
+    if (req.url === '/empty') return res.writeHead(204).end()
+    res.setHeader('content-type','text/html')
+    res.end(`<!doctype html><title>Page</title><body style="margin:0;background:${req.url === '/next' ? 'blue':'red'}">
+      <a href="/empty" style="display:block;height:40px"></a>`)
+  })))
+  const {id,image} = (await orbit({action:'open',authorized:true,url:url.href,width:768,theme:'light'},url)).body
+  t.after(() => orbit({action:'close',id}))
+  // Chromium rejects only when the switch lands inside the capture, so force that order.
+  const browser = await chromium.launch()
+  const prototype = Object.getPrototypeOf(await browser.newPage())
+  await browser.close()
+  const {screenshot} = prototype
+  t.after(() => { prototype.screenshot = screenshot })
+  function interrupt(during) {
+    prototype.screenshot = async function() {
+      prototype.screenshot = screenshot
+      await during(this)
+      throw Error('Protocol error (Page.captureScreenshot): Unable to capture screenshot')
+    }
+  }
+  interrupt(async page => {
+    const loaded = page.waitForEvent('domcontentloaded')
+    await page.evaluate(() => { location.href = '/next' })
+    await loaded
+  })
+  const switched = await orbit({action:'refresh',id})
+  assert.equal(switched.code,200)
+  assert.notEqual(switched.body.image,image)
+  assert.equal((await orbit({action:'refresh',id})).body.image,switched.body.image)
+  // A link that loads no page must not leave later captures waiting.
+  const start = Date.now()
+  assert.equal((await orbit({action:'click',id,x:10,y:10})).code,200)
+  assert.equal((await orbit({action:'refresh',id})).code,200)
+  assert.ok(Date.now()-start < 5000)
+  // Without a new page the failure is real and ends the session.
+  interrupt(async () => {})
+  assert.equal((await orbit({action:'refresh',id})).code,502)
 })
 
 test('Orbit previews media preferences and color vision and restores the frame', async t => {
