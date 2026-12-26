@@ -9,11 +9,11 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 - `verify_css` reports [each check](README.md#verify-and-patch-a-css-fixture) as passed, failed, unavailable or denied, with the revision of every file examined ([#109](../../issues/109)).
 - [Generate a scale around any step](README.md#editing-and-recovering-a-studio-session) in Studio from a hex, Display P3, Lab or OKLCH source, set the lightness of each end, see which steps clip to sRGB or run from dark to light, and hold one step to a minimum contrast ([#77](../../issues/77)).
 - Export a [Tailwind v3 preset](README.md#use-the-tailwind-v3-preset) from Studio or with `alloy build --format tailwind-v3`.
+- Visual reports list [masked regions](README.md#review-visual-changes), and unstable captures name the elements that differed and open in Changes with both visits ([#101](../../issues/101)).
 - Build and check private [macOS Apple Silicon and Windows x64 candidates](DISTRIBUTION.md#check-every-platform) alongside Linux x64, including `npx` and Cargo entry points ([#113](../../issues/113)).
 - Open a project in [Studio without Node.js](README.md#open-a-project-without-nodejs) to browse its CSS tokens, and see the checked-out branch and revision in every view ([#74](../../issues/74)).
 - [Inspect a DTCG file](README.md#editing-and-recovering-a-studio-session) in Studio’s Import dialog or with the library’s `inspect` request. Choose brand, mode and other contexts, compare authored and resolved values, see where each type comes from and find cycles, missing references and type conflicts by line ([#76](../../issues/76)).
 - `verify_css` names the changed file and both revisions when it rejects a stale request, and deletes its optional local history on request ([#108](../../issues/108)).
-- Visual reports list [masked regions](README.md#review-visual-changes), and unstable captures name the elements that differed and open in Changes with both visits ([#101](../../issues/101)).
 - Preview [one project color role across local Orbit frames](README.md#local-frames), see which frames cannot change without a rebuild, and keep the pan position in saved layouts ([#98](../../issues/98)).
 
 ### Changed
