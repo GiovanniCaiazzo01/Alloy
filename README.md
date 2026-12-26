@@ -148,6 +148,25 @@ manual resolution. Reindexing leaves pending edits intact. **Discard draft**
 loads the indexed values. Values containing embedded comments or multiple
 declarations are refused. Surrounding comments and formatting are retained.
 
+#### Turn repeated values into tokens
+
+**Find candidates** lists repeated colors, type styles, spacing, radii and
+shadows, most used first. Among equally used values, those with the closest
+similar color come first, then those in more selectors or components. Each use
+links to its source. Similar colors and different roles, such as `surface` and
+`surface.danger`, stay separate candidates.
+
+1. Select the uses that mean the same thing and name the token.
+2. Choose the stylesheet for the new `:root` rule. Every page that uses the
+   token must load it, because Studio cannot check this for you.
+3. **Preview changes** drafts the batch without writing. **Cancel** drops it.
+4. **Apply reviewed changes** uses the checks described above. **Undo source
+   changes** is in **Edit source**.
+
+Studio replaces single values in `.css` files. Typography, inline styles, Vue,
+Svelte, Sass, values with `!important` and similar components are for review
+only. Colors with `!important` are not listed.
+
 Authenticated clients can POST the [patch commands](src/studioProtocol.ts)
 to `/patch`. Use the registry range revision and value for each edit.
 Preview or rebase returns the batch ID for apply, which returns an undo ID.

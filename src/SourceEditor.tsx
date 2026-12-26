@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { Candidates } from "./Candidates";
 import type { Definition, PatchRequest, PatchResult, Review, SourceEdit, StudioEvent } from "./studioProtocol";
 
 function drafts(registry: Definition[] = []): SourceEdit[] {
@@ -35,20 +36,34 @@ export function SourceEditor({ event, token, offline, onIndex }: {
     setMessage("");
   }
 
+  async function post(command: PatchRequest) {
+    const response = await fetch("/patch", {
+      method: "POST", headers: { authorization: "Bearer " + token },
+      body: JSON.stringify(command),
+    });
+    if (response.status === 413) throw Error("Draft too large");
+    const result: PatchResult = await response.json();
+    if ("error" in result) {
+      if (result.index) onIndex(result.index);
+      throw Error(result.error);
+    }
+    return result;
+  }
+
+  function applied({ id, index }: { id?: string, index: StudioEvent }) {
+    onIndex(index);
+    setUndo(id);
+    try {
+      if (id) sessionStorage.setItem(undoKey, id);
+      else sessionStorage.removeItem(undoKey);
+    } catch { /* Undo remains available in memory. */ }
+  }
+
   async function send(command: PatchRequest) {
     setBusy(true);
     setMessage("");
     try {
-      const response = await fetch("/patch", {
-        method: "POST", headers: { authorization: "Bearer " + token },
-        body: JSON.stringify(command),
-      });
-      if (response.status === 413) throw Error("Draft too large");
-      const result: PatchResult = await response.json();
-      if ("error" in result) {
-        if (result.index) onIndex(result.index);
-        throw Error(result.error);
-      }
+      const result = await post(command);
       if ("edits" in result) {
         if (result.registry) {
           if (result.index) onIndex({ ...result.index, registry: result.registry });
@@ -57,13 +72,8 @@ export function SourceEditor({ event, token, offline, onIndex }: {
           ) ?? row));
         }
         setReview(result);
-      } else {
-        onIndex(result.index);
-        setUndo(result.id);
-        try {
-          if (result.id) sessionStorage.setItem(undoKey, result.id);
-          else sessionStorage.removeItem(undoKey);
-        } catch { /* Undo remains available in memory. */ }
+      } else if ("index" in result) {
+        applied(result);
         setReview(undefined);
         setRows([]);
         setMessage(command.type === "apply" ? "Changes verified" : "Undo verified");
@@ -76,12 +86,17 @@ export function SourceEditor({ event, token, offline, onIndex }: {
     }
   }
 
-  if (!edits.length && !undo && !event.registry?.some(item => item.range)) return null;
+  const editable = edits.length > 0 || undo || event.registry?.some(item => item.range);
   return <>
-    <button disabled={!ready} onClick={() => {
+    <Candidates root={event.root ?? ""} ready={ready} unavailable={unavailable} post={post} applied={result => {
+      applied(result);
+      setReview(undefined);
+      setRows([]);
+    }} />
+    {editable && <button disabled={!ready} onClick={() => {
       if (!edits.length) reset();
       dialog.current?.showModal();
-    }}>Edit source</button>
+    }}>Edit source</button>}
     <dialog ref={dialog} aria-label="Edit CSS source" className="source-editor">
       <button onClick={() => dialog.current?.close()}>Close</button>
       <h2>CSS source</h2>
