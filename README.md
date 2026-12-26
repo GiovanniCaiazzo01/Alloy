@@ -741,7 +741,7 @@ if (!result.ok) {
 
 Run `npm run test:library` with matching Playwright Chromium installed to
 compare valid and invalid requests across native Rust, Node and offline Chromium.
-Compilations also run through the `alloy` binary, which must give the same output,
+It then runs the [stylesheet checks](#compile-tokens). Compilations also run through the `alloy` binary, which must give the same output,
 warnings, messages and source ranges.
 
 ### Compile tokens
@@ -824,8 +824,10 @@ gradient in the default CSS direction.
 Stylesheets retain supported aliases as `var()` references. Warnings
 identify flattened component pointers, Tailwind breakpoint references
 (media queries need literal widths), default resolver context selection
-and expressions evaluated at a fixed 1280px viewport. Use JSON to keep
-the authored calculations and alternative contexts.
+and expressions evaluated at a fixed 1280px viewport. They also list tokens
+whose `$description`, `$deprecated` or `$extensions` is left out. Use JSON to keep
+the authored calculations, alternative contexts and metadata.
+Negative font sizes and line heights fail because browsers discard them.
 
 Run `node crates/alloy-cli/tests/build.mjs` with the project dependencies
 and matching Playwright Chromium installed to compare repeated builds,
