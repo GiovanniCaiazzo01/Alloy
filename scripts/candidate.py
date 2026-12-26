@@ -81,6 +81,13 @@ def bundle_python(runtime):
             shutil.copy2(line.split()[2], lib / line.split()[0])
 
 
+def copy_license(name, destination, *sources):
+    source = next((path for path in sources if path.is_file()), None)
+    if not source:
+        sys.exit(f"Use a {name} distribution that includes its license file")
+    shutil.copyfile(source, destination)
+
+
 def bundle_runtime(stage, node, packages):
     runtime = stage / "runtime"
     windows = sys.platform == "win32"
@@ -108,8 +115,12 @@ def bundle_runtime(stage, node, packages):
             "node_modules", "*.wasm", "*.d.ts", "*.d.mts"))
     licenses = stage / "licenses"
     licenses.mkdir()
-    for package in json.loads(Path("package.json").read_text())["dependencies"]:
-        shutil.copy2(Path("node_modules") / package / "LICENSE", licenses / package.replace("/", "-"))
+    # The web build collects the texts for everything inside the executable.
+    shutil.copy2("portable/licenses.txt", licenses / "studio.txt")
+    home = Path(node["exe"]).resolve().parent
+    copy_license("Node.js", licenses / "node.txt", home / "LICENSE", home.parent / "LICENSE")
+    copy_license("Python", licenses / "python.txt", Path(sysconfig.get_path("stdlib")) / "LICENSE.txt",
+                 Path(sys.base_prefix) / "LICENSE.txt")
     shutil.copy2("THIRD_PARTY_NOTICES.md", stage)
 
 
