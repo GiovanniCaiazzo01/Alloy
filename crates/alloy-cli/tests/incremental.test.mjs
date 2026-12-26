@@ -128,12 +128,17 @@ test('warm scans replay incomplete evidence and relink through re-exports after 
   write('source.jsx','export const Button = () => <')
   write('Card.vue','<template><b>')
   write('tokens.scss','.btn {')
-  const broken = scan()
+  // Only a clean scan says why a file is incomplete, and it lists files in
+  // its own order. Everything else must match.
+  const evidence = ({incomplete,...graph}) => ({...graph,incomplete:incomplete
+    .map(issue => ({...issue,reason:issue.reason.replace(/^incomplete analysis: .*/s,'incomplete analysis')}))
+    .sort((a,b) => JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)})
+  const broken = evidence(scan())
   assert.ok(broken.incomplete.length >= 3)
-  assert.deepEqual(scan('--incremental'),broken)
-  assert.deepEqual(scan('--incremental'),broken)
+  assert.deepEqual(evidence(scan('--incremental')),broken)
+  assert.deepEqual(evidence(scan('--incremental')),broken)
   write('source.jsx','export const Button = () => <button/>')
   const repaired = scan('--incremental')
-  assert.deepEqual(repaired,scan())
+  assert.deepEqual(evidence(repaired),evidence(scan()))
   assert.ok(repaired.edges.some(edge => edge.type === 'renders' && edge.from.includes('source.jsx')))
 })

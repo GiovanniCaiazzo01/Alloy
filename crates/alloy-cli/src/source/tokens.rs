@@ -1,40 +1,72 @@
 //! CSS custom properties, and the class selectors that use them.
 use super::{
     modules::{files, Modules},
+    positions::Positions,
     sass::{self, word, Rules, Source},
 };
-use crate::workspace_file;
-use alloy_engine::{css::Index, JsonNode as Json};
-use std::{collections::HashMap, path::Path};
+use crate::{
+    server::hash::{hex, sha256},
+    workspace_file,
+};
+use alloy_engine::{css::Index, JsonNode as Json, Span};
+use std::{collections::HashMap, path::Path, rc::Rc};
 
-/// Names of the tokens that rules for a class use, in order.
-type Selectors = HashMap<String, Vec<String>>;
+/// Tokens that rules for a class use, in order, and where.
+type Selectors = HashMap<String, Vec<(String, Source)>>;
+
+/// A custom property declaration.
+pub struct Binding {
+    pub name: String,
+    pub context: String,
+    pub source: Source,
+    pub references: Vec<(String, Source)>,
+    /// The value and its position.
+    pub value: (String, usize, usize),
+}
 
 #[derive(Default)]
 pub struct Tokens {
+    pub bindings: Vec<Binding>,
     pub definitions: HashMap<String, Vec<Source>>,
     pub selectors: Selectors,
     /// Selectors of each CSS Module, which match only through an import.
     pub modules: HashMap<String, Selectors>,
     pub rules: Rules,
+    /// Syntax errors.
+    pub incomplete: Vec<(Source, String)>,
+    /// SHA-256 of each stylesheet, when an editor needs it.
+    pub revisions: HashMap<String, String>,
 }
 
-pub fn load(root: &Path, packages: &[&Json], modules: &mut Modules) -> Result<Tokens, String> {
+/// Index every stylesheet. An `editor` also gets positions and revisions.
+pub fn load(
+    root: &Path,
+    packages: &[&Json],
+    modules: &mut Modules,
+    editor: bool,
+) -> Result<Tokens, String> {
     let mut tokens = Tokens::default();
     let mut sheets = files(packages, "styleSources");
     sheets.retain(|file| file.ends_with(".css"));
     sheets.sort_unstable();
     for file in sheets {
         let data = workspace_file(root, file).map_err(|error| format!("{file}: {error}"))?;
+        if editor {
+            tokens.revisions.insert(file.into(), hex(&sha256(&data)));
+        }
         let css = String::from_utf8(data).map_err(|error| format!("{file}: {error}"))?;
-        tokens.sheet(file, &css);
+        tokens.sheet(file, &css, editor);
     }
     tokens.rules = sass::load(root, packages, modules)?;
     Ok(tokens)
 }
 
+fn normal(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 impl Tokens {
-    fn sheet(&mut self, file: &str, css: &str) {
+    fn sheet(&mut self, file: &str, css: &str, editor: bool) {
         let mut index = Index::default();
         index.add("input.css", css);
         let local = file.ends_with(".module.css");
@@ -43,34 +75,62 @@ impl Tokens {
         } else {
             &mut self.selectors
         };
-        let mut properties = Vec::new();
-        for declaration in &index.declarations {
-            if declaration.name.starts_with("--") {
-                let (start, end) = (declaration.span.start, declaration.span.end);
-                properties.push((start, end));
-                let found = self.definitions.entry(declaration.name.into()).or_default();
-                found.push(Source {
-                    file: file.into(),
-                    start,
-                    end,
-                });
-            }
+        let name: Rc<str> = file.into();
+        let positions = editor.then(|| Positions::new(css));
+        let source = |span: Span| Source {
+            file: name.clone(),
+            start: span.start,
+            end: span.end,
+            place: positions.as_ref().map(|positions| positions.at(span.start)),
+        };
+        for error in &index.diagnostics {
+            let message = error.message.to_string();
+            self.incomplete.push((source(error.span), message));
         }
-        let mut properties = properties.into_iter().peekable();
+        let first = self.bindings.len();
+        for declaration in &index.declarations {
+            if !declaration.name.starts_with("--") {
+                continue;
+            }
+            let source = source(declaration.span);
+            let found = self.definitions.entry(declaration.name.into()).or_default();
+            found.push(source.clone());
+            let start = declaration.value.as_ptr() as usize - css.as_ptr() as usize;
+            let end = start + declaration.value.len();
+            self.bindings.push(Binding {
+                name: declaration.name.into(),
+                context: normal(&declaration.context.join(" ")),
+                source,
+                references: Vec::new(),
+                value: (declaration.value.into(), start, end),
+            });
+        }
+        let mut owner = first;
         for reference in &index.references {
             // Both lists are in source order. A reference inside a custom
             // property belongs to the alias, not directly to its selector.
             let start = reference.span.start;
-            while properties.next_if(|(_, end)| *end <= start).is_some() {}
-            if properties.peek().is_some_and(|(from, _)| *from <= start) {
-                continue;
+            while self
+                .bindings
+                .get(owner)
+                .is_some_and(|b| b.source.end <= start)
+            {
+                owner += 1;
+            }
+            let item = (reference.name.into(), source(reference.span));
+            if let Some(binding) = self.bindings.get_mut(owner) {
+                if binding.source.start <= start {
+                    binding.references.push(item);
+                    continue;
+                }
             }
             let mut contexts = reference.context.iter().rev();
             let selector = contexts.find(|context| !context.starts_with('@'));
             for class in classes(selector.unwrap_or(&""), local) {
-                let names = selectors.entry(class.into()).or_default();
-                if !names.iter().any(|name| name == reference.name) {
-                    names.push(reference.name.into());
+                let uses = selectors.entry(class.into()).or_default();
+                match uses.iter_mut().find(|(name, _)| *name == item.0) {
+                    Some(known) => known.1 = item.1.clone(),
+                    None => uses.push(item.clone()),
                 }
             }
         }

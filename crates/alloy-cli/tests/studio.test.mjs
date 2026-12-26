@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import assert from 'node:assert/strict'
-import { cpSync, mkdtempSync, watch, readFileSync, renameSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
+import { appendFileSync, cpSync, mkdtempSync, watch, readFileSync, renameSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
 import { basename, resolve, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
@@ -24,7 +24,8 @@ test('default launch serves offline Studio and protects the selected workspace',
 })
 
 test('HTTP and WebSocket share cancellation, stale graphs and recovery', {timeout:20000}, async t => {
-  const {request,url,token,write,root} = await launch(t)
+  const {env,pause,resume} = pausedScan(t)
+  const {request,url,token,write,root} = await launch(t,{env})
   write('Button.tsx', "export function Button({tone}: {tone: 'quiet' | 'loud'}) { return <button>{tone}</button> }")
   const page = await studioPage(t)
   await page.goto(url.origin)
@@ -50,10 +51,13 @@ test('HTTP and WebSocket share cancellation, stale graphs and recovery', {timeou
   await page.evaluate(() => window.socket.send(JSON.stringify({type:'index',path:'../other'})))
   assert.match((await next('error')).error,/Outside/)
   assert.equal((await (await request()).json()).status,'idle')
+  pause()
   assert.equal((await (await request({type:'index'})).json()).status,'indexing')
-  await send('cancel')
   await next('indexing')
+  await next('linking')
+  await send('cancel')
   await next('cancelled')
+  resume()
   assert.equal((await (await request()).json()).status,'cancelled')
   await send('index')
   await next('indexing')
@@ -1337,23 +1341,19 @@ test('Rust serves a two-package workspace without Node on PATH', {timeout:30000}
   assert.equal(event.branch,'feature/brand')
   assert.equal(event.revision,revision)
   assert.doesNotMatch(JSON.stringify(event),/private/)
-  assert.ok(event.snapshot.incomplete.some(item =>
-    item.source.file === 'packages/shop' && /1 source file needs Node\.js/.test(item.reason)))
+  const pay = event.snapshot.nodes.find(node => node.startsWith('Pay@packages/shop/Pay.tsx'))
+  assert.ok(event.snapshot.edges.some(edge => edge.from === '--action' && edge.to === pay && edge.type === 'uses'))
+  assert.ok(event.registry.some(item => item.kind === 'component' && item.name === 'Pay'))
 
-  // The analyzers that need Node report the same tokens for the same files.
   const full = await launch(t)
   for (const file of ['package.json','packages']) cpSync(join(root,file),join(full.root,file),{recursive:true})
   rmSync(join(full.root,'theme.css'))
   rmSync(join(root,'theme.css'))
-  const native = await indexed(request)
-  const node = await indexed(full.request)
-  const nodes = item => !item.includes('@packages/shop/Pay') && !item.startsWith('route:')
-  assert.deepEqual(native.registry,node.registry.filter(item => item.kind === 'token'))
-  assert.deepEqual(native.snapshot.nodes,node.snapshot.nodes.filter(nodes))
-  assert.deepEqual(native.snapshot.edges,node.snapshot.edges.filter(edge => nodes(edge.to)))
-  const missing = item => item.reason === 'missing token definition'
-  assert.deepEqual(native.snapshot.incomplete.filter(missing),node.snapshot.incomplete.filter(missing))
-  assert.equal(native.snapshot.incomplete.filter(missing).length,1)
+  const [alone,withNode] = [await indexed(request),await indexed(full.request)]
+  assert.deepEqual(alone.registry,withNode.registry)
+  assert.deepEqual(alone.snapshot,withNode.snapshot)
+  const missing = alone.snapshot.incomplete.filter(item => item.reason === 'missing token definition')
+  assert.equal(missing.length,1)
 
   const page = await studioPage(t)
   page.setDefaultTimeout(5000)
@@ -1477,37 +1477,41 @@ export function Pay() { return <button className={pay()}>Pay</button> }
   assert.equal(revision,readFileSync(join(studio.root,'.git/refs/heads/feature/brand'),'utf8').trim())
 })
 
-test('a crashed analyzer or an old Node.js leaves a usable workspace', {timeout:20000}, async t => {
+test('a crashed scan leaves a usable workspace', {timeout:20000}, async t => {
+  const {env,pause,resume} = pausedScan(t)
+  const {request,child} = await launch(t,{env})
+  pause()
+  await request({type:'index'})
+  await until(request,'linking')
+  const scan = execFileSync('pgrep',['-P',String(child.pid)],{encoding:'utf8'}).trim()
+  assert.match(scan,/^\d+$/)
+  process.kill(Number(scan),'SIGKILL')
+  const failed = await until(request,'error')
+  assert.equal(failed.snapshot,undefined)
+  resume()
+  const ready = await indexed(request)
+  assert.equal(ready.status,'ready',ready.error)
+  assert.ok(ready.snapshot.nodes.includes('--ink'))
+})
+
+test('an old Node.js does not affect indexing', {timeout:20000}, async t => {
   const env = withoutNode(t)
-  const node = join(env.PATH,'node')
-  const fake = body => writeFileSync(node,'#!/bin/sh\n'+body,{mode:0o755})
-  fake(`[ "$1" = --version ] && { echo v24.0.0; exit; }\nprintf 'studio:linking [{"kind":"tok' >&2\nexit 1\n`)
+  writeFileSync(join(env.PATH,'node'),'#!/bin/sh\necho v18.0.0\n',{mode:0o755})
   const {request} = await launch(t,{env})
-  const failed = await indexed(request)
-  assert.equal(failed.status,'error')
-  assert.equal(failed.registry,undefined)
-  fake('echo v18.0.0\n')
-  const old = await indexed(request)
-  assert.equal(old.status,'ready',old.error)
-  assert.deepEqual(old.registry.map(item => item.name),['--ink'])
+  const event = await indexed(request)
+  assert.equal(event.status,'ready',event.error)
+  assert.deepEqual(event.registry.map(item => item.name),['--ink'])
 })
 
 // Run the real analyzer, but keep its graph back while a file named `hold`
 // exists. Studio then waits in the linking stage for as long as a test needs.
-function pausedNode(t, before = '') {
-  const bin = mkdtempSync(resolve('target/bin-'))
-  t.after(() => rmSync(bin,{recursive:true,force:true}))
-  const hold = join(bin,'hold')
-  const quote = path => "'"+path+"'"
-  writeFileSync(join(bin,'node'),`#!/bin/sh
-case "$1" in *analyze.mjs) ;; *) exec ${quote(process.execPath)} "$@" ;; esac
-${before}
-${quote(process.execPath)} "$@" > ${quote(join(bin,'graph'))} || exit
-while [ -e ${quote(hold)} ]; do sleep 0.02; done
-cat ${quote(join(bin,'graph'))}
-`,{mode:0o755})
+/** Hold every scan after its registry, before its graph. Debug builds only. */
+function pausedScan(t) {
+  const directory = mkdtempSync(resolve('target/hold-'))
+  t.after(() => rmSync(directory,{recursive:true,force:true}))
+  const hold = join(directory,'hold')
   return {
-    env:{...process.env,PATH:bin+':'+process.env.PATH},
+    env:{...process.env,ALLOY_TEST_HOLD:hold},
     pause:() => writeFileSync(hold,''),
     resume:() => rmSync(hold,{force:true}),
   }
@@ -1525,7 +1529,7 @@ const firstRevision = ':root { --ink: blue; --label: var(--ink) }\nbutton { colo
 const secondRevision = ':root { --brand: blue; --title: var(--brand) }\nbutton { color: var(--title) }\n'
 
 test('an interrupted refresh keeps the last index and a retry matches the CLI', {timeout:30000}, async t => {
-  const {env,pause,resume} = pausedNode(t)
+  const {env,pause,resume} = pausedScan(t)
   const {url,root,request,write} = await launch(t,{env})
   write('theme.css',firstRevision)
   const page = await studioPage(t)
@@ -1599,7 +1603,7 @@ test('an interrupted refresh keeps the last index and a retry matches the CLI', 
 })
 
 test('files saved during a scan never produce a mixed index', {timeout:30000}, async t => {
-  const {env,pause,resume} = pausedNode(t)
+  const {env,pause,resume} = pausedScan(t)
   const {request,write} = await launch(t,{env})
   write('theme.css',firstRevision)
   pause()
@@ -1614,9 +1618,11 @@ test('files saved during a scan never produce a mixed index', {timeout:30000}, a
   assert.ok(!event.snapshot.nodes.includes('--ink'))
 
   // Every scan sees another save, so none of them can become current.
-  const busy = pausedNode(t,'echo "/* */" >> "$2/theme.css"')
-  const other = await launch(t,{env:busy.env})
+  const other = await launch(t,{env})
+  const saves = setInterval(() => appendFileSync(join(other.root,'theme.css'),'/* */'),5)
+  t.after(() => clearInterval(saves))
   const result = await indexed(other.request)
+  clearInterval(saves)
   assert.equal(result.status,'error')
   assert.equal(result.error,'Files kept changing during indexing. Retry when edits settle.')
   assert.equal(result.snapshot,undefined)
@@ -1727,7 +1733,7 @@ syncBuiltinESMExports()
 })
 
 test('a source selection survives indexing, layouts and a revision conflict', {timeout:30000}, async t => {
-  const {env,pause,resume} = pausedNode(t)
+  const {env,pause,resume} = pausedScan(t)
   const {url,root,request,write} = await launch(t,{env})
   const css = ':root { --ink: blue; --label: var(--ink) }\n'
   write('theme.css',css)
