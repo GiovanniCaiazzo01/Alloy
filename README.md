@@ -166,7 +166,10 @@ result, or Escape to return focus. During linking, definitions are searchable
 before the graph is ready. Expand **Activity** for incomplete analysis and
 name conflicts. Use the file path to distinguish matching names. Select
 **Open in VS Code** to open an indexed definition at its line and column.
-This requires a local VS Code URL handler with access to the same paths.
+This requires a local VS Code URL handler with access to the same paths. If
+nothing opens, use **Copy location** and go to it in another editor. After you
+edit and reindex, Studio keeps the selection and updates its position unless
+the file has several definitions with the same name and context.
 Cancelling a scan keeps the selected source visible.
 
 In **Graph**, select a token from the palette or choose a start node.
