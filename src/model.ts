@@ -33,6 +33,7 @@ export function parse(text: string, base: Theme, merge: boolean) {
   });
   if (raw?.format !== undefined && raw.format !== "alloy/1")
     throw Error("Unsupported document version");
+  if (raw?.resolutionOrder) throw Error("Resolver documents can be inspected but not imported.");
   if (raw?.format && !merge) return read(run({ op: "import", source: text }));
   if (merge && (raw?.format || !structured)) {
     return read(run({ op: "merge", source: portable(base), patch: text }));

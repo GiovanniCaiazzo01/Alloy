@@ -87,11 +87,13 @@ impl Resolver {
         mut tokens: Tokens<'a>,
         span: &mut crate::Span,
     ) -> Result<ResolvedExport> {
-        self.select(context, &mut tokens)?;
-        if let Some((_, token)) = tokens.definitions.get(path) {
-            *span = token.span;
+        let result = self
+            .select(context, &mut tokens)
+            .and_then(|()| tokens.lookup(path, &mut Vec::new(), 0));
+        if let Some(at) = tokens.at {
+            *span = at;
         }
-        let (ty, value) = tokens.lookup(path, &mut Vec::new(), 0)?;
+        let (ty, value) = result?;
         Ok(ResolvedExport {
             warnings: tokens.warnings,
             value: Resolved {
@@ -138,6 +140,44 @@ impl Resolver {
             .collect())
     }
 
+    /// Modifiers in resolution order with their contexts and default, as JSON.
+    fn axes(&self) -> Vec<String> {
+        let entries = self
+            .root
+            .find("resolutionOrder")
+            .and_then(|n| n.array().ok());
+        entries
+            .filter(|_| self.manifest)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|entry| {
+                let name = entry
+                    .find("$ref")?
+                    .text()
+                    .ok()?
+                    .strip_prefix("#/modifiers/")?;
+                let (key, layer) = self
+                    .root
+                    .find("modifiers")?
+                    .object()
+                    .ok()?
+                    .iter()
+                    .find(|(key, _)| key.text().ok() == Some(name))?;
+                let contexts = layer.find("contexts")?.object().ok()?;
+                Some(format!(
+                    r#"{{"name":{},"contexts":[{}],"default":{}}}"#,
+                    key.raw,
+                    contexts
+                        .iter()
+                        .map(|(choice, _)| choice.raw.as_str())
+                        .collect::<Vec<_>>()
+                        .join(","),
+                    layer.find("default").map_or("null", |n| &n.raw)
+                ))
+            })
+            .collect()
+    }
+
     fn select<'a>(&'a self, context: &[(&str, &str)], tokens: &mut Tokens<'a>) -> Result<()> {
         let mut selected = BTreeMap::new();
         for &(axis, choice) in context {
@@ -152,10 +192,11 @@ impl Resolver {
                 .and_then(|n| n.array().ok())
                 .ok_or("missing resolutionOrder array")?;
             for entry in order {
+                tokens.at = Some(entry.span);
                 let pointer = entry
                     .find("$ref")
                     .and_then(|n| n.text().ok())
-                    .ok_or("unsupported resolutionOrder entry")?;
+                    .ok_or("unsupported inline entry in resolutionOrder, expected $ref")?;
                 let (kind, name) = pointer
                     .strip_prefix("#/")
                     .and_then(|s| s.split_once('/'))
@@ -178,6 +219,7 @@ impl Resolver {
                         let Some(choice) = selected.remove(name).or(default) else {
                             continue;
                         };
+                        tokens.at = Some(layer.span);
                         layer
                             .find("contexts")
                             .and_then(|n| n.find(choice))
@@ -189,12 +231,20 @@ impl Resolver {
                     .array()
                     .map_err(|_| format!("expected source array for {name}"))?
                 {
+                    if let Some(reference) = source.find("$ref") {
+                        tokens.at = Some(source.span);
+                        return Err(format!(
+                            "unsupported source reference {} in {name}",
+                            reference.raw
+                        ));
+                    }
                     tokens.collect(source, "", None)?;
                 }
             }
         } else {
             tokens.collect(&self.root, "", None)?;
         }
+        tokens.at = None;
         if let Some(axis) = selected.keys().next() {
             return Err(format!("unknown context axis {axis}"));
         }
@@ -208,10 +258,13 @@ struct Tokens<'a> {
     expanded_bytes: usize,
     viewport: Option<f64>,
     warnings: Vec<String>,
+    /// Declaration in progress, or the failing one after an error.
+    at: Option<crate::Span>,
 }
 
 impl<'a> Tokens<'a> {
     fn collect(&mut self, node: &'a Node, path: &str, parent: Option<&'a str>) -> Result<()> {
+        self.at = Some(node.span);
         let fields = node
             .object()
             .map_err(|_| format!("expected group or token at {path}"))?;
@@ -235,6 +288,7 @@ impl<'a> Tokens<'a> {
                 || name.is_empty()
                 || name.contains(['.', '{', '}'])
             {
+                self.at = Some(key.span);
                 return Err(format!("unsupported field {name} at {path}"));
             }
         }
@@ -265,6 +319,10 @@ impl<'a> Tokens<'a> {
     ) -> Result<(String, Node)> {
         let cycle = stack.iter().any(|name| name == path);
         stack.push(path.into());
+        let outer = self.at;
+        if let Some((_, token)) = self.definitions.get(path) {
+            self.at = Some(token.span);
+        }
         if cycle {
             return Err(format!("cycle: {}", stack.join(" -> ")));
         }
@@ -306,6 +364,7 @@ impl<'a> Tokens<'a> {
             self.expand(value, ty, stack, true, depth)?
         };
         stack.pop();
+        self.at = outer;
         Ok(result)
     }
 

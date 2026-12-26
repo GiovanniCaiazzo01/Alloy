@@ -466,7 +466,10 @@ fn dtcg(resolver: super::Resolver, format: Format, span: &mut crate::Span) -> Re
         viewport: Some(1280.0),
         ..Tokens::default()
     };
-    resolver.select(&[], &mut tokens)?;
+    if let Err(e) = resolver.select(&[], &mut tokens) {
+        *span = tokens.at.unwrap_or(*span);
+        return Err(e);
+    }
     if tokens.definitions.is_empty() {
         return Err("no tokens".into());
     }
@@ -475,7 +478,10 @@ fn dtcg(resolver: super::Resolver, format: Format, span: &mut crate::Span) -> Re
     let mut resolved = BTreeMap::new();
     for (path, (_, token)) in tokens.definitions.clone() {
         *span = token.span;
-        let (ty, value) = tokens.lookup(&path, &mut Vec::new(), 0)?;
+        let result = tokens.lookup(&path, &mut Vec::new(), 0);
+        // An alias can fail in a declaration it reaches.
+        *span = tokens.at.unwrap_or(*span);
+        let (ty, value) = result?;
         if format != Format::Json {
             names.insert(path.clone(), name(&path, &ty, token)?);
             let expression = token

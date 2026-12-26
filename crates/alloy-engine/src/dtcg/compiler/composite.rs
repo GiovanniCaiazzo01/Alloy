@@ -61,7 +61,7 @@ impl Renderer<'_> {
     }
     pub(super) fn composite(&mut self, ty: &str, raw: &Node, v: &Node) -> Result<String> {
         match ty {
-            "strokeStyle" => match text(v)? {
+            "strokeStyle" => match text(v).map_err(|_| "unsupported stroke style object")? {
                 s @ ("solid" | "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset"
                 | "outset" | "none") => Ok(s.into()),
                 _ => Err("unsupported stroke style".into()),

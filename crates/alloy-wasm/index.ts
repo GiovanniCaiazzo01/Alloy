@@ -8,6 +8,7 @@ export type Request =
   | { op: 'merge', source: string, patch: string }
   | { op: 'import', source: string }
   | { op: 'compile', source: string, format: 'css' | 'tailwind' | 'tailwind-v3' | 'json' }
+  | { op: 'inspect', source: string, context?: Record<string, string>, viewportPx?: number }
   | { op: 'resolve', source: string, path: string, context?: Record<string, string>, viewportPx?: number }
 
 export type Span = { source: number, start: number, end: number }

@@ -19,6 +19,32 @@ export function generateShades({ source, ...settings }: PaletteRequest) {
   return { shades: JSON.parse(result.content) as Record<number, string>, warnings: result.warnings };
 }
 
+type InspectedToken = {
+  path: string; authored: unknown; extensions?: Record<string, unknown>;
+} & (
+  | { type: string; typeFrom: "token" | "group" | "reference"; value: unknown }
+  | { message: string; line: number }
+);
+type Inspection = {
+  axes: { name: string; contexts: string[]; default: string | null }[];
+  tokens: InspectedToken[];
+  warnings: string[];
+};
+
+/** Resolve a DTCG document for one context. Unusable tokens carry a message instead of a value. */
+export function inspect(source: string, context: Record<string, string>): Inspection | { issue: string } {
+  const bytes = new TextEncoder().encode(source);
+  const line = (offset: number) => new TextDecoder().decode(bytes.subarray(0, offset)).split("\n").length;
+  const result = engine({ op: "inspect", source, context });
+  if (!result.ok) return { issue: `${result.message} (line ${line(result.span.start)})` };
+  const { axes, tokens } = JSON.parse(result.content);
+  return {
+    axes, warnings: result.warnings,
+    tokens: tokens.map((token: { at?: { start: number } }) =>
+      token.at ? { ...token, line: line(token.at.start) } : token),
+  };
+}
+
 export function portable(theme: DesignTheme) {
   return JSON.stringify({ format: "alloy/1", theme });
 }
