@@ -7,6 +7,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 ### Added
 
 - `verify_css` reports [each check](README.md#verify-and-patch-a-css-fixture) as passed, failed, unavailable or denied, with the revision of every file examined ([#109](../../issues/109)).
+- Filter [Orbit accessibility findings](README.md#check-accessibility-in-orbit) by WCAG level, flag missing focus styles, unnamed dialogs and focus outside a modal dialog, list small targets accepted for their spacing, and measure long RTL text at intermediate widths and in a rotated frame ([#106](../../issues/106)).
 - [Generate a scale around any step](README.md#editing-and-recovering-a-studio-session) in Studio from a hex, Display P3, Lab or OKLCH source, set the lightness of each end, see which steps clip to sRGB or run from dark to light, and hold one step to a minimum contrast ([#77](../../issues/77)).
 - Export a [Tailwind v3 preset](README.md#use-the-tailwind-v3-preset) from Studio or with `alloy build --format tailwind-v3`.
 - Build and check private [macOS Apple Silicon and Windows x64 candidates](DISTRIBUTION.md#check-every-platform) alongside Linux x64, including `npx` and Cargo entry points ([#113](../../issues/113)).
