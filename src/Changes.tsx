@@ -19,6 +19,8 @@ type Finding = {
 type Report = {
   version:number;
   reason?:string;
+  unstable?:boolean;
+  masked?:{selector:string;boxes:Box[]}[];
   width:number;
   height:number;
   pixels:number;
@@ -36,7 +38,11 @@ async function readReport(file:File) {
   const strings = (list:string[]) => Array.isArray(list) && list.length > 0 && list.every(v => typeof v === "string" && v.length);
   const cause = (c:Cause) => ["confirmed","probable"].includes(c.confidence) && strings(c.path)
     && strings(c.ranges) && c.ranges.length === c.path.length+1;
-  if ((data.reason !== undefined && typeof data.reason !== "string") || data.version !== 1 || ![data.width,data.height].every(n => Number.isInteger(n) && n>0 && n<=4096)
+  if ((data.reason !== undefined && typeof data.reason !== "string")
+    || (data.unstable !== undefined && typeof data.unstable !== "boolean")
+    || (data.masked !== undefined && !(Array.isArray(data.masked) && data.masked.every(m => typeof m.selector === "string"
+      && Array.isArray(m.boxes) && m.boxes.every(b => Array.isArray(b) && box(b)))))
+    || data.version !== 1 || ![data.width,data.height].every(n => Number.isInteger(n) && n>0 && n<=4096)
     || !Number.isInteger(data.pixels) || !Array.isArray(data.findings)
     || !data.findings.every(f => typeof f.element === "string" && Number.isInteger(f.pixels)
       && (f.causes === undefined || (Array.isArray(f.causes) && f.causes.every(cause)))
@@ -57,7 +63,8 @@ function Comparison({data,selected,tr}:{data:Report;selected?:Finding;tr:Transla
   const layer = useRef<HTMLImageElement>(null);
   const [mode,setMode] = useState(0);
   const modes = [tr("Side by side","Affiancate"),tr("Slider","Cursore"),tr("Overlay","Sovrapposte"),tr("Heatmap","Mappa di calore")];
-  const baseline = tr("Baseline","Iniziale"), current = tr("Current","Attuale");
+  const baseline = data.unstable ? tr("First visit","Prima visita") : tr("Baseline","Iniziale");
+  const current = data.unstable ? tr("Second visit","Seconda visita") : tr("Current","Attuale");
   function mark(b?:Box) {
     if (!b) return null;
     const [x,y,w,h] = b;
@@ -108,9 +115,13 @@ function Review({data,id,tr}:{data:Report;id:string;tr:Translate}) {
   const [index,select] = useState<number>();
   const pending = data.findings.filter((_,i) => !approved.includes(String(i))).length;
   return <section className="changeReview">
-    <div className="changeSummary"><strong role="status">{pending} {tr("unresolved","da verificare")}</strong>
+    <div className="changeSummary"><strong role="status">{data.unstable ? tr("Unstable capture","Acquisizione instabile")
+      : <>{pending} {tr("unresolved","da verificare")}</>}</strong>
       <span>{data.width} × {data.height} · {data.pixels} {tr("changed pixels","pixel modificati")}</span></div>
     {data.reason && <p>{tr("Included because","Motivo di inclusione")} · {data.reason}</p>}
+    {data.unstable && <p>{tr("Two visits to the same page disagreed, so nothing was compared with the baseline. Pin the data or mask the region, then run the check again.",
+      "Due visite alla stessa pagina non coincidono, quindi nulla è stato confrontato con l’iniziale. Fissa i dati o maschera la regione, poi ripeti il controllo.")}</p>}
+    {data.masked?.map(({selector,boxes}) => <p key={selector}>{tr("Excluded from comparison","Escluso dal confronto")} · <code>{selector}</code> · {boxes.map(b => b.join(", ")).join(" · ")}</p>)}
     <Comparison data={data} selected={index===undefined ? undefined : data.findings[index]} tr={tr}/>
     <p>{tr("Position and size in pixels (x, y, width, height)","Posizione e dimensioni in pixel (x, y, larghezza, altezza)")}</p>
     {data.findings.map(({element,before,after,tokens,pixels,paint,causes},i) => {
@@ -129,7 +140,7 @@ function Review({data,id,tr}:{data:Report;id:string;tr:Translate}) {
             <summary><ChevronRight aria-hidden="true"/>{tr("Background, text, border, opacity","Sfondo, testo, bordo, opacità")}</summary>
             <code>{paint[0] ?? "—"} → {paint[1] ?? "—"}</code></details>}
         </div>
-        {control(String(i),element)}
+        {!data.unstable && control(String(i),element)}
       </div>;
     })}
   </section>;

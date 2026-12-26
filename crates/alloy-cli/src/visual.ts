@@ -88,7 +88,12 @@ async function screenshot(browser: Browser, target: URL, settings: Settings, dat
     const capture = () => page.screenshot({animations,mask})
     const png = await capture()
     if (failed) throw Error('Asset failed')
-    return {png,page,capture,samples:await evidence(page,settings.masks)}
+    const masked = await Promise.all(mask.map(async (locator,i) => ({selector:settings.masks[i],
+      boxes:await locator.evaluateAll(nodes => nodes.map(node => {
+        const {x,y,width,height} = node.getBoundingClientRect()
+        return [x,y,width,height]
+      }).filter(([,,width,height]) => width && height))})))
+    return {png,page,capture,masked,samples:await evidence(page,settings.masks)}
   } catch {
     await context.close()
     return undefined
@@ -180,7 +185,18 @@ async function capture({mode,file,directory,root,signal}:CaptureOptions) {
     if (!repeat) return unavailable
     if (repeat.unsupported) return {...repeat,engine,baseline}
     const elements = JSON.stringify(samples)
-    if (!png.equals(repeat.png) || elements !== JSON.stringify(repeat.samples)) return {status:'unstable',engine,baseline,inclusion:reason}
+    const save = async (content:object) => {
+      const text = JSON.stringify({baseline:key,reason,masked:repeat.masked,...content})
+      const report = baseline+'.'+digest(text)+'.changes.json'
+      await mkdir(directory,{recursive:true})
+      await writeFile(report,text)
+      return report
+    }
+    if (!png.equals(repeat.png) || elements !== JSON.stringify(repeat.samples)) {
+      const result = await compare(browser,settings.viewport,png,repeat.png,samples,repeat.samples,signal)
+      return {status:'unstable',engine,baseline,inclusion:reason,reason:'two visits disagree',
+        elements:result.findings.map(f => f.element),report:await save({unstable:true,...result})}
+    }
     if (mode === 'record') {
       await mkdir(directory,{recursive:true})
       await writeFile(baseline+'.png',png,{flag:'wx'})
@@ -202,10 +218,7 @@ async function capture({mode,file,directory,root,signal}:CaptureOptions) {
       saved ? JSON.parse(saved) : {},saved ? samples : {},signal)
     const findings = await attribute(repeat.page,result.findings,original,png,repeat.capture)
       .catch(() => result.findings)
-    const content = JSON.stringify({baseline:key,reason,...result,findings})
-    const report = baseline+'.'+digest(content)+'.changes.json'
-    await writeFile(report,content)
-    return {status:'changed',engine,baseline,report,reason}
+    return {status:'changed',engine,baseline,report:await save({...result,findings}),reason}
   } finally {
     signal?.removeEventListener('abort',close)
     await browser.close()

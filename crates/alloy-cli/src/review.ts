@@ -6,6 +6,7 @@ import type { Browser, Page } from '@playwright/test'
 type Box = [number,number,number,number]
 type Sample = {box:Box, paint:string, tokens:Record<string,string>}
 type Evidence = Record<string,Sample>
+export type Masked = {selector:string,boxes:number[][]}[]
 
 export async function evidence(page: Page, masks:string[]): Promise<Evidence> {
   const hidden = await Promise.all(masks.map(selector => page.locator('css='+selector).elementHandles()))
@@ -61,6 +62,19 @@ async function difference(frames:Buffer[],signal?:AbortSignal) {
     child.stdin.end(Buffer.concat(frames))
   })
   return Buffer.concat(output)
+}
+
+function bounds(heat:Buffer,width:number):Box {
+  let left = width, top = Infinity, right = 0, bottom = 0
+  heat.forEach((n,i) => {
+    if (!n) return
+    const x = i%width, y = Math.floor(i/width)
+    left = Math.min(left,x)
+    right = Math.max(right,x+1)
+    top = Math.min(top,y)
+    bottom = Math.max(bottom,y+1)
+  })
+  return [left,top,right-left,bottom-top]
 }
 
 export async function compare(browser:Browser, viewport:{width:number,height:number},
@@ -131,6 +145,13 @@ export async function compare(browser:Browser, viewport:{width:number,height:num
     findings.push({element,before,after,tokens,pixels:count,paint:[a?.paint,b?.paint]})
   }
   const rest = remaining.reduce((count,n) => count + Number(n>0),0)
-  if (rest) findings.push({element:'Pixels',tokens:{},pixels:rest})
+  if (rest) {
+    const box = bounds(remaining,width)
+    // Antialiased glyphs can paint one pixel outside their element's box.
+    const holder = Object.entries(end).filter(([,{box:[x,y,w,h]}]) =>
+      x-1<=box[0] && y-1<=box[1] && x+w+1>=box[0]+box[2] && y+h+1>=box[1]+box[3])
+      .sort(([,a],[,b]) => a.box[2]*a.box[3]-b.box[2]*b.box[3])[0]
+    findings.push({element:holder ? 'Pixels in '+holder[0] : 'Pixels',before:box,after:box,tokens:{},pixels:rest})
+  }
   return {version:1,width,height,original:images[0],current:images[1],heatmap,pixels,findings}
 }

@@ -90,6 +90,50 @@ test("review moved and recolored elements independently with the keyboard", asyn
   }
 });
 
+test("a masked clock is listed and an unstable run cannot be approved", async ({page}) => {
+  const dir = await mkdtemp(join(tmpdir(),"alloy-clock-"));
+  let left = 10;
+  const server = createServer((_,res) => res.writeHead(200,{"Content-Type":"text/html"}).end(
+    `<style>div{position:absolute;top:10px;height:40px} #tile{background:black;width:40px;left:${left}px}
+    #clock{left:180px;width:120px;text-indent:8px}</style><div id="tile"></div><div id="clock"></div>
+    <script>document.getElementById("clock").textContent = performance.now().toFixed(1)</script>`));
+  try {
+    await new Promise<void>(resolve => server.listen(0,"127.0.0.1",resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw Error("No port");
+    const file = join(dir,"fixture.json");
+    const run = async (mode:string,masks:string[]) => {
+      await writeFile(file,JSON.stringify({url:"http://127.0.0.1:"+address.port,
+        environment:"test",viewport:{width:320,height:100},masks}));
+      const {stdout} = await promisify(execFile)(process.execPath,["crates/alloy-cli/src/visual.ts",mode,file,dir])
+        .catch(error => error);
+      return JSON.parse(stdout);
+    };
+    expect((await run("record",["#clock"])).status).toBe("recorded");
+    left = 80;
+    const moved = await run("check",["#clock"]);
+    const unstable = await run("record",[]);
+    await page.route("https://**", route => route.abort());
+    await page.goto("./");
+    await page.getByRole("button",{name:"Changes",exact:true}).click();
+    const input = page.getByLabel("Open visual report");
+    await input.setInputFiles(moved.report);
+    await expect(page.getByText("Excluded from comparison · #clock · 180, 10, 120, 40")).toBeVisible();
+    await page.getByRole("button",{name:/^#tile · /}).click();
+    await expect(page.getByText("10, 10, 40, 40 → 80, 10, 40, 40")).toBeVisible();
+    await expect(page.locator(".changeMark")).toHaveCount(2);
+    await input.setInputFiles(unstable.report);
+    await expect(page.getByText("Unstable capture")).toBeVisible();
+    await expect(page.getByText(/Two visits to the same page disagreed/)).toBeVisible();
+    await expect(page.getByRole("button",{name:/^Pixels in #clock · /})).toBeVisible();
+    await expect(page.getByAltText("Second visit")).toBeVisible();
+    await expect(page.getByRole("button",{name:/^Approve/})).toHaveCount(0);
+  } finally {
+    server.close();
+    await rm(dir,{recursive:true,force:true});
+  }
+});
+
 test("theme approvals apply only to the reviewed token values", async ({page}) => {
   await page.route("https://**", route => route.abort());
   await page.goto("./");

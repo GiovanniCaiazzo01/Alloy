@@ -2,7 +2,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { compare } from './review.ts'
+import type { compare, Masked } from './review.ts'
 
 const gitOptions = ['-c','core.hooksPath=/dev/null']
 const gitEnv:NodeJS.ProcessEnv = {...process.env,GIT_NO_LAZY_FETCH:'1'}
@@ -75,7 +75,7 @@ export async function compareRevisions(args:string[],capture:Capture,signal:Abor
       signal.throwIfAborted()
       if (mode === 'record' && result.status === 'recorded') continue
       const {status} = result
-      if (status !== 'changed' && status !== 'passed') return {status,base,head}
+      if (status !== 'changed' && status !== 'passed' && status !== 'unstable') return {status,base,head}
       const {html,pixels} = await renderReport(base,head,result)
       signal.throwIfAborted()
       await writeFile(report,html,{flag:'wx',mode:0o600})
@@ -104,14 +104,17 @@ function escapeText(value:string) {
 
 async function renderReport(base:string,head:string,result:Awaited<ReturnType<Capture>>) {
   const {status} = result
-  if (status === 'changed' ? !result.report : !result.baseline) throw Error('Missing capture artifacts')
-  const diff:Awaited<ReturnType<typeof compare>> | undefined = result.report ? JSON.parse(await readFile(result.report,'utf8')) : undefined
+  if (status === 'passed' ? !result.baseline : !result.report) throw Error('Missing capture artifacts')
+  const diff:Awaited<ReturnType<typeof compare>> & {masked?:Masked} | undefined = result.report ? JSON.parse(await readFile(result.report,'utf8')) : undefined
   const pixels:number = diff?.pixels ?? 0
-  const figures = diff ? [['Base',diff.original],['Head',diff.current],['Difference',diff.heatmap]]
+  const unstable = status === 'unstable'
+  const figures = diff ? [[unstable ? 'First visit' : 'Base',diff.original],[unstable ? 'Second visit' : 'Head',diff.current],['Difference',diff.heatmap]]
     : [['Unchanged','data:image/png;base64,'+await readFile(result.baseline+'.png','base64')]]
   const evidence = diff?.findings.map(finding =>
     `<details><summary>${escapeText(finding.element)} · ${finding.pixels} pixels</summary>
 <pre>${escapeText(JSON.stringify(finding,null,2))}</pre></details>`).join('') ?? ''
+  const masked = diff?.masked?.map(({selector,boxes}) =>
+    `<li><code>${escapeText(selector)}</code> · ${escapeText(boxes.map(box => box.join(', ')).join(' · '))}</li>`).join('')
   const html = `<!doctype html><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
 <title>Alloy visual comparison</title>
@@ -120,7 +123,9 @@ main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1
 pre{white-space:pre-wrap}details{margin:1rem 0}figure{margin:0}img{width:100%;margin-top:1rem;background:#303342}</style>
 <h1>Visual comparison · ${status}</h1>
 <p>Base <code>${base}</code><p>Head <code>${head}</code><p>${pixels} changed pixels</p>
+${unstable ? '<p>Two visits to the same revision disagreed, so the revisions were not compared.</p>' : ''}
 <main>${figures.map(([label,src]) => `<figure><figcaption>${label}</figcaption><img alt="${label}" src="${src}"></figure>`).join('')}</main>
+${masked ? '<h2>Excluded regions (x, y, width, height)</h2><ul>'+masked+'</ul>' : ''}
 ${evidence && '<h2>Element changes</h2>'+evidence}`
   return {html,pixels}
 }
