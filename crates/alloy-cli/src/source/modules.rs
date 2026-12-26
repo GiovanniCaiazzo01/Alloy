@@ -8,13 +8,15 @@ use crate::workspace_file;
 use alloy_engine::JsonNode as Json;
 use oxc_span::SourceType;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::Path,
 };
 
 type Result<T> = std::result::Result<T, String>;
 
 pub struct Element {
+    /// The opening tag. Absent in templates.
+    pub node: Option<Id>,
     /// Absent for plain HTML tags in templates.
     pub name: Option<Id>,
     pub component: Option<Name>,
@@ -25,13 +27,49 @@ pub struct Element {
 #[derive(Default)]
 pub struct Module {
     pub file: String,
+    pub source: String,
     pub elements: Vec<Element>,
-    /// UTF-16 offset of each UTF-8 byte, when they differ.
-    offsets: Vec<usize>,
+    /// The syntax tree of a script file.
+    pub program: Option<Id>,
+    /// The component that a template file declares.
+    pub template: Option<Id>,
+    /// Style blocks of a template file.
+    pub blocks: Vec<Block>,
+    offsets: Offsets,
     scope: usize,
     statements: Vec<Id>,
     exports: HashMap<Name, Option<Id>>,
     stars: Vec<usize>,
+}
+
+pub struct Block {
+    pub start: usize,
+    pub end: usize,
+    /// Attributes, where one without a value is empty.
+    pub attributes: Vec<(String, String)>,
+}
+
+/// UTF-16 offset of each UTF-8 byte, when they differ.
+#[derive(Default)]
+pub struct Offsets(Vec<usize>);
+
+impl Offsets {
+    pub fn new(source: &str) -> Self {
+        let mut offsets = Vec::new();
+        if !source.is_ascii() {
+            let mut units = 0;
+            for c in source.chars() {
+                offsets.extend(std::iter::repeat_n(units, c.len_utf8()));
+                units += c.len_utf16();
+            }
+            offsets.push(units);
+        }
+        Self(offsets)
+    }
+
+    pub fn unit(&self, byte: usize) -> usize {
+        self.0.get(byte).copied().unwrap_or(byte)
+    }
 }
 
 #[derive(Default)]
@@ -53,6 +91,8 @@ pub struct Found {
 pub struct Modules {
     pub tree: Tree,
     pub list: Vec<Module>,
+    /// Files that were not read completely, and why.
+    pub incomplete: BTreeMap<String, String>,
     scopes: Vec<Scope>,
     files: HashMap<String, usize>,
 }
@@ -63,26 +103,35 @@ struct Alias<'a> {
     paths: Vec<(&'a str, Vec<&'a str>)>,
 }
 
-pub fn load(root: &Path, inventory: &Json) -> Result<Modules> {
-    let mut modules = Modules::default();
+/// The workspace package, if any, and the others.
+pub fn packages(inventory: &Json) -> Vec<&Json> {
     let packages = inventory.find("packages").and_then(|p| p.array().ok());
-    let packages: Vec<_> = inventory
+    inventory
         .find("workspace")
         .into_iter()
         .chain(packages.into_iter().flatten())
         .filter(|package| package.object().is_ok())
-        .collect();
-    let files = |key| {
-        let lists = packages.iter().filter_map(move |package| package.find(key));
-        let files = lists.filter_map(|list| list.array().ok()).flatten();
-        files.filter_map(|file| file.text().ok())
-    };
-    let read = |file: &str| {
-        let data = workspace_file(root, file).map_err(|error| format!("{file}: {error}"))?;
-        Ok::<_, String>(String::from_utf8_lossy(&data).into_owned())
-    };
-    for file in files("sources") {
-        let source = read(file)?;
+        .collect()
+}
+
+/// Files of one kind in every package.
+pub fn files<'a>(packages: &[&'a Json], key: &str) -> Vec<&'a str> {
+    let lists = packages.iter().filter_map(|package| package.find(key));
+    let files = lists.filter_map(|list| list.array().ok()).flatten();
+    files.filter_map(|file| file.text().ok()).collect()
+}
+
+pub fn read(root: &Path, file: &str) -> Result<String> {
+    let data = workspace_file(root, file).map_err(|error| format!("{file}: {error}"))?;
+    Ok(String::from_utf8_lossy(&data).into_owned())
+}
+
+/// Parse and link every source file. Syntax errors stop a `strict` load, and
+/// are otherwise listed as incomplete.
+pub fn load(root: &Path, packages: &[&Json], strict: bool) -> Result<Modules> {
+    let mut modules = Modules::default();
+    for file in files(packages, "sources") {
+        let source = read(root, file)?;
         // JavaScript files may contain JSX.
         let kind = if file.ends_with(".js") {
             SourceType::jsx()
@@ -90,17 +139,25 @@ pub fn load(root: &Path, inventory: &Json) -> Result<Modules> {
             SourceType::from_path(file).map_err(|error| format!("{file}: {error}"))?
         };
         let program = modules.tree.parse(&source, kind);
-        let program = program.map_err(|error| format!("{file}: {error}"))?;
-        let module = modules.module(file, &source);
+        let program = match program {
+            Ok(program) => program,
+            Err(error) if strict => return Err(format!("{file}: {error}")),
+            Err(error) => {
+                modules.skip(file, &format!("syntax error: {error}"));
+                continue;
+            }
+        };
+        let module = modules.module(file, source);
+        modules.list[module].program = Some(program);
         let scope = modules.list[module].scope;
         modules.index(program, module, scope, None, None);
         let body = modules.tree.list(program, "body");
         modules.list[module].statements = body.iter().filter_map(node).collect();
     }
-    for file in files("styleSources") {
+    for file in files(packages, "styleSources") {
         if file.ends_with(".vue") || file.ends_with(".svelte") {
-            let source = read(file)?;
-            let module = modules.module(file, &source);
+            let source = read(root, file)?;
+            let module = modules.module(file, source.clone());
             template::read(&mut modules, module, file, &source);
         }
     }
@@ -135,12 +192,12 @@ fn aliases(package: &Json) -> Vec<Alias<'_>> {
     list.into_iter().flatten().filter_map(read).collect()
 }
 
-fn folder(file: &str) -> &str {
+pub fn folder(file: &str) -> &str {
     file.rsplit_once('/').map_or(".", |(folder, _)| folder)
 }
 
 /// Join slash-separated paths and remove `.` and `..` where possible.
-fn join(parts: &[&str]) -> String {
+pub fn join(parts: &[&str]) -> String {
     let path = parts.join("/");
     let mut kept: Vec<&str> = Vec::new();
     for part in path.split('/') {
@@ -160,22 +217,24 @@ fn join(parts: &[&str]) -> String {
 }
 
 impl Modules {
+    /// Record the first reason why a file was not read completely.
+    pub fn skip(&mut self, file: &str, reason: &str) {
+        let entry = self.incomplete.entry(file.into());
+        entry.or_insert_with(|| reason.into());
+    }
+
+    pub fn has(&self, file: &str) -> bool {
+        self.files.contains_key(file)
+    }
+
     /// Add an empty module with its own top scope.
-    fn module(&mut self, file: &str, source: &str) -> usize {
+    fn module(&mut self, file: &str, source: String) -> usize {
         let scope = self.scope(None);
-        let mut offsets = Vec::new();
-        if !source.is_ascii() {
-            let mut units = 0;
-            for c in source.chars() {
-                offsets.extend(std::iter::repeat_n(units, c.len_utf8()));
-                units += c.len_utf16();
-            }
-            offsets.push(units);
-        }
         let index = self.list.len();
         self.list.push(Module {
             file: file.into(),
-            offsets,
+            offsets: Offsets::new(&source),
+            source,
             scope,
             ..Module::default()
         });
@@ -187,8 +246,25 @@ impl Modules {
     pub fn span(&self, id: Id) -> Option<(&str, usize, usize)> {
         let node = &self.tree[id];
         let module = &self.list[node.file?];
-        let unit = |byte| module.offsets.get(byte).copied().unwrap_or(byte);
+        let unit = |byte| module.offsets.unit(byte);
         Some((&module.file, unit(node.start), unit(node.end)))
+    }
+
+    /// The attribute around its value. Template attributes are only a value.
+    pub fn attribute(&self, value: Id) -> Id {
+        let mut next = Some(value);
+        while let Some(id) = next {
+            if &*self.tree[id].kind == "JSXAttribute" {
+                return id;
+            }
+            next = self.tree[id].parent;
+        }
+        value
+    }
+
+    /// What a file exports by default.
+    pub fn default_export(&self, module: usize) -> Option<Id> {
+        self.list[module].exports.get("default").copied().flatten()
     }
 
     fn scope(&mut self, parent: Option<usize>) -> usize {
@@ -307,6 +383,7 @@ impl Modules {
         let tree = &self.tree;
         let attributes = tree.list(id, "attributes").iter().filter_map(node);
         Element {
+            node: Some(id),
             name: tree.child(id, "name"),
             component,
             attributes: attributes
@@ -336,6 +413,7 @@ impl Modules {
         let component = self.tree.add("Module", fields.into_iter().collect());
         self.tree[component].file = Some(module);
         let module = &mut self.list[module];
+        module.template = Some(component);
         module.exports.insert("default".into(), Some(component));
         module.elements = elements;
         module.statements = imports;
@@ -343,6 +421,7 @@ impl Modules {
 
     fn link(&mut self, module: usize, aliases: &[Alias]) {
         let scope = self.list[module].scope;
+        let importer: Name = self.list[module].file.as_str().into();
         for statement in std::mem::take(&mut self.list[module].statements) {
             let types = |tree: &Tree, id| {
                 let kind = tree.text(id, "importKind").or(tree.text(id, "exportKind"));
@@ -361,7 +440,11 @@ impl Modules {
                 let source = source.clone().map_or(Value::Null, Value::Text);
                 let id = tree.add(
                     "Reference",
-                    vec![("source", source), ("name", Value::Text(name))],
+                    vec![
+                        ("source", source),
+                        ("name", Value::Text(name)),
+                        ("importer", Value::Text(importer.clone())),
+                    ],
                 );
                 tree[id].target = target;
                 id

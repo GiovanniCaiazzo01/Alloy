@@ -2,28 +2,16 @@
 use super::{
     classes::{classes, inline, Origin},
     modules::{load, Modules},
+    scan,
     tree::{Id, Name, Value},
 };
 use crate::{discover, quote};
-use alloy_engine::parse_json;
-use std::{collections::HashSet, path::Path, thread};
+use std::{collections::HashSet, path::Path};
 
 /// The report as indented JSON.
 pub fn styles(root: &Path) -> Result<String, String> {
-    // Syntax trees of generated code can be deeply nested.
-    let work = || {
-        let inventory = discover::discover(root, discover::Detail::Sources)?;
-        let inventory = parse_json(&inventory, 0).map_err(|e| e.message.to_string())?;
-        let report = report(&load(root, &inventory)?);
-        let report = parse_json(&report, 0).map_err(|e| e.message.to_string())?;
-        Ok(discover::pretty(&report, 0))
-    };
-    thread::scope(|scope| {
-        let worker = thread::Builder::new().stack_size(256 << 20);
-        let worker = worker
-            .spawn_scoped(scope, work)
-            .map_err(|e| e.to_string())?;
-        worker.join().map_err(|_| "analysis stopped unexpectedly")?
+    scan(root, |packages| {
+        discover::reprint(&report(&load(root, packages, true)?))
     })
 }
 
@@ -124,13 +112,13 @@ fn span(modules: &Modules, id: Id) -> String {
     format!(r#""file":{},"start":{start},"end":{end}"#, quote(file))
 }
 
-fn object(fields: &[(String, Value)]) -> String {
+pub fn object(fields: &[(String, Value)]) -> String {
     let fields = fields.iter();
     let fields = fields.map(|(key, value)| format!("{}:{}", quote(key), json(value)));
     format!("{{{}}}", fields.collect::<Vec<_>>().join(","))
 }
 
-fn json(value: &Value) -> String {
+pub fn json(value: &Value) -> String {
     match value {
         Value::Bool(value) => value.to_string(),
         // JSON has no infinity.
@@ -140,10 +128,10 @@ fn json(value: &Value) -> String {
     }
 }
 
-fn text(name: Option<&Name>) -> String {
+pub fn text(name: Option<&Name>) -> String {
     name.map_or("null".into(), |name| quote(name))
 }
 
-fn list(items: impl Iterator<Item = String>) -> String {
+pub fn list(items: impl Iterator<Item = String>) -> String {
     format!("[{}]", items.collect::<Vec<_>>().join(","))
 }

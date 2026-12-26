@@ -117,11 +117,9 @@ not run Git, hooks or project scripts.
 
 ### Open a project without Node.js
 
-If Node.js 24+ is not on PATH, Studio still opens and indexes CSS custom properties
-and their aliases across every package.
-**Activity** counts the source files in each package that need Node.js for
-component and route analysis. **Edit source** and page inspection also need
-it. After installing Node.js, restart Studio and select **Reindex**.
+If Node.js 24+ is not on PATH, Studio still opens and indexes tokens, components
+and routes across every package. **Edit source** and page inspection need it.
+After installing Node.js, restart Studio.
 
 The server listens on an ephemeral IPv4 loopback port and checks Host and
 browser Origin. The read-only index covers the selected directory. Studio starts indexing on connection. The project selector shows the
@@ -203,8 +201,8 @@ settings, up to 24 frames.
   moves in larger steps. Drag the dotted background to pan, scroll with a
   trackpad or swipe on touch. Use **Align row** to arrange frames by list order.
 - Use the **Frame list** and **Locate** to reach a frame by keyboard. **Save
-  layout** stores frame settings, positions and zoom in this browser for this
-  branch. Previews unmount offscreen. Scenario steps still reach suspended dashboards.
+  layout** stores frame settings, positions, zoom and pan in this browser for
+  this branch. Previews unmount offscreen. Scenario steps still reach suspended dashboards.
 - **Interact** runs scene controls. **Inspect** shows the token behind a
   scene action or heading. **Apply draft** previews one primitive color across
   scenes that use it, including linked roles. **Discard** restores their original
@@ -242,15 +240,39 @@ page or direct story URL per frame. Use different story URLs for component
 states. Chromium uses the selected viewport and preferred color scheme.
 Each session follows the network restrictions below. Clicks can cause side
 effects on the local server. Orbit takes a new screenshot after each click.
-Use **Refresh** for delayed updates. **Inspect** reads text and computed
-colors and font size at the clicked point without activating the element.
+Use **Refresh** for delayed updates. **Inspect** reads the element at the
+clicked point without activating it. The frame shows its DOM, computed styles,
+viewport and [token provenance](#inspect-a-local-page) from the open session.
 
-**Apply CSS draft** adds a temporary root custom property in that browser.
-Scoped overrides or page security policies can prevent a visible change.
+If the local server stops, the frame keeps the last preview and says so.
+Restart the server, then select **Reload page** to open the authorized URL
+again. **Stop** closes a session at any time, even while the page is busy.
+Other frames keep their own browser, storage and origin.
+
+To compare one change across frames, choose a color under **Project role** and
+select **Preview in local frames**. Studio lists CSS variables from the
+workspace index that resolve to a color, with their alias path and source
+lines. Each visible frame shows the change or explains why it has none:
+
+- the page does not use the variable in this viewport
+- a narrower scope such as `.dark` sets its own value
+- the variable is missing at run time, for example because Tailwind's
+  `@theme inline` or a preprocessor fixed the value at build time. Edit the
+  source, rebuild, then select **Reload page**
+
+**Discard project draft** restores every frame, even while updates are pending.
+Paused frames follow when they return to view, and reloaded pages get the draft
+again. Source files never change.
+
+**Apply CSS draft** changes a single frame. It adds a temporary root
+custom property in that browser. Scoped overrides or page security policies
+can prevent a visible change.
 **Discard CSS draft** removes the override without editing any source file.
-Orbit allows six concurrent local sessions. Stop a frame, move it offscreen,
-change its settings or leave Orbit to close it. Idle sessions expire after
-five minutes. URLs and sessions are never saved with the layout.
+Moving a frame offscreen pauses its scripts and timers. Bring it back to
+continue from the same state. Dedicated workers keep running while paused.
+Orbit allows six concurrent local sessions, including paused ones. Stop a
+frame, change its settings or leave Orbit to close it. Idle sessions expire
+after five minutes. URLs and sessions are never saved with the layout.
 
 ### Check accessibility in Orbit
 
@@ -339,7 +361,7 @@ works independently of the browser installation.
 
 The authenticated HTTP-only `POST /api` command is
 `{"type":"inspect","authorized":true,"url":"http://localhost:5173/","selector":"button"}`.
-Keep the JSON within 1,024 bytes. Each capture uses a 1280 × 720 viewport,
+Add `"theme":"dark"` to prefer a dark color scheme. Keep the JSON within 1,024 bytes. Each capture uses a 1280 × 720 viewport,
 blocks service workers, WebSockets, redirects and cross-origin resource
 requests, and closes Chromium afterward. Apps requiring those resources may
 render incompletely. Use a final URL with all dependencies on the same origin.
@@ -556,9 +578,17 @@ leaves the baseline, project files and CLI exit status unchanged.
 
 **Audit** checks the theoretical button token pair at 16 CSS px and weight
 400. **Inspect local page** checks a rendered state using the captured
-element’s text fill, size, weight and backgrounds. Inspect each light or
-dark story separately. The check uses computed styles, so verify overlaps,
-pseudo-elements and text drawn by descendants separately.
+element’s text fill, size, weight and backgrounds. Choose a light or dark
+**Preferred color scheme** for pages that follow the system setting, and
+inspect each theme separately.
+
+**Computed background** combines the background colors found in styles.
+**Observed background** is read from the pixels around the visible text while
+that text is hidden. When they disagree, when several colors are painted
+there or when another element covers the text, Studio shows the reason and no
+ratio. `not measured` means no text was visible to sample, so the ratio
+relies on computed styles alone. Check other states, text in form fields and
+colors set by descendants separately.
 
 WCAG 2.2 AA is the default. Choose AAA for stricter thresholds or A for a
 ratio without a minimum. The engine composites 8-bit sRGB layers through
@@ -571,7 +601,9 @@ and samples sRGB shades and tints, then ranks passing hex colors by OKLab
 distance from the original text. The suggestion is the closest sampled
 candidate, with its ratio checked again after export. If neither extreme
 allowed by the locks can pass, Studio reports that the constraints are
-infeasible. Suggestions leave tokens unchanged.
+infeasible and names the channels to unlock, or says that no color at that
+alpha is enough. After exporting a fix, inspect every theme that uses the
+token again. Suggestions leave tokens unchanged.
 
 ## Rust workspace
 
@@ -1193,7 +1225,8 @@ dependencies and matching Chromium to exercise this workflow.
 
 ### Search the component registry
 
-Use the same checkout and prerequisites as `styles`. Run
+Component searches and [graph queries](#trace-a-token-change) need no Node.js.
+`--suggest`, `--snapshot`, `--incremental` and `--watch` still do. Run
 `cargo run --locked --bin alloy-studio -- analyze . --name Button` or use the
 built binary. The existing `alloy` binary accepts the same command.
 
@@ -1210,7 +1243,11 @@ file or JSX tag, including aliases. Supply an exact relative `file:line` or
 filters to narrow results. The first line of each text entry gives the
 definition's editor location.
 
-JSON version 1 has `version`, `components` and `incomplete` (paths). Components
+`No matching components` means that every file was read. When some files were
+not, the message says that the search is incomplete.
+
+JSON version 1 has `version`, `components`, `incomplete` (paths) and `reasons`
+(one per path). Components
 sort by name then definition address. Consumer locations sort by file and
 source position. Lines and UTF-16 columns start at one. JS offsets follow
 `styles`. CSS definitions use zero-based half-open UTF-8 byte ranges
@@ -1232,7 +1269,8 @@ scope. A resolved JSX use in a `.story`, `.stories`, `.test`, `.spec` or
 component, means `present`. A filename candidate alone or incomplete analysis
 of that coverage category means `unknown` when no direct match exists.
 Otherwise the result is `missing`. Syntax errors, unsupported story files and
-unresolved component references in coverage files appear in `incomplete`.
+unresolved component references in coverage files appear in `incomplete`. A
+component from an npm package is unresolved because packages are not indexed.
 Indirect wrapper coverage, runtime rendering and test success are outside the
 report. Run `node --test crates/alloy-cli/tests/*.test.mjs` after the frozen build.
 
@@ -1319,7 +1357,8 @@ engine and parser versions, aliases and theme options. Each scan reuses
 unchanged file parses and rebuilds cross-file links in discovery order so
 moves, deletions and new import targets take effect. Corrupt records are
 rebuilt on access. Delete the directory to reset the index. Graph queries
-without either flag stay read-only and bypass the cache.
+without either flag stay read-only and bypass the cache. They also say why a
+file is incomplete, such as `incomplete analysis: unclosed block`.
 
 For DTCG, use a discovered project-relative JSON file and repeat
 `--context axis=choice` and `--bind token.path=--property` as needed.
@@ -1330,6 +1369,8 @@ local value pointers, including composite fields. It does not evaluate
 expressions or validate types. CSS scopes remain possible candidates across
 themes because static analysis cannot determine the runtime cascade.
 
+In Rust, `alloy_engine::graph::trace(&edges, start, Direction::Forward)` follows
+`(dependency, consumer)` pairs and returns the reached nodes, paths and cycles.
 Use the same graph for multiple library queries from a root-level ES module.
 
 ```js

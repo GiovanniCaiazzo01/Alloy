@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import AuditImpact from "./AuditImpact";
-import type { OrbitAction, OrbitResult, Simulation, AuditItem } from "./studioProtocol";
+import { Evidence } from "./LocalInspector";
+import type { OrbitAction, OrbitResult, Simulation, AuditItem, StudioEvent } from "./studioProtocol";
+
+export type RoleDraft = { name: string; value: string };
 
 async function send(token: string, action: OrbitAction): Promise<OrbitResult> {
   const response = await fetch("/api", {
@@ -15,9 +18,13 @@ async function send(token: string, action: OrbitAction): Promise<OrbitResult> {
   return result;
 }
 
-export default function LocalFrame({ token, width, dark, mode }: {
-  token: string; width: number; dark: boolean; mode: string;
+export default function LocalFrame({ token, workspace, shared, visible, width, dark, mode }: {
+  shared?: RoleDraft; token: string; workspace?: StudioEvent; visible: boolean; width: number; dark: boolean; mode: string;
 }) {
+  const [paused, pause] = useState(false);
+  const [applied, attach] = useState<RoleDraft>();
+  const latest = useRef(shared);
+  useEffect(() => { latest.current = shared; }, [shared]);
   const [simulation, simulate] = useState<Simulation>("none");
   const [previous, remember] = useState<AuditItem[]>();
   const [patch, review] = useState("");
@@ -44,31 +51,68 @@ export default function LocalFrame({ token, width, dark, mode }: {
     };
   }, [token]);
 
-  async function update(action: OrbitAction) {
+  // Wait for a running update, then pause the page, continue where it was or
+  // follow the draft shared by all frames.
+  const follow = useEffectEvent(() => {
+    if (!result) return;
+    const { id } = result;
+    const name = (shared ?? applied)?.name;
+    if (!visible) void update({ action: "suspend", id });
+    else if (shared !== applied && name) void update({ action: "draft", id, name, value: shared?.value ?? "" }, { draft: shared });
+    else void update({ action: "refresh", id });
+  });
+  const waiting = !busy && !!result && (visible ? paused || shared !== applied : !paused);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(follow);
+    return () => clearTimeout(timer);
+  }, [waiting]);
+
+  async function update(action: OrbitAction, role = { draft: applied }) {
+    const id = action.action === "open" ? "" : action.id;
     setBusy(true);
     setStatus("Rebuilding preview…");
+    if (action.action === "close") {
+      // Any answer still on its way belongs to a revoked session.
+      session.current = "";
+      setResult(undefined);
+      setDraft("");
+      setStatus("");
+    }
     try {
       const next = await send(token, action);
+      if (action.action === "close" || (id && session.current !== id)) return;
       if (!mounted.current) {
         if (action.action === "open") await send(token, { action: "close", id: next.id });
         return;
       }
-      session.current = next.id ?? "";
+      if (action.action === "suspend") {
+        pause(true);
+        return;
+      }
+      session.current = next.id;
+      pause(false);
+      const kept = action.action === "open" || next.draftLost ? undefined : role.draft;
+      attach(kept);
+      // This image predates a discard. Keep the frame until the next one.
+      if (kept && kept !== latest.current) return;
       if (action.action === "open") {
         simulate("none");
+        setDraft("");
         remember(undefined);
       }
-      setResult(next.id ? next : undefined);
+      setResult(next);
       if (action.action === "draft") setDraft(action.value ? action.name + " " + action.value : "");
       if (next.draftLost) setDraft("");
       if (action.action === "simulate") simulate(action.mode);
       if (next.report) remember(next.report.impact);
       if (action.action === "draft") review(next.detail ?? "");
-      if (action.action === "close") setDraft("");
-      setStatus(next.detail ?? (next.id ? "Preview rebuilt" : ""));
+      setStatus(next.detail ?? "Preview rebuilt");
     } catch (error) {
+      if (action.action === "close" || (id && session.current !== id)) return;
       setStatus(error instanceof Error ? error.message : "Cannot reach Studio.");
-      if (action.action !== "open" && action.action !== "close") {
+      if (action.action !== "open") {
+        session.current = "";
         void send(token, {action:"close", id:action.id}).catch(() => {});
         setResult(undefined);
         setDraft("");
@@ -78,7 +122,7 @@ export default function LocalFrame({ token, width, dark, mode }: {
     }
   }
 
-  return <div className="orbitLocal">
+  return <div className="orbitLocal" hidden={!visible}>
     {!result ? <form className="stack" onSubmit={event => {
       event.preventDefault();
       void update({action:"open", authorized:true, url, width, theme:dark ? "dark" : "light"});
@@ -86,7 +130,7 @@ export default function LocalFrame({ token, width, dark, mode }: {
       <label>Local page or story URL
         <input required type="url" value={url} onChange={event => setUrl(event.target.value)} />
       </label>
-      <p>Run a trusted local page in isolated Chromium. Clicks and keyboard checks can change server data. Leaving the canvas view closes the session.</p>
+      <p>Run a trusted local page in isolated Chromium. Clicks and keyboard checks can change server data. Moving the frame out of view pauses the page. Leaving Orbit closes the session.</p>
       <button className="solid" disabled={busy}>Authorize preview</button>
     </form> : <>
       <form className="orbitTools" onSubmit={event => {
@@ -100,7 +144,8 @@ export default function LocalFrame({ token, width, dark, mode }: {
         <button type="button" disabled={busy || !draft} onClick={() =>
           update({action:"draft", id:result.id, name:draft.split(" ")[0], value:""})}>Discard CSS draft</button>
         <button type="button" disabled={busy} onClick={() => update({action:"refresh", id:result.id})}>Refresh</button>
-        <button type="button" disabled={busy} onClick={() => update({action:"close", id:result.id})}>Stop</button>
+        <button type="button" disabled={busy} onClick={() => update({action:"reload", id:result.id})}>Reload page</button>
+        <button type="button" onClick={() => update({action:"close", id:result.id})}>Stop</button>
         <button type="button" disabled={busy || simulation !== "none"} onClick={() =>
           update({action:"accessibility", id:result.id})}>Check accessibility</button>
         <button type="button" disabled={busy} onClick={() =>
@@ -132,6 +177,7 @@ export default function LocalFrame({ token, width, dark, mode }: {
       </span>}
     </div>}
     <p role="status">{status}</p>
+    {result?.stopped && <p role="alert">The local server stopped, so this preview may be out of date. Restart the server, then select Reload page.</p>}
     {result?.report && <div className="orbitTools">
       <button onClick={() => {
         findings.current?.focus({preventScroll:true});
@@ -150,6 +196,7 @@ export default function LocalFrame({ token, width, dark, mode }: {
         <span key={number} aria-hidden="true" className="orbitMarker"
           style={{left:x/width*100+"%",top:y/640*100+"%"}}>{number}</span>)}
     </div>}
+    {result?.inspection && <Evidence capture={result.inspection} workspace={workspace} />}
     {result && !result.report && previous && <section className="orbitReport">
       <b>{simulation === "none" ? "Previous scan · rerun to update"
         : "Previous scan without the simulation · nothing here was checked in this preview"}</b>
