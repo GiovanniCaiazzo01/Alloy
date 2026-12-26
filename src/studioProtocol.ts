@@ -102,6 +102,8 @@ export type OrbitAction =
 
 export type OrbitResult = {
   id:string, image:string, detail?:string, report?:AccessibilityReport, inspection?:Inspection
+  /** The inspected node was removed or replaced. */
+  selectionLost?:boolean
   /** The local server refused a connection, so the image can be out of date. */
   stopped?:boolean
   draftLost?:boolean

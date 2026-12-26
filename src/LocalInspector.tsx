@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
+import { FollowToken } from "./follow";
 import { SourceSelection } from "./Palette";
 import type { Inspection, InspectRequest, StudioEvent } from "./studioProtocol";
 import { Contrast } from "./Contrast";
@@ -13,9 +14,15 @@ function hex(css: string) {
   return "#" + bytes.map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
-type EvidenceProps = { capture: Inspection; workspace?: StudioEvent };
+type EvidenceProps = {
+  capture: Inspection; workspace?: StudioEvent;
+  /** The element changed after this capture, so nothing here can be confirmed. */
+  lost?: boolean;
+  back: () => void;
+};
 
-function Provenance({ capture, workspace }: EvidenceProps) {
+function Provenance({ capture, workspace, lost, back }: EvidenceProps) {
+  const follow = useContext(FollowToken);
   const { attributes, styles, computed } = capture;
   const root = workspace?.root;
   const ready = workspace?.status === "ready" && !workspace.stale;
@@ -29,6 +36,7 @@ function Provenance({ capture, workspace }: EvidenceProps) {
   const aliases = workspace?.snapshot?.edges.filter(edge => edge.type === "alias") ?? [];
   return <>
     <h3>Rendered styles</h3>
+    {lost && <p role="alert">Unknown provenance. The inspected element was removed or replaced. These values describe it before the change. Inspect it again.</p>}
     {component && root ? <details className="componentTrace">
       <summary>Component hint · {component.name} · {variants.join(", ") || "Unknown variant"}</summary>
       <p>Data attributes match the index. They cannot confirm which component rendered this element.</p>
@@ -42,7 +50,8 @@ function Provenance({ capture, workspace }: EvidenceProps) {
       const mismatch = links.findIndex((edges,i) => edges.length !== (path[i+1] ? 1 : 0) ||
         edges[0]?.from !== path[i+1]);
       let reason = "";
-      if (inline !== undefined) reason = inline === declaration
+      if (lost) reason = "This element is no longer on the page.";
+      else if (inline !== undefined) reason = inline === declaration
         ? "Inline style " + inline + " has no confirmed workspace source."
         : "Inline style " + inline + " overrides " + declaration + ".";
       else if (style.inlineToken) reason = style.overriddenTokenValue !== undefined
@@ -63,6 +72,10 @@ function Provenance({ capture, workspace }: EvidenceProps) {
         {root && definitions.map((items,i) => items.length === 1 && <details key={path[i]}>
           <summary>Open token {path[i]}</summary>
           <SourceSelection item={items[0]} root={root} tr={en => en} />
+          {follow && <button onClick={event => {
+            event.currentTarget.closest("dialog")?.close();
+            follow(items[0],back);
+          }}>Show in graph</button>}
           {links[i].map(({from,to,source},j) => <p key={j}>
             Indexed · {from} → {to} · {source?.file}
             {source?.byteStart != null && " · bytes " + source.byteStart + "–" + source.byteEnd}
@@ -73,7 +86,8 @@ function Provenance({ capture, workspace }: EvidenceProps) {
   </>;
 }
 
-export function Evidence({ capture, workspace }: EvidenceProps) {
+export function Evidence(props: EvidenceProps) {
+  const { capture } = props;
   const { url, selector, capturedAt, viewport, dom, tokens, computed } = capture;
   return (
     <section className="stack" aria-label="Last successful inspection">
@@ -83,7 +97,7 @@ export function Evidence({ capture, workspace }: EvidenceProps) {
         layers={capture.backgrounds?.map(hex) ?? []}
         sizePx={Number.parseFloat(computed["font-size"])} weight={Number(computed["font-weight"])} />
       <code>{dom}</code>
-      <Provenance capture={capture} workspace={workspace} />
+      <Provenance {...props} />
       <h3>Token references in matching styles</h3>
       {tokens.length === 0 && <p>No token references found.</p>}
       {tokens.map((item, index) => (
@@ -147,7 +161,8 @@ export function LocalInspector({ token, workspace }: { token: string; workspace?
             {busy ? "Inspecting…" : "Authorize and inspect"}
           </button>
           {error && <div role="alert">{error}</div>}
-          {capture && <Evidence key={capture.capturedAt} capture={capture} workspace={workspace} />}
+          {capture && <Evidence key={capture.capturedAt} capture={capture} workspace={workspace}
+            back={() => dialog.current?.showModal()} />}
         </div>
       </dialog>
     </>
