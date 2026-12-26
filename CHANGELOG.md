@@ -4,6 +4,10 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 
 ## Unreleased
 
+### Added
+
+- Export a [Tailwind v3 preset](README.md#use-the-tailwind-v3-preset) from Studio or with `alloy build --format tailwind-v3`.
+
 ## [1.0.0] - 2026-12-20
 
 ### Added

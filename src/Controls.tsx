@@ -4,7 +4,7 @@ import { useState, useRef, useEffect, type ReactNode } from "react";
 import { Button } from "@base-ui/react/button";
 import { IconX, IconCopy, IconDownload, IconCheck } from "@tabler/icons-react";
 import { PRESETS } from "./constants";
-import { generateExport } from "./utils/export";
+import { generateExport, type ExportFormat } from "./utils/export";
 import { parse, steps, type Theme } from "./model";
 
 export function Field({
@@ -126,6 +126,12 @@ export function CopyButton({
     </Button>
   );
 }
+const exports: { format: ExportFormat; label: string; file: string }[] = [
+  { format: "tailwind", label: "Tailwind CSS", file: "alloy.css" },
+  { format: "tailwind-v3", label: "Tailwind v3", file: "alloy.tailwind.js" },
+  { format: "json", label: "Alloy JSON", file: "alloy.json" },
+];
+
 export function Transfer({
   title,
   t,
@@ -138,7 +144,7 @@ export function Transfer({
   const txt = useText();
   const [text, set] = useState(""),
     [merge, toggle] = useState(true),
-    [json, format] = useState(false);
+    [output, choose] = useState(exports[0]);
   const [problem, warn] = useState("");
   if (title === "Presets")
     return (
@@ -157,19 +163,20 @@ export function Transfer({
       </>
     );
   if (title === "Export") {
-    const data = json
-      ? JSON.stringify(JSON.parse(generateExport(t, "json")), null, 2)
-      : generateExport(t);
+    const content = generateExport(t, output.format);
+    const data = output.format === "json"
+      ? JSON.stringify(JSON.parse(content), null, 2)
+      : content;
     return (
       <>
         <div className="row">
-          {["Tailwind CSS", "Alloy JSON"].map((l, i) => (
+          {exports.map((item) => (
             <button
-              key={l}
-              aria-pressed={json === !!i}
-              onClick={() => format(!!i)}
+              key={item.format}
+              aria-pressed={output === item}
+              onClick={() => choose(item)}
             >
-              {l}
+              {item.label}
             </button>
           ))}
         </div>
@@ -183,7 +190,7 @@ export function Transfer({
           <CopyButton label={txt("Copy output")} text={data} />
           <a
             className="solid end"
-            download={"alloy." + (json ? "json" : "css")}
+            download={output.file}
             href={"data:text/plain;charset=utf-8," + encodeURIComponent(data)}
           >
             <IconDownload aria-hidden />

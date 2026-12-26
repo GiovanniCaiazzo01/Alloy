@@ -166,3 +166,38 @@ fn default_manifest_keeps_typography_size_pointers_live() {
         "warning: resolver manifest flattened to default context\n"
     );
 }
+
+#[test]
+fn tailwind_v3_resolves_aliases_and_orders_screens() {
+    let theme = r##"{"format":"alloy/1","theme":{"name":"One","fontFamily":"Open Sans","primitives":{"ink":{"900":"#111"}},"semantics":[{"name":"link","value":"ink.900"}],"typography":{"body":{"size":"16px","weight":400,"lineHeight":"1.5","letterSpacing":"0","sizes":{"wide":"20px"}},"note":{"size":"12px","weight":500,"lineHeight":"1","letterSpacing":"0"}},"breakpoints":{"wide":"80rem","phone":"400px"}}}"##;
+    let out = build("tailwind-v3", theme);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stderr.is_empty());
+    let config = String::from_utf8(out.stdout).unwrap();
+    for expected in [
+        r##""ink-900": "#111","##,
+        r##""link": "#111","##,
+        r#""sans": "\"Open Sans\", sans-serif","#,
+        r#""body": ["var(--text-body)", { lineHeight: "1.5", letterSpacing: "0", fontWeight: "400" }],"#,
+        r#""note": ["12px", { lineHeight: "1", letterSpacing: "0", fontWeight: "500" }],"#,
+        r#"{ ":root": { "--text-body": "16px" } },"#,
+        r#"{ "@media (min-width: 80rem)": { ":root": { "--text-body": "20px" } } },"#,
+    ] {
+        assert!(config.contains(expected), "{expected} in {config}");
+    }
+    assert!(config.find("\"phone\"") < config.find("\"wide\""));
+}
+
+#[test]
+fn tailwind_v3_names_what_a_theme_cannot_hold() {
+    let out = build("tailwind-v3", include_str!("fixtures/composites.json"));
+    assert!(out.status.success());
+    assert!(!String::from_utf8(out.stdout).unwrap().contains("var("));
+    let warnings = String::from_utf8(out.stderr).unwrap();
+    assert!(warnings.contains("--border-rule: no Tailwind v3 theme key"));
+    assert!(warnings.contains("text-body: Tailwind v3 font sizes omit the font family"));
+}

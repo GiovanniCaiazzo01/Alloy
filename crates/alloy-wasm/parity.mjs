@@ -27,6 +27,7 @@ requests.push(
   { op: 'merge', source: studio, patch: '{"primitives":{"primary":{"500":"#abc"}}}' },
   { op: 'palette', source: '"#123456"', hue: 20, chroma: 0.04 },
   { op: 'compile', source: studio, format: 'tailwind' },
+  { op: 'compile', source: studio, format: 'tailwind-v3' },
 )
 
 const input = requests.map(r => JSON.stringify(r)).join('\n')
@@ -56,6 +57,7 @@ assert.equal(JSON.parse(native[18].content).theme.primitives.primary[500], '#abc
 assert.equal(JSON.parse(native[19].content)[500], '#123456')
 assert.equal(Object.keys(JSON.parse(native[19].content)).length, 9)
 assert.match(native[20].content, /@media \(min-width: 48rem\)[^@]+--text-body: 20px;/)
+assert.match(native[21].content, /"accent": "#123456"/)
 console.log('Native fixtures passed')
 
 const wasm = await readFile('target/wasm32-unknown-unknown/release/alloy_wasm.wasm')
