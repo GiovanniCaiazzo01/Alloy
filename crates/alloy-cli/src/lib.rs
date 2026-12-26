@@ -1,4 +1,6 @@
+mod discover;
 mod mcp;
+mod scan;
 mod server;
 use alloy_engine::PRIMITIVE_STEPS;
 pub use server::serve;
@@ -68,22 +70,26 @@ fn node_command() -> Command {
     }
 }
 
-fn python_command() -> Command {
-    let Some(dir) = runtime() else {
-        let mut command = Command::new(if cfg!(windows) { "python" } else { "python3" });
-        command.env_remove("ALLOY_NODE");
-        return command;
-    };
-    let mut command = bundled_command(
-        &dir,
-        if cfg!(windows) {
-            "python.exe"
-        } else {
-            "bin/python3"
-        },
-    );
-    command.env("ALLOY_NODE", dir.join(NODE));
-    command
+/// Read a discovered file only while it is a regular file inside the root. A file
+/// or one of its folders can be replaced after it was listed, so open it once and
+/// check what was opened.
+fn workspace_file(root: &std::path::Path, file: &str) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let changed = || std::io::Error::other("the file changed during indexing");
+    // Windows canonical paths do not accept the forward slashes used by discovery.
+    let mut path = root.canonicalize()?;
+    path.extend(file.split('/'));
+    // Checking first avoids blocking on a pipe or following a link.
+    if !std::fs::symlink_metadata(&path)?.is_file() {
+        return Err(changed());
+    }
+    let mut opened = std::fs::File::open(&path)?;
+    if path.canonicalize()? != path || !server::same_file(&opened.metadata()?, &path.metadata()?) {
+        return Err(changed());
+    }
+    let mut data = Vec::new();
+    opened.read_to_end(&mut data)?;
+    Ok(data)
 }
 
 pub fn run() -> ExitCode {
@@ -170,37 +176,7 @@ pub fn run() -> ExitCode {
                 }
                 _ => ".".into(),
             };
-            // Isolated mode excludes the scanned directory, user site and PYTHONPATH.
-            let mut scan = python_command();
-            scan.args(["-I", "-BS", "-X", "utf8", "-c", include_str!("discover.py")])
-                .arg(root);
-            if command == "styles" {
-                scan.arg(script("styles.mjs"));
-            } else if command == "analyze" || command == "lint" || command == "conventions" {
-                let Ok(exe) = env::current_exe() else {
-                    eprintln!("Cannot locate the CSS indexer");
-                    return ExitCode::FAILURE;
-                };
-                scan.arg(script("analyze.mjs"))
-                    .arg(exe)
-                    .arg(&command)
-                    .args(args);
-            }
-            // Let the watcher receive termination signals directly.
-            #[cfg(unix)]
-            if command == "analyze" && scan.get_args().skip(8).any(|arg| arg == "--watch") {
-                use std::os::unix::process::CommandExt;
-                eprintln!("Cannot start watcher: {}", scan.exec());
-                return ExitCode::FAILURE;
-            }
-            return match scan.status() {
-                Ok(status) if status.success() => ExitCode::SUCCESS,
-                Ok(_) => ExitCode::FAILURE,
-                Err(error) => {
-                    eprintln!("Discovery requires Python 3.11 or newer ({error})");
-                    ExitCode::FAILURE
-                }
-            };
+            return scan::run(&command, root.into(), args.collect());
         }
         Some(command) if command == "diff" => {
             let result = env::current_exe().and_then(|exe| {

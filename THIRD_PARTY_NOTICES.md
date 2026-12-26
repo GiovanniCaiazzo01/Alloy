@@ -52,11 +52,10 @@ caniuse-lite data if shipped.
 ## Private candidate runtimes
 
 The native and npm candidates include the build host's Node.js (MIT and
-bundled third-party terms), CPython (PSF and bundled third-party terms),
-Oxc and its native binding (MIT), Playwright and its test and core packages
+bundled third-party terms), Oxc and its native binding (MIT), Playwright and its test and core packages
 (Apache-2.0), axe-core (MPL-2.0) and on applicable Linux hosts GCC
 libatomic (GPLv3 with GCC Runtime Library Exception). The `licenses` folder
-holds the web build's texts and the Node.js and CPython license files. The Oxc
+holds the web build's texts and the Node.js license file. The Oxc
 package keeps its notice. Third-party crates inside the Rust Standard Library
 and the Oxc binding, and libatomic, still need their notices. The locked npm packages from Microsoft Playwright include
 `LICENSE` and `NOTICE`, with `ThirdPartyNotices.txt` in playwright and

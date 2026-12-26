@@ -213,7 +213,7 @@ test('verified native archive serves Studio and indexes offline without PATH too
   // Git for Windows puts a tar on PATH that rejects drive letters. Use the system one.
   const tar = windows ? join(process.env.SystemRoot,'System32','tar.exe') : 'tar'
   execFileSync(tar,['-xzpf',join(output,archive),'-C',dir])
-  for (const tool of windows ? [] : [binary,'runtime/bin/node','runtime/bin/python3']) {
+  for (const tool of windows ? [] : [binary,'runtime/bin/node']) {
     const mode = statSync(join(dir,name,tool)).mode & 0o777
     assert.equal(mode,0o755,tool + ' must run for non-owner users after installation')
   }
@@ -232,13 +232,14 @@ test('private npm dry run, npx and offline installation include a working launch
   const files = report.files.map(file => file.path)
   for (const required of ['launch.cjs',executable,'runtime/analyze.mjs','runtime/inspect.mjs',
     'runtime/accessibility.mjs','node_modules/playwright-core/index.mjs','node_modules/axe-core/axe.min.js',
-    'licenses/studio.txt','licenses/node.txt','licenses/python.txt','LICENSE-MIT','LICENSE-APACHE','THIRD_PARTY_NOTICES.md']) {
+    'licenses/studio.txt','licenses/node.txt','LICENSE-MIT','LICENSE-APACHE','THIRD_PARTY_NOTICES.md']) {
     assert.ok(files.includes(required),required)
   }
-  for (const [file,holder] of [['studio',/Material-UI SAS/],['node',/Node\.js contributors/],['python',/Python Software Foundation/]]) {
+  for (const [file,holder] of [['studio',/Material-UI SAS/],['node',/Node\.js contributors/]]) {
     assert.match(readFileSync(join(output,name,'licenses',file + '.txt'),'utf8'),holder)
   }
   assert.ok(files.some(path => path.endsWith('.node')))
+  assert.ok(!files.some(path => /python/i.test(path)),'candidates do not need Python')
   assert.ok(!files.some(path => /(^|\/)(\.env|\.npmrc|\.git|target|__pycache__)(\/|$)/.test(path)))
   const dir = mkdtempSync(resolve('target/npm-'))
   t.after(() => remove(dir))
@@ -261,7 +262,7 @@ test('private npm dry run, npx and offline installation include a working launch
   await smoke(t,dir)
 })
 
-test('Cargo installation serves Studio with Node and Python from PATH',
+test('Cargo installation serves Studio with Node from PATH',
   {skip:!process.env.ALLOY_CARGO_ROOT && 'set ALLOY_CARGO_ROOT to a cargo install root',timeout:90000}, async t => {
     const command = resolve(process.env.ALLOY_CARGO_ROOT,'bin',executable)
     const cwd = mkdtempSync(resolve('target/cargo-'))

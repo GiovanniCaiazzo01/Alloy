@@ -2,12 +2,10 @@
 //! It follows the shape of `analyze --graph`, so clients read both the same way.
 //! Component and route analysis still needs Node.js and is reported as incomplete.
 use super::hash::{hex, sha256};
-use crate::quote;
+use crate::{quote, workspace_file};
 use alloy_engine::{css::Index, parse_json, JsonNode as Json, Span};
 use std::{
     collections::{HashMap, HashSet},
-    fs::{self, File},
-    io::{self, Read},
     path::Path,
 };
 
@@ -15,26 +13,6 @@ use std::{
 pub struct Snapshot {
     pub registry: String,
     pub graph: String,
-}
-
-/// Discovery runs in another process, so a file or one of its folders could be
-/// replaced before this read. Open it once, then check what was opened.
-fn read(root: &Path, file: &str) -> io::Result<Vec<u8>> {
-    let changed = || io::Error::other("the file changed during indexing");
-    // Windows canonical paths do not accept the forward slashes used by discovery.
-    let mut path = root.canonicalize()?;
-    path.extend(file.split('/'));
-    // Checking first avoids blocking on a pipe or following a link.
-    if !fs::symlink_metadata(&path)?.is_file() {
-        return Err(changed());
-    }
-    let mut opened = File::open(&path)?;
-    if path.canonicalize()? != path || !super::same_file(&opened.metadata()?, &path.metadata()?) {
-        return Err(changed());
-    }
-    let mut data = Vec::new();
-    opened.read_to_end(&mut data)?;
-    Ok(data)
 }
 
 /// Editor positions: one-based lines, and columns counted in UTF-16 units.
@@ -186,7 +164,7 @@ pub fn snapshot(root: &Path, discovery: &str) -> Result<Snapshot, String> {
     }
     sheets.sort_unstable();
     for file in sheets {
-        let data = read(root, file).map_err(|e| format!("{file}: {e}"))?;
+        let data = workspace_file(root, file).map_err(|e| format!("{file}: {e}"))?;
         let revision = hex(&sha256(&data));
         let text = std::str::from_utf8(&data).map_err(|e| format!("{file}: {e}"))?;
         let positions = Positions::new(text);
