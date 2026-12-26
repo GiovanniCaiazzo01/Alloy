@@ -1103,13 +1103,16 @@ cannot supply permissions, paths, commands or URLs.
 2. Call `{"operation":"suggest"}` for matching `:root` color substitutions.
    Preview a whole-file replacement with `{"operation":"suggest","revision":"…","css":"…"}`.
    Inspect the exact CSS and the returned `approval`, the SHA-256 hex digest
-   of UTF-8 `JSON.stringify([file,revision,css])`.
+   of UTF-8 `JSON.stringify([root,file,revision,css])`. The `root` is the
+   workspace directory with symbolic links resolved, so consent given for one
+   workspace never applies to a copy elsewhere.
 3. For assisted editing, restart with the reviewed digest in the host policy,
    e.g. `{"mode":"assisted","file":"theme.css","write":true,"approval":"…"}`.
    Send the same proposal with `operation` set to `apply`. All findings,
    including warnings, stop replacement. On success check `applied:true`
    and run `check` again against the new revision. For `stale-revision`,
-   inspect the current file and preview again. Never blindly retry.
+   `conflict` names the changed `file` with its `expected` and `actual`
+   revisions. Inspect the current file and preview again. Never blindly retry.
 
 For optional browser verification set `"execute":true,"html":"members.html"`
 in an eligible host policy and pass `"browser":true` on each desired call.
@@ -1132,8 +1135,10 @@ Correct `invalid-arguments` against the tool schema. Check the fixture
 configuration and installed browser on `fixture-required`, `browser-failed`
 or `verification-failed`. With host `"history":true`, call
 `{"operation":"history"}` for the last 50 operation names, stop codes,
-applied flags and finding counts in this process only. History is discarded
-on exit and otherwise returns `history-disabled`.
+applied flags and finding counts in this process only. Delete them with
+`{"operation":"clear-history"}`. Requests still running are recorded when they
+finish. History is also discarded on exit. Without the host setting, both
+operations return `history-disabled`.
 
 Run `node --test crates/alloy-cli/tests/verify.test.mjs` with the checkout
 dependencies and matching Chromium to exercise this workflow.

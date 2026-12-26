@@ -11,6 +11,8 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 - Build and check private [macOS Apple Silicon and Windows x64 candidates](DISTRIBUTION.md#check-every-platform) alongside Linux x64, including `npx` and Cargo entry points ([#113](../../issues/113)).
 - Open a project in [Studio without Node.js](README.md#open-a-project-without-nodejs) to browse its CSS tokens, and see the checked-out branch and revision in every view ([#74](../../issues/74)).
 
+- `verify_css` names the changed file and both revisions when it rejects a stale request, and deletes its optional local history on request ([#108](../../issues/108)).
+
 ### Changed
 
 - `alloy build` errors give the [byte range](README.md#compile-tokens) of the declaration, matching the library’s `span`. They ended with `at byte N`, or no position for token errors such as cycles ([#79](../../issues/79)).
@@ -22,6 +24,10 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 - Include third-party license texts in the web app, the standalone file and [private candidates](DISTRIBUTION.md#private-candidates) ([#112](../../issues/112)).
 - Cancelling or failing a refresh in Studio [keeps the last complete index](README.md#launch-local-studio) instead of pairing new definitions with the older graph, and saving files during a scan no longer mixes two versions ([#75](../../issues/75)).
 - Selected definitions [stay selected](README.md#launch-local-studio) after they move in the file, command palette results keep their highlight during indexing, and Studio explains what to do if VS Code does not open ([#94](../../issues/94)).
+
+### Security
+
+- MCP edit approval is now [bound to the workspace directory](README.md#verify-and-patch-a-css-fixture) as well as the file, revision and replacement, so it cannot be reused on a copy elsewhere. Preview again and replace any `approval` saved in `ALLOY_MCP_VERIFY` ([#108](../../issues/108)).
 
 ## [1.0.0] - 2026-12-20
 
