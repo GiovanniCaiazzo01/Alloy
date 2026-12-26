@@ -8,7 +8,7 @@ import LocalFrame, { type RoleDraft } from "./LocalFrame";
 import { binding } from "./definitions";
 import ReportData from "./ReportData";
 import Reports from "./Reports";
-import { advance, exportScenario, initialDashboard, themes, type Dashboard, type Step } from "./scenario";
+import { advance, divergence, exportScenario, name as nameStep, initialDashboard, themes, type Dashboard, type Step } from "./scenario";
 import type { StudioEvent } from "./studioProtocol";
 import "./orbit.css";
 
@@ -60,7 +60,8 @@ function VisiblePreview({ children }: {children: (visible:boolean) => React.Reac
   return <div ref={box} className="orbitPreview">{!visible && <p>Suspended</p>}{children(visible)}</div>;
 }
 
-export default function Orbit({theme, prefix, token, workspace}: {
+export default function Orbit({theme, prefix, token, workspace, hidden, back}: {
+  hidden:boolean; back:() => void;
   theme:Theme; prefix:string; token?:string; workspace?:StudioEvent;
 }) {
   const key = "alloy:workspace:" + prefix + "orbit:1";
@@ -113,13 +114,28 @@ export default function Orbit({theme, prefix, token, workspace}: {
     function run(i:number) {
       const step = stepsTaken[i];
       dispatch(targets,step);
-      if (i===stepsTaken.length-1) {
+      report(step.kind+" "+step.value);
+      timer.current = window.setTimeout(() => {
+        const last = i===stepsTaken.length-1;
+        let hidden = 0;
+        for (const [index,{id}] of frames.entries()) {
+          const node = canvas.current?.children[0].children[index];
+          if (!node || !targets.includes(id)) continue;
+          // Suspended dashboards have no rendered result to compare.
+          if (!node.querySelector(".orbitReports")) {
+            hidden++;
+            continue;
+          }
+          const found = divergence(node,step);
+          if (found===undefined) continue;
+          play(false);
+          report(`${nameStep(step,i)} diverged in frame ${index+1}. Found: ${found}.${last ? "" : " Later steps did not run."}`);
+          return;
+        }
+        if (!last) return run(i+1);
         play(false);
-        report("Replay complete");
-      } else {
-        report(step.kind+" "+step.value);
-        timer.current = window.setTimeout(() => run(i+1),step.kind==="fixture" ? 900 : 200);
-      }
+        report("Replay complete"+(hidden ? ` · Not compared offscreen: ${hidden}` : ""));
+      },step.kind==="fixture" ? 900 : 200);
     }
     run(0);
   }
@@ -192,7 +208,7 @@ export default function Orbit({theme, prefix, token, workspace}: {
     if (end) drag.current = null;
   }
 
-  return <main className="orbit">
+  return <main className="orbit" style={hidden ? {display:"none"} : undefined}>
     <div className="orbitTools" inert={playing}>
       <strong>Orbit</strong>
       {["Design","Interact","Inspect"].map(m =>
@@ -337,7 +353,7 @@ export default function Orbit({theme, prefix, token, workspace}: {
                   y:Math.min(50000,Math.max(0,f.y+[0,0,-step,step][n]))},i);
               }}><GripHorizontal />{title(f,i)}</button>
             <VisiblePreview>{visible =>
-              f.scene===local ? token ? <LocalFrame key={f.theme+f.width} token={token} visible={visible} shared={shared}
+              f.scene===local ? token ? <LocalFrame key={f.theme+f.width} token={token} visible={visible} shared={shared} back={back}
                 workspace={workspace} width={f.width} dark={f.theme==="Dark"} mode={mode} /> : <p>Launch local Studio to authorize this frame.</p>
                 : visible && <div inert={mode==="Design"}>
                   <Scene orbit key={f.scene+f.completed} t={t} scene={f.scene} narrow={f.width===360}

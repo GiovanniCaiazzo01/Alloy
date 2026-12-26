@@ -1,5 +1,8 @@
 import { execFileSync } from 'node:child_process'
 
+// Studio links every use. The public report shows three.
+const shown = process.env.ALLOY_STUDIO_SCAN === '1' ? Infinity : 3
+
 const colorRoles = new Map([
   ['color','text'], ['background','surface'], ['background-color','surface'],
   ['border-color','border'], ['outline-color','outline'], ['fill','fill'], ['stroke','stroke'],
@@ -101,7 +104,7 @@ export function suggest(records, executable) {
     group.contexts.add(JSON.stringify([example.file,example.context]))
   }
   const styles = [...groups.values()].map(({contexts,examples,...group}) => ({
-    ...group,suggestion:examples.length > 1 ? 'extract' : 'inspect',frequency:examples.length,contexts:contexts.size,examples:examples.slice(0,3),
+    ...group,suggestion:examples.length > 1 ? 'extract' : 'inspect',frequency:examples.length,contexts:contexts.size,examples:examples.slice(0,shown),
   })).sort((a,b) => b.frequency-a.frequency || b.contexts-a.contexts)
   const comparisons = []
   for (const [left,style] of styles.entries()) {

@@ -1,18 +1,18 @@
 //! What depends on what: tokens, components, layouts and routes.
 use super::{
-    analyze,
-    modules::{files, folder, load, read, Modules},
+    modules::{files, folder, load_with, packages, read, Modules, Parsed},
     registry::{component_name, kind, sort, Registry},
     styles::list,
     tokens::{self, Tokens},
     tree::Id,
 };
-use crate::{discover, quote};
+use crate::quote;
 use alloy_engine::{
     graph::{trace, Direction},
     parse_json, JsonNode as Json, Resolver,
 };
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     path::Path,
 };
@@ -63,6 +63,11 @@ impl Query {
             }
         }
         (modes.len() == 1).then_some(query)
+    }
+
+    /// The options that change the graph itself, rather than what is shown.
+    pub fn theme(&self) -> String {
+        format!("{:?}", (&self.tokens, &self.context, &self.bind))
     }
 }
 
@@ -235,8 +240,8 @@ fn theme(root: &Path, packages: &[&Json], query: &Query) -> Result<Theme, String
 struct Edge {
     from: String,
     to: String,
-    kind: &'static str,
-    evidence: &'static str,
+    kind: Cow<'static, str>,
+    evidence: Cow<'static, str>,
     /// JSON of the first place and of every other one.
     sources: Vec<String>,
 }
@@ -276,7 +281,7 @@ impl Issue {
 }
 
 #[derive(Default)]
-struct Graph {
+pub struct Graph {
     nodes: Vec<String>,
     known: HashSet<String>,
     edges: Vec<Edge>,
@@ -312,8 +317,8 @@ impl Graph {
         self.edges.push(Edge {
             from: from.into(),
             to: to.into(),
-            kind,
-            evidence,
+            kind: kind.into(),
+            evidence: evidence.into(),
             sources: vec![source.into()],
         });
     }
@@ -531,12 +536,93 @@ impl Graph {
         }
     }
 
-    fn json(&self) -> String {
+    pub fn json(&self) -> String {
         format!(
             r#"{{"nodes":{},"edges":{},"incomplete":{}}}"#,
             list(self.nodes.iter().map(|node| quote(node))),
             list(self.edges.iter().map(Edge::json)),
             list(self.incomplete.iter().map(Issue::json))
+        )
+    }
+
+    /// Read a graph that `json` wrote.
+    pub fn parse(json: &str) -> Option<Self> {
+        let json = parse_json(json, 0).ok()?;
+        let text = |node: &Json, key: &str| Some(node.find(key)?.text().ok()?.to_string());
+        let raw = |node: &Json, key: &str| Some(node.find(key)?.raw.clone());
+        let list = |key: &str| json.find(key)?.array().ok();
+        let nodes = list("nodes")?
+            .iter()
+            .map(|n| n.text().ok().map(String::from));
+        let nodes: Vec<_> = nodes.collect::<Option<_>>()?;
+        let edges = list("edges")?.iter().map(|edge| {
+            let mut sources = vec![raw(edge, "source")?];
+            if let Some(more) = edge.find("additionalSources") {
+                sources.extend(more.array().ok()?.iter().map(|source| source.raw.clone()));
+            }
+            Some(Edge {
+                from: text(edge, "from")?,
+                to: text(edge, "to")?,
+                kind: text(edge, "type")?.into(),
+                evidence: text(edge, "evidence")?.into(),
+                sources,
+            })
+        });
+        let incomplete = list("incomplete")?.iter().map(|issue| {
+            Some(Issue {
+                node: text(issue, "node"),
+                source: raw(issue, "source"),
+                reason: text(issue, "reason")?,
+            })
+        });
+        Some(Self {
+            known: nodes.iter().cloned().collect(),
+            nodes,
+            edges: edges.collect::<Option<_>>()?,
+            incomplete: incomplete.collect::<Option<_>>()?,
+            links: HashMap::new(),
+        })
+    }
+
+    /// Answer a query as compact JSON.
+    pub fn report(&self, query: &Query) -> String {
+        match &query.start {
+            None => self.json(),
+            Some((start, direction)) => self.trace(start, *direction),
+        }
+    }
+
+    /// Nodes that are new, gone, or have other dependencies or gaps, as JSON.
+    pub fn changes(&self, previous: &Self) -> String {
+        fn facts(graph: &Graph) -> HashMap<&str, Vec<String>> {
+            let mut facts: HashMap<_, Vec<_>> = HashMap::new();
+            for edge in &graph.edges {
+                facts.entry(&*edge.to).or_default().push(edge.json());
+            }
+            for issue in &graph.incomplete {
+                if let Some(node) = &issue.node {
+                    facts.entry(node).or_default().push(issue.json());
+                }
+            }
+            facts
+        }
+        let (before, after) = (facts(previous), facts(self));
+        let missing = |from: &Self, other: &Self| {
+            let nodes = from
+                .nodes
+                .iter()
+                .filter(|node| !other.known.contains(*node));
+            list(nodes.map(|node| quote(node)))
+        };
+        let updated = self.nodes.iter().filter(|node| {
+            let node = node.as_str();
+            previous.known.contains(node) && before.get(node) != after.get(node)
+        });
+        format!(
+            r#"{{"added":{},"removed":{},"updated":{}}}"#,
+            missing(self, previous),
+            missing(previous, self),
+            list(updated.map(|node| quote(node)))
         )
     }
 
@@ -622,28 +708,24 @@ fn preview(registry: &mut Registry, tokens: &Tokens) -> String {
     list(components.chain(bindings))
 }
 
-/// Build the graph for an inventory, or trace one node. An `editor` first
-/// receives the components and tokens.
-pub fn graph(
+/// Build the graph for an inventory. An `editor` first receives the components
+/// and tokens. Files in `parsed` are not parsed again.
+pub fn build(
     root: &Path,
-    inventory: &str,
+    inventory: &Json,
     query: &Query,
     editor: Option<&(dyn Fn(&str) + Sync)>,
-) -> Result<String, String> {
-    analyze(inventory, |packages| {
-        let mut modules = load(root, packages, false)?;
-        let tokens = tokens::load(root, packages, &mut modules, editor.is_some())?;
-        let mut registry = Registry::new(packages, &mut modules, &tokens);
-        let theme = theme(root, packages, query)?;
-        if let Some(show) = editor {
-            show(&preview(&mut registry, &tokens));
-        }
-        let graph = Graph::build(&registry, &tokens, &theme);
-        discover::reprint(&match &query.start {
-            None => graph.json(),
-            Some((start, direction)) => graph.trace(start, *direction),
-        })
-    })
+    parsed: Option<&mut Parsed>,
+) -> Result<Graph, String> {
+    let packages = &packages(inventory);
+    let mut modules = load_with(root, packages, false, parsed)?;
+    let tokens = tokens::load(root, packages, &mut modules, editor.is_some())?;
+    let mut registry = Registry::new(packages, &mut modules, &tokens);
+    let theme = theme(root, packages, query)?;
+    if let Some(show) = editor {
+        show(&preview(&mut registry, &tokens));
+    }
+    Ok(Graph::build(&registry, &tokens, &theme))
 }
 
 #[cfg(test)]

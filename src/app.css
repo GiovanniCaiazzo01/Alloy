@@ -1121,6 +1121,19 @@ dialog .local-workspace {
 .source-editor pre {
   white-space: pre-wrap;
 }
+.source-editor .choice {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.source-editor .choice input {
+  width: auto;
+  margin: 0;
+}
+.source-editor section {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
 
 .contrast-check {
   overflow-wrap: anywhere;
