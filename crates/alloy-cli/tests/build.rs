@@ -139,6 +139,59 @@ fn errors_end_with_the_byte_range_of_the_declaration() {
     }
 }
 
+fn text_style(size: &str, line: &str) -> String {
+    format!(
+        r#"{{"size":{{"$type":"dimension","$value":{size}}},"typography":{{"body":{{"$type":"typography","$description":"Copy","$extensions":{{"vendor":1}},"$value":{{"fontFamily":"Inter","fontSize":"{{size}}","fontWeight":400,"letterSpacing":{{"value":0,"unit":"px"}},"lineHeight":{line}}}}}}}}}"#
+    )
+}
+
+#[test]
+fn rejects_text_styles_a_browser_would_discard() {
+    for (size, line, reason) in [
+        (r#"{"value":16,"unit":"em"}"#, "1", "invalid dimension unit"),
+        (
+            r#"{"value":-1,"unit":"px"}"#,
+            "1",
+            "fontSize must not be negative",
+        ),
+        (
+            r#"{"value":16,"unit":"px"}"#,
+            "-1",
+            "lineHeight must not be negative",
+        ),
+        (
+            r#"{"value":16,"unit":"px"}"#,
+            r#"{"value":20,"unit":"px"}"#,
+            "expected number",
+        ),
+    ] {
+        for format in ["css", "tailwind"] {
+            let out = build(format, &text_style(size, line));
+            assert_eq!(out.status.code(), Some(1), "{reason}");
+            assert!(out.stdout.is_empty());
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains(reason),
+                "{reason}"
+            );
+        }
+    }
+}
+
+#[test]
+fn stylesheets_name_the_metadata_they_omit() {
+    let input = text_style(r#"{"value":16,"unit":"px"}"#, "1.5");
+    for format in ["css", "tailwind"] {
+        let out = build(format, &input);
+        assert_eq!(
+            String::from_utf8(out.stderr).unwrap(),
+            "warning: $description omitted from typography.body\nwarning: $extensions omitted from typography.body\n"
+        );
+    }
+    let json = build("json", &input);
+    assert!(json.stderr.is_empty());
+    assert_eq!(json.stdout, format!("{input}\n").as_bytes());
+}
+
 #[test]
 fn rejects_unknown_output_format_without_input() {
     // The CLI can exit before a piped write, so supply closed stdin.
