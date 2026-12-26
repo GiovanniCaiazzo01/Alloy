@@ -44,8 +44,19 @@ test('the example stylesheet is what the CLI compiles from its theme', () => {
   assert.deepEqual(css,readFileSync(example+'/app/theme.css'))
 })
 
+test('the CLI traces primary.500 to both routes and back', () => {
+  const analyze = (...args) => JSON.parse(execFileSync(cli,['analyze',example,...args],{encoding:'utf8'}))
+  const {consumers} = analyze('--forward','--color-primary-500')
+  assert.deepEqual(consumers.filter(id => id.startsWith('route:')).sort(),['route:/','route:/checkout'])
+  assert.ok(analyze('--reverse','route:/').consumers.includes('--color-primary-500'))
+  assert.ok(!analyze('--reverse','route:/about').consumers.includes('--color-primary-500'))
+})
+
 test('changing primary.500 in Studio reaches both routes and undoes byte for byte', {timeout:30000}, async t => {
-  const {url,root} = await launch(t,{project:example})
+  const {url,root,write} = await launch(t,{project:example})
+  // Multibyte text and Windows line endings, which byte ranges have to survive.
+  const authored = css => Buffer.from('/* café 🎨 */\r\n'+css.toString().replaceAll('\n','\r\n'))
+  write('app/theme.css',authored(readFileSync(example+'/app/theme.css')))
   const original = bytes(root)
   const page = await studioPage(t)
   page.setDefaultTimeout(5000)
@@ -78,7 +89,7 @@ test('changing primary.500 in Studio reaches both routes and undoes byte for byt
   // The same change made in the theme compiles to the stylesheet Studio wrote.
   const theme = original['theme.json'].toString().replace('#2563eb','#be123c')
   const compiled = execFileSync(cli,['build','-','--format','css'],{input:theme})
-  assert.deepEqual(bytes(root),{...original,'app/theme.css':compiled})
+  assert.deepEqual(bytes(root),{...original,'app/theme.css':authored(compiled)})
   assert.deepEqual(await paint(),{...before,'/':'rgb(190, 18, 60)','/checkout':'rgb(190, 18, 60)'})
 
   await click('Undo source changes')
