@@ -7,10 +7,12 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 ### Added
 
 - `verify_css` reports [each check](README.md#verify-and-patch-a-css-fixture) as passed, failed, unavailable or denied, with the revision of every file examined ([#109](../../issues/109)).
+- Filter [Orbit accessibility findings](README.md#check-accessibility-in-orbit) by WCAG level, flag missing focus styles, unnamed dialogs and focus outside a modal dialog, list small targets accepted for their spacing, and measure long RTL text at intermediate widths and in a rotated frame ([#106](../../issues/106)).
 - [Generate a scale around any step](README.md#editing-and-recovering-a-studio-session) in Studio from a hex, Display P3, Lab or OKLCH source, set the lightness of each end, see which steps clip to sRGB or run from dark to light, and hold one step to a minimum contrast ([#77](../../issues/77)).
 - Export a [Tailwind v3 preset](README.md#use-the-tailwind-v3-preset) from Studio or with `alloy build --format tailwind-v3`.
 - Build and check private [macOS Apple Silicon and Windows x64 candidates](DISTRIBUTION.md#check-every-platform) alongside Linux x64, including `npx` and Cargo entry points ([#113](../../issues/113)).
 - Open a project in [Studio without Node.js](README.md#open-a-project-without-nodejs) to browse its CSS tokens, and see the checked-out branch and revision in every view ([#74](../../issues/74)).
+- Follow an inspected element’s token [to the graph and source editor and back](README.md#inspect-a-local-page). Orbit frames mark provenance as unknown when the page removes or replaces the element ([#99](../../issues/99)).
 - [Inspect a DTCG file](README.md#editing-and-recovering-a-studio-session) in Studio’s Import dialog or with the library’s `inspect` request. Choose brand, mode and other contexts, compare authored and resolved values, see where each type comes from and find cycles, missing references and type conflicts by line ([#76](../../issues/76)).
 - `verify_css` names the changed file and both revisions when it rejects a stale request, and deletes its optional local history on request ([#108](../../issues/108)).
 - Preview [one project color role across local Orbit frames](README.md#local-frames), see which frames cannot change without a rebuild, and keep the pan position in saved layouts ([#98](../../issues/98)).
@@ -34,6 +36,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 
 - **Inspect local page** no longer reports a [contrast ratio](README.md#check-text-contrast) when the pixels behind the text disagree with computed styles, can prefer a dark color scheme, and names the locks that make a correction impossible ([#105](../../issues/105)).
 - `verify_css` no longer returns findings from a file that changed while the request ran ([#109](../../issues/109)).
+- Opening a link in an [Orbit local frame](README.md#local-frames) no longer sometimes ends the preview when the next page loads during the screenshot ([#107](../../issues/107)).
 - [Orbit accessibility comparisons](README.md#compare-accessibility-impact) survive a page load, no longer verify a fix on a different route, leave names and text alternatives for you to decide, and mark simulations as unverified ([#107](../../issues/107)).
 - Source ranges of failed DTCG aliases point to the declaration that closes the cycle, names the missing token or conflicts, not to the first alias that reaches it ([#76](../../issues/76)).
 - `alloy analyze` no longer fails when a page gives a Svelte component a dynamic class ([#82](../../issues/82)).
