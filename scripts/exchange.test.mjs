@@ -18,7 +18,7 @@ function run(adapter, input) {
 
 const metadata = ['light.action', 'dropped $description']
 function validate(theme) {
-  const json = execFileSync('cargo', ['run', '--quiet', '--frozen', '--bin', 'alloy', '--',
+  const json = execFileSync('cargo', ['run', '--quiet', '--locked', '--bin', 'alloy', '--',
     'build', '-', '--format', 'json'], { input: JSON.stringify(theme) })
   assert.deepEqual(JSON.parse(json), theme)
 }

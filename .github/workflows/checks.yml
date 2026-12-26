@@ -20,9 +20,9 @@ jobs:
       # The MCP tests start Node modules that import locked packages.
       - run: npm ci
       - run: cargo fmt --all -- --check
-      - run: cargo build --workspace --frozen
-      - run: cargo clippy --workspace --all-targets --frozen -- -D warnings
-      - run: cargo test --workspace --frozen
+      - run: cargo build --workspace --locked
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
 
   verify:
     runs-on: ubuntu-latest
@@ -86,7 +86,7 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium firefox
       # Build first so compilation does not count against test timeouts.
-      - run: cargo build --workspace --frozen
+      - run: cargo build --workspace --locked
       - run: |
           for name in ${{ matrix.tests }}; do files="$files crates/alloy-cli/tests/$name.test.mjs"; done
           node --test --test-concurrency=2 $files

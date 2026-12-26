@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
 
 function build(input, from, format) {
-  return spawnSync('cargo', ['run', '--quiet', '--frozen', '-p', 'alloy-cli', '--', 'build', '-', '--from', from, '--format', format], { input, encoding: 'utf8' })
+  return spawnSync('cargo', ['run', '--quiet', '--locked', '-p', 'alloy-cli', '--', 'build', '-', '--from', from, '--format', format], { input, encoding: 'utf8' })
 }
 
 function convert(input, from, format) {

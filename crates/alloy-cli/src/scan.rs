@@ -3,6 +3,11 @@ use crate::{
     discover::{discover, pretty, Detail},
     node_command, script,
     server::hash::sha256,
+    source::{
+        graph::{self, graph},
+        registry::{registry, Query},
+        styles::styles,
+    },
     workspace_file,
 };
 use alloy_engine::{parse_json, JsonNode as Json};
@@ -21,10 +26,11 @@ type Result<T> = std::result::Result<T, String>;
 
 struct Scan {
     root: PathBuf,
+    /// A query that needs no other program.
+    graph: Option<graph::Query>,
     /// The analyzer and everything after its root argument.
     script: PathBuf,
     args: Vec<OsString>,
-    detail: Detail,
 }
 
 pub fn run(command: &OsString, root: PathBuf, args: Vec<OsString>) -> ExitCode {
@@ -35,31 +41,39 @@ pub fn run(command: &OsString, root: PathBuf, args: Vec<OsString>) -> ExitCode {
             Ok(true)
         }));
     }
+    if command == "styles" {
+        return finish(styles(&root).and_then(|report| {
+            print(format!("{report}\n").as_bytes())?;
+            Ok(true)
+        }));
+    }
+    let mut graph = None;
+    if command == "analyze" {
+        let text: Vec<_> = args.iter().map(|a| a.to_string_lossy().into()).collect();
+        graph = graph::Query::parse(&text);
+        if let Some(query) = Query::parse(&text) {
+            return finish(registry(&root, &query).and_then(|report| {
+                print(report.as_bytes())?;
+                Ok(true)
+            }));
+        }
+    }
     let has = |flag: &str| args.iter().any(|arg| arg == flag);
     let watching = command == "analyze" && has("--watch");
     let studio = env::var_os("ALLOY_STUDIO_SCAN").is_some_and(|value| value == "1");
     let stable = studio || has("--snapshot");
-    let scan = if command == "styles" {
-        Scan {
-            root,
-            script: script("styles.mjs"),
-            args: Vec::new(),
-            detail: Detail::Sources,
-        }
-    } else {
-        let Ok(exe) = env::current_exe() else {
-            eprintln!("Cannot locate the CSS indexer");
-            return ExitCode::FAILURE;
-        };
-        Scan {
-            root,
-            script: script("analyze.mjs"),
-            args: [exe.into(), command.clone()]
-                .into_iter()
-                .chain(args)
-                .collect(),
-            detail: Detail::SourcesAndJson,
-        }
+    let Ok(exe) = env::current_exe() else {
+        eprintln!("Cannot locate the CSS indexer");
+        return ExitCode::FAILURE;
+    };
+    let scan = Scan {
+        root,
+        graph,
+        script: script("analyze.mjs"),
+        args: [exe.into(), command.clone()]
+            .into_iter()
+            .chain(args)
+            .collect(),
     };
     if watching {
         return finish(scan.watch());
@@ -68,8 +82,12 @@ pub fn run(command: &OsString, root: PathBuf, args: Vec<OsString>) -> ExitCode {
         return finish(scan.stable(studio));
     }
     finish(scan.report().and_then(|report| {
-        let output = scan.analyze(&report, false, false)?;
-        Ok(output.status.success())
+        if scan.graph.is_none() {
+            let output = scan.analyze(&report, false, false)?;
+            return Ok(output.status.success());
+        }
+        print(&scan.result(&report, false)?.1)?;
+        Ok(true)
     }))
 }
 
@@ -95,7 +113,7 @@ fn print(data: &[u8]) -> Result<()> {
 
 impl Scan {
     fn report(&self) -> Result<String> {
-        discover(&self.root, self.detail)
+        discover(&self.root, Detail::SourcesAndJson)
     }
 
     fn analyze(&self, report: &str, output: bool, errors: bool) -> Result<Output> {
@@ -122,6 +140,26 @@ impl Scan {
             scope.spawn(move || input.write_all(report.as_bytes()));
             child.wait_with_output().map_err(failed)
         })
+    }
+
+    /// Whether the analysis succeeded, and its output. Progress goes to stderr.
+    fn result(&self, report: &str, studio: bool) -> Result<(bool, Vec<u8>)> {
+        let Some(query) = &self.graph else {
+            let output = self.analyze(report, true, false)?;
+            return Ok((output.status.success(), output.stdout));
+        };
+        let show = |found: &str| eprintln!("studio:linking {found}");
+        let show: Option<&(dyn Fn(&str) + Sync)> = if studio { Some(&show) } else { None };
+        let graph = graph(&self.root, report, query, show)?;
+        // Tests interrupt a scan here, or save files before it finishes.
+        #[cfg(debug_assertions)]
+        if let Some(hold) = env::var_os("ALLOY_TEST_HOLD").filter(|_| studio) {
+            thread::sleep(Duration::from_millis(100));
+            while std::path::Path::new(&hold).exists() {
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+        Ok((true, (graph + "\n").into_bytes()))
     }
 
     /// The inventory, and a digest of everything the analyzer will read.
@@ -158,11 +196,11 @@ impl Scan {
     fn stable(&self, studio: bool) -> Result<bool> {
         for _ in 0..2 {
             let (report, key) = self.snapshot(None)?;
-            // Progress goes to stderr while the result is held back.
-            let result = self.analyze(&report, true, false)?;
+            // Hold back the result, but not the progress.
+            let (success, output) = self.result(&report, studio)?;
             if self.snapshot(None)?.1 == key {
-                print(&result.stdout)?;
-                return Ok(result.status.success());
+                print(&output)?;
+                return Ok(success);
             }
         }
         if studio {

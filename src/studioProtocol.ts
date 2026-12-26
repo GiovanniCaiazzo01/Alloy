@@ -31,7 +31,7 @@ export type Definition = {
 }
 
 /** HTTP only. Consent applies to one capture and is never part of StudioEvent. */
-export type InspectRequest = { type: 'inspect', authorized: true, url: string, selector: string }
+export type InspectRequest = { type: 'inspect', authorized: true, url: string, selector: string, theme?: 'light' | 'dark' }
 
 export type Inspection = {
   url: string
@@ -42,6 +42,11 @@ export type Inspection = {
   computed: Record<string, string>
   /** Nearest first. Omitted for uncertain paint. */
   backgrounds?: string[]
+  theme: 'light' | 'dark'
+  /** Composited from `backgrounds`. Omitted when they do not settle a color. */
+  computedBackground?: string
+  /** Read from pixels behind the text. Omitted when nothing could be measured. */
+  observedBackground?: string | 'mixed' | 'covered'
   attributes: Record<string, string>
   styles: {
     property: string

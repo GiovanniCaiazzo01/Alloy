@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import assert from 'node:assert/strict'
-import { cpSync, mkdtempSync, watch, readFileSync, renameSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
+import { appendFileSync, cpSync, mkdtempSync, watch, readFileSync, renameSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
 import { basename, resolve, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
@@ -24,7 +24,8 @@ test('default launch serves offline Studio and protects the selected workspace',
 })
 
 test('HTTP and WebSocket share cancellation, stale graphs and recovery', {timeout:20000}, async t => {
-  const {request,url,token,write,root} = await launch(t)
+  const {env,pause,resume} = pausedScan(t)
+  const {request,url,token,write,root} = await launch(t,{env})
   write('Button.tsx', "export function Button({tone}: {tone: 'quiet' | 'loud'}) { return <button>{tone}</button> }")
   const page = await studioPage(t)
   await page.goto(url.origin)
@@ -50,10 +51,13 @@ test('HTTP and WebSocket share cancellation, stale graphs and recovery', {timeou
   await page.evaluate(() => window.socket.send(JSON.stringify({type:'index',path:'../other'})))
   assert.match((await next('error')).error,/Outside/)
   assert.equal((await (await request()).json()).status,'idle')
+  pause()
   assert.equal((await (await request({type:'index'})).json()).status,'indexing')
-  await send('cancel')
   await next('indexing')
+  await next('linking')
+  await send('cancel')
   await next('cancelled')
+  resume()
   assert.equal((await (await request()).json()).status,'cancelled')
   await send('index')
   await next('indexing')
@@ -140,6 +144,31 @@ test('embedded palette opens indexed definitions at their source coordinates', {
     const link = page.getByRole('link',{name:'Open in VS Code'})
     assert.equal(await link.getAttribute('href'),'vscode://file'+encodeURI(root)+'/'+location)
   }
+})
+
+test('a renamed export opens at its new position', {timeout:20000}, async t => {
+  const {url,root,write} = await launch(t)
+  write('Icon.tsx','export function Icon() { return <i/> }')
+  write('Page.tsx',"import {Icon} from './Icon'\nexport const Page = () => <Icon/>")
+  const page = await studioPage(t)
+  page.setDefaultTimeout(5000)
+  await page.goto(url.href)
+  await page.getByText(/nodes indexed/).waitFor()
+  const open = async name => {
+    await page.keyboard.press('Control+k')
+    const search = page.getByRole('combobox',{name:/Search commands/})
+    await search.fill(name)
+    await page.getByRole('option',{name:new RegExp(name)}).first().waitFor()
+    await search.press('Enter')
+    return page.getByRole('link',{name:'Open in VS Code'}).getAttribute('href')
+  }
+  const target = 'vscode://file'+encodeURI(root)+'/Icon.tsx:'
+  assert.equal(await open('Icon'),target+'1:17')
+  await page.keyboard.press('Escape')
+  write('Icon.tsx','// Moved\nexport function Glyph() { return <i/> }')
+  write('Page.tsx',"import {Glyph} from './Icon'\nexport const Page = () => <Glyph/>")
+  await page.getByRole('button',{name:'Reindex'}).click()
+  assert.equal(await open('Glyph'),target+'2:17')
 })
 
 async function stories(t) {
@@ -1017,6 +1046,78 @@ test('rendered contrast rechecks light and dark suggestions and flags uncertain 
   assert.doesNotMatch(await panel.innerText(),/Pass|Suggested/)
 })
 
+// Fills the inspector form and returns its contrast panel and evidence.
+async function inspector(t) {
+  const studio = await launch(t)
+  const page = await studioPage(t)
+  await page.goto(studio.url.href)
+  await page.getByRole('button',{name:'Inspect local page'}).click()
+  const evidence = page.getByRole('region',{name:'Last successful inspection'})
+  const panel = page.getByRole('region',{name:'Rendered state'})
+  async function inspect(url,theme = 'Light') {
+    await page.getByLabel('Page or story URL').fill(url)
+    await page.getByLabel('Preferred color scheme').selectOption(theme)
+    await page.getByRole('button',{name:'Authorize and inspect'}).click()
+    await evidence.locator('p').filter({hasText:url}).filter({hasText:'· '+theme.toLowerCase()}).first().waitFor({timeout:8000})
+    return evidence.innerText()
+  }
+  return {...studio,panel,inspect}
+}
+
+test('a locked correction passes in both color schemes after export', {timeout:30000}, async t => {
+  const {root,write,panel,inspect} = await inspector(t)
+  let label = '#777777'
+  const origin = await listen(t,createServer((req,res) => {
+    write('theme.json',JSON.stringify({format:'alloy/1',theme:{name:'Label',fontFamily:'Inter',
+      primitives:{neutral:{500:label}},semantics:[{name:'label',value:'neutral.500',type:'color'}],typography:{},breakpoints:{}}}))
+    const css = execFileSync(cli,['build',join(root,'theme.json')],{encoding:'utf8'})
+    res.setHeader('content-type','text/html')
+    res.end(`<!doctype html><style>${css} body { background:white }
+      @media (prefers-color-scheme:dark) { body { background:black } }
+      button { all:unset; font:400 16px sans-serif; color:var(--color-label) }</style><button>Label</button>`)
+  }))
+  assert.match(await inspect(origin+'/before'),/4\.478:1 · Fail/)
+  await panel.getByLabel('Red').check()
+  await panel.getByLabel('Green').check()
+  const text = await panel.innerText()
+  label = /Suggested text (#[\da-f]{6})/.exec(text)[1]
+  assert.match(label,/^#7777(?!77)/)
+  for (const [theme,background] of [['Light','#ffffff'],['Dark','#000000']]) {
+    const evidence = await inspect(origin+'/after-'+theme,theme)
+    assert.match(evidence,new RegExp(label+' on .*\\n+[\\d.]+:1 · Pass · minimum 4\\.5:1'))
+    assert.ok(evidence.includes('Computed background · '+background),evidence)
+    assert.ok(evidence.includes('Observed background · '+background),evidence)
+  }
+})
+
+test('pixels behind the text overrule computed backgrounds', {timeout:30000}, async t => {
+  const {request,panel,inspect} = await inspector(t)
+  const label = (style = '') => `<button style="all:unset;position:relative;font:400 16px sans-serif;color:#777;${style}">Label</button>`
+  const cover = color => `<div style="position:absolute;inset:0;background:${color};pointer-events:none"></div>`
+  const pages = {
+    behind:cover('black')+label(), scrim:label()+cover('#fff8'),
+    split:cover('linear-gradient(90deg,white 20px,black 20px)')+label(),
+    plain:label(), faint:label('color:#7773'),
+  }
+  const origin = await listen(t,createServer((req,res) => {
+    res.setHeader('content-type','text/html')
+    res.end('<!doctype html><body style="background:white">'+pages[req.url.slice(1)])
+  }))
+  for (const [name,observed] of [['behind','#000000'],['scrim','covered'],['split','mixed']]) {
+    const evidence = await inspect(origin+'/'+name)
+    assert.match(evidence,/Unknown contrast/)
+    assert.doesNotMatch(evidence,/Pass|Fail|Suggested/)
+    assert.ok(evidence.includes('Computed background · #ffffff'),evidence)
+    assert.ok(evidence.includes('Observed background · '+observed),evidence)
+  }
+  await inspect(origin+'/plain')
+  for (const name of ['Red','Green','Blue']) await panel.getByLabel(name).check()
+  assert.match(await panel.innerText(),/No feasible.*Unlock Red or Green or Blue to reach 4\.5:1/)
+  await inspect(origin+'/faint')
+  assert.match(await panel.innerText(),/No feasible.*No color at this alpha reaches 4\.5:1/)
+  assert.equal((await request({type:'inspect',authorized:true,url:origin,selector:'button',theme:'sepia'})).status,400)
+})
+
 test('Orbit overlays observed Tab stops and exposes semantics and axe findings', {timeout:30000}, async t => {
   const {url} = await launch(t)
   const target = await listen(t,createServer((req,res) => {
@@ -1502,23 +1603,19 @@ test('Rust serves a two-package workspace without Node on PATH', {timeout:30000}
   assert.equal(event.branch,'feature/brand')
   assert.equal(event.revision,revision)
   assert.doesNotMatch(JSON.stringify(event),/private/)
-  assert.ok(event.snapshot.incomplete.some(item =>
-    item.source.file === 'packages/shop' && /1 source file needs Node\.js/.test(item.reason)))
+  const pay = event.snapshot.nodes.find(node => node.startsWith('Pay@packages/shop/Pay.tsx'))
+  assert.ok(event.snapshot.edges.some(edge => edge.from === '--action' && edge.to === pay && edge.type === 'uses'))
+  assert.ok(event.registry.some(item => item.kind === 'component' && item.name === 'Pay'))
 
-  // The analyzers that need Node report the same tokens for the same files.
   const full = await launch(t)
   for (const file of ['package.json','packages']) cpSync(join(root,file),join(full.root,file),{recursive:true})
   rmSync(join(full.root,'theme.css'))
   rmSync(join(root,'theme.css'))
-  const native = await indexed(request)
-  const node = await indexed(full.request)
-  const nodes = item => !item.includes('@packages/shop/Pay') && !item.startsWith('route:')
-  assert.deepEqual(native.registry,node.registry.filter(item => item.kind === 'token'))
-  assert.deepEqual(native.snapshot.nodes,node.snapshot.nodes.filter(nodes))
-  assert.deepEqual(native.snapshot.edges,node.snapshot.edges.filter(edge => nodes(edge.to)))
-  const missing = item => item.reason === 'missing token definition'
-  assert.deepEqual(native.snapshot.incomplete.filter(missing),node.snapshot.incomplete.filter(missing))
-  assert.equal(native.snapshot.incomplete.filter(missing).length,1)
+  const [alone,withNode] = [await indexed(request),await indexed(full.request)]
+  assert.deepEqual(alone.registry,withNode.registry)
+  assert.deepEqual(alone.snapshot,withNode.snapshot)
+  const missing = alone.snapshot.incomplete.filter(item => item.reason === 'missing token definition')
+  assert.equal(missing.length,1)
 
   const page = await studioPage(t)
   page.setDefaultTimeout(5000)
@@ -1642,37 +1739,41 @@ export function Pay() { return <button className={pay()}>Pay</button> }
   assert.equal(revision,readFileSync(join(studio.root,'.git/refs/heads/feature/brand'),'utf8').trim())
 })
 
-test('a crashed analyzer or an old Node.js leaves a usable workspace', {timeout:20000}, async t => {
+test('a crashed scan leaves a usable workspace', {timeout:20000}, async t => {
+  const {env,pause,resume} = pausedScan(t)
+  const {request,child} = await launch(t,{env})
+  pause()
+  await request({type:'index'})
+  await until(request,'linking')
+  const scan = execFileSync('pgrep',['-P',String(child.pid)],{encoding:'utf8'}).trim()
+  assert.match(scan,/^\d+$/)
+  process.kill(Number(scan),'SIGKILL')
+  const failed = await until(request,'error')
+  assert.equal(failed.snapshot,undefined)
+  resume()
+  const ready = await indexed(request)
+  assert.equal(ready.status,'ready',ready.error)
+  assert.ok(ready.snapshot.nodes.includes('--ink'))
+})
+
+test('an old Node.js does not affect indexing', {timeout:20000}, async t => {
   const env = withoutNode(t)
-  const node = join(env.PATH,'node')
-  const fake = body => writeFileSync(node,'#!/bin/sh\n'+body,{mode:0o755})
-  fake(`[ "$1" = --version ] && { echo v24.0.0; exit; }\nprintf 'studio:linking [{"kind":"tok' >&2\nexit 1\n`)
+  writeFileSync(join(env.PATH,'node'),'#!/bin/sh\necho v18.0.0\n',{mode:0o755})
   const {request} = await launch(t,{env})
-  const failed = await indexed(request)
-  assert.equal(failed.status,'error')
-  assert.equal(failed.registry,undefined)
-  fake('echo v18.0.0\n')
-  const old = await indexed(request)
-  assert.equal(old.status,'ready',old.error)
-  assert.deepEqual(old.registry.map(item => item.name),['--ink'])
+  const event = await indexed(request)
+  assert.equal(event.status,'ready',event.error)
+  assert.deepEqual(event.registry.map(item => item.name),['--ink'])
 })
 
 // Run the real analyzer, but keep its graph back while a file named `hold`
 // exists. Studio then waits in the linking stage for as long as a test needs.
-function pausedNode(t, before = '') {
-  const bin = mkdtempSync(resolve('target/bin-'))
-  t.after(() => rmSync(bin,{recursive:true,force:true}))
-  const hold = join(bin,'hold')
-  const quote = path => "'"+path+"'"
-  writeFileSync(join(bin,'node'),`#!/bin/sh
-case "$1" in *analyze.mjs) ;; *) exec ${quote(process.execPath)} "$@" ;; esac
-${before}
-${quote(process.execPath)} "$@" > ${quote(join(bin,'graph'))} || exit
-while [ -e ${quote(hold)} ]; do sleep 0.02; done
-cat ${quote(join(bin,'graph'))}
-`,{mode:0o755})
+/** Hold every scan after its registry, before its graph. Debug builds only. */
+function pausedScan(t) {
+  const directory = mkdtempSync(resolve('target/hold-'))
+  t.after(() => rmSync(directory,{recursive:true,force:true}))
+  const hold = join(directory,'hold')
   return {
-    env:{...process.env,PATH:bin+':'+process.env.PATH},
+    env:{...process.env,ALLOY_TEST_HOLD:hold},
     pause:() => writeFileSync(hold,''),
     resume:() => rmSync(hold,{force:true}),
   }
@@ -1690,7 +1791,7 @@ const firstRevision = ':root { --ink: blue; --label: var(--ink) }\nbutton { colo
 const secondRevision = ':root { --brand: blue; --title: var(--brand) }\nbutton { color: var(--title) }\n'
 
 test('an interrupted refresh keeps the last index and a retry matches the CLI', {timeout:30000}, async t => {
-  const {env,pause,resume} = pausedNode(t)
+  const {env,pause,resume} = pausedScan(t)
   const {url,root,request,write} = await launch(t,{env})
   write('theme.css',firstRevision)
   const page = await studioPage(t)
@@ -1764,7 +1865,7 @@ test('an interrupted refresh keeps the last index and a retry matches the CLI', 
 })
 
 test('files saved during a scan never produce a mixed index', {timeout:30000}, async t => {
-  const {env,pause,resume} = pausedNode(t)
+  const {env,pause,resume} = pausedScan(t)
   const {request,write} = await launch(t,{env})
   write('theme.css',firstRevision)
   pause()
@@ -1779,9 +1880,11 @@ test('files saved during a scan never produce a mixed index', {timeout:30000}, a
   assert.ok(!event.snapshot.nodes.includes('--ink'))
 
   // Every scan sees another save, so none of them can become current.
-  const busy = pausedNode(t,'echo "/* */" >> "$2/theme.css"')
-  const other = await launch(t,{env:busy.env})
+  const other = await launch(t,{env})
+  const saves = setInterval(() => appendFileSync(join(other.root,'theme.css'),'/* */'),5)
+  t.after(() => clearInterval(saves))
   const result = await indexed(other.request)
+  clearInterval(saves)
   assert.equal(result.status,'error')
   assert.equal(result.error,'Files kept changing during indexing. Retry when edits settle.')
   assert.equal(result.snapshot,undefined)
@@ -1892,7 +1995,7 @@ syncBuiltinESMExports()
 })
 
 test('a source selection survives indexing, layouts and a revision conflict', {timeout:30000}, async t => {
-  const {env,pause,resume} = pausedNode(t)
+  const {env,pause,resume} = pausedScan(t)
   const {url,root,request,write} = await launch(t,{env})
   const css = ':root { --ink: blue; --label: var(--ink) }\n'
   write('theme.css',css)

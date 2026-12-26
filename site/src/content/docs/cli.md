@@ -5,7 +5,7 @@ title: Compile tokens for Tailwind
 After [setup](/#prepare-a-checkout), compile the synthetic composite fixture.
 
 ```sh
-cargo run --quiet --frozen --bin alloy-studio -- build crates/alloy-cli/tests/fixtures/composites.json --format tailwind
+cargo run --quiet --locked --bin alloy-studio -- build crates/alloy-cli/tests/fixtures/composites.json --format tailwind
 ```
 
 Inspect the `@theme` output before adding it to a Tailwind v4 project.
