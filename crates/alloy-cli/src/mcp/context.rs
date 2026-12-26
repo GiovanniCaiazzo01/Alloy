@@ -1,26 +1,9 @@
 use super::{field, parse_json, Json, PathBuf, TOOLS};
-use std::fmt::Write;
+use crate::quote;
 use std::process::Command;
 
 pub(super) struct Workspace {
     root: PathBuf,
-}
-
-// JSON.stringify emits compact JSON. Escape it once for MCP text clients.
-fn quote(text: &str) -> String {
-    let mut out = String::from("\"");
-    for c in text.chars() {
-        match c {
-            '"' | '\\' => {
-                out.push('\\');
-                out.push(c);
-            }
-            '\0'..='\x1f' => write!(out, "\\u{:04x}", c as u32).unwrap(),
-            _ => out.push(c),
-        }
-    }
-    out.push('"');
-    out
 }
 
 fn failure(message: &str) -> String {
