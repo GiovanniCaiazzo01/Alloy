@@ -2,6 +2,7 @@
   "homepage": "https://giovannicaiazzo01.github.io/Alloy/",
   "name": "alloy",
   "private": true,
+  "license": "MIT OR Apache-2.0",
   "version": "1.0.0",
   "type": "module",
   "scripts": {

@@ -10,6 +10,13 @@ Write issues, pull requests, code comments, documentation, commit messages and c
 4. Describe the problem, solution and verification in the pull request. Run the [Studio checks](.github/workflows/checks.yml) with Node.js 24 and matching Playwright Chromium. Report any checks you could not run.
 5. After review and passing checks, squash merge into `main`. Use the reviewed title as the single commit subject, retain breaking change notes and contributor credits, then delete the branch.
 
+## License of contributions
+
+Unless you state otherwise, any contribution you intentionally submit for
+inclusion in Alloy, as defined in the Apache-2.0 license, is licensed under
+[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at the user's option, without
+additional terms.
+
 ## Reproduce Studio checks
 
 Use Node.js 24 and [the Rust workspace toolchain](README.md#rust-workspace).
