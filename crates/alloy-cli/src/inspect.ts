@@ -370,18 +370,23 @@ function locate(element:ElementHandle<Element>) {
   }).catch(() => undefined)
 }
 
-// Chromium cannot capture a page while it switches documents. When a new one
-// starts loading during the capture, show that document instead. Any other
-// failure, or a page that never settles, still ends the session.
+// Chromium cannot capture a page while it switches documents: the capture fails
+// or never answers. Give the first one a short limit, so that there is always
+// time for another. Any other failure, or a page that never settles, still ends
+// the session.
 async function screenshot(session:Session) {
+  await session.loading
   const deadline = Date.now()+8000
+  let timeout = 3000
   for (;;) {
     const {loading} = session
-    await loading
     try {
-      return await session.page.screenshot({animations:'disabled'})
+      return await session.page.screenshot({animations:'disabled',timeout})
     } catch (error) {
-      if (session.loading === loading || Date.now() > deadline) throw error
+      const switched = session.loading !== loading
+      if (!switched && !(error instanceof errors.TimeoutError) || Date.now() > deadline) throw error
+      await session.loading
+      timeout = Math.max(3000,deadline-Date.now())
     }
   }
 }
