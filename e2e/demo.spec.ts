@@ -53,8 +53,8 @@ test("Pages demo shows token impact and round-trips through standalone HTML offl
 test("Pages and the standalone file carry the third-party license texts", async ({ page }) => {
   const notices = await (await page.request.get("/Alloy/licenses.txt")).text();
   for (const holder of [
-    "Meta Platforms", "Material-UI SAS", "Floating UI contributors", "Paweł Kuna", "Lucide Icons and Contributors",
-    "Cole Bemis", "Vlad Shilov", "Tailwind Labs", "The Inter Project Authors", "SIL OPEN FONT LICENSE",
+    "Meta Platforms", "Material-UI SAS", "Floating UI contributors", "Paweł Kuna",
+    "Vlad Shilov", "Tailwind Labs", "The Inter Project Authors", "SIL OPEN FONT LICENSE",
     "The Rust Project Developers", "Unicode, Inc.",
   ]) expect(notices).toContain(holder);
   expect(await (await page.request.get("/Alloy/portable.html")).text()).toContain(notices);

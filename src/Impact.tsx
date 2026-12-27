@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
-import { Minus, Plus, RotateCcw, X } from "lucide-react";
+import { IconMinus, IconPlus, IconRotate, IconX } from "@tabler/icons-react";
 import { EditorLink } from "./Palette";
 import { Segments } from "./Studio";
 import { arrange, between, connect, describer, impact, shortest,
@@ -367,17 +367,17 @@ export function Impact({graph, start, change, root, definitions, tr, pick, sampl
           <span role="status" className="numeric">{matches.length} / {result.nodes.length}</span>
           {active && <button onClick={() => evidence.current?.focus()}>{tr("View evidence","Mostra prove")} ↓</button>}
           <div className="row">
-            <button aria-label={tr("Zoom out","Riduci")} disabled={zoom <= zooms[0]} onClick={() => rescale(-1)}><Minus /></button>
+            <button aria-label={tr("Zoom out","Riduci")} disabled={zoom <= zooms[0]} onClick={() => rescale(-1)}><IconMinus /></button>
             <span className="numeric">{zoom}%</span>
-            <button aria-label={tr("Zoom in","Ingrandisci")} disabled={zoom >= zooms.at(-1)!} onClick={() => rescale(1)}><Plus /></button>
-            <button aria-label={tr("Reset view","Ripristina vista")} onClick={reset}><RotateCcw /></button>
+            <button aria-label={tr("Zoom in","Ingrandisci")} disabled={zoom >= zooms.at(-1)!} onClick={() => rescale(1)}><IconPlus /></button>
+            <button aria-label={tr("Reset view","Ripristina vista")} onClick={reset}><IconRotate /></button>
           </div>
         </div>
         {(zoom <= 50 || opened.includes(outside)) && opened.some(id => id === outside || domains.has(id)) &&
           <div className="impactTools">{opened.filter(id => id === outside || domains.has(id)).map(id => {
             const [first] = domains.get(id) ?? [];
             const name = first ? kindName(describe(first).kind) + " " + describe(first).domain : absent;
-            return <button key={id} aria-label={tr("Close group ","Chiudi gruppo ") + name} onClick={() => close(id)}>{name}<X /></button>;
+            return <button key={id} aria-label={tr("Close group ","Chiudi gruppo ") + name} onClick={() => close(id)}>{name}<IconX /></button>;
           })}</div>}
         {!active && !others.length && <p role="status">{tr("No matching paths.","Nessun percorso corrispondente.")}</p>}
         <div className={list ? "impactList" : "impactMap"} ref={viewport} role="group" tabIndex={0} onKeyDown={press}

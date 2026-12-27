@@ -1,6 +1,6 @@
 import { useText } from "./language";
 import { useId, useState, type CSSProperties } from "react";
-import { ArrowRight, Orbit, Search, Check } from "lucide-react";
+import { IconArrowRight, IconOrbit, IconSearch, IconCheck } from "@tabler/icons-react";
 import { brand, color, previewSize, type Theme } from "./model";
 
 function Landscape({ ink }: { ink: string }) {
@@ -131,7 +131,7 @@ export default function Scene({
       {(auth || scene === "Marketing") && <Landscape ink={ink} />}
       <div className="sampleBody">
         <strong className="row">
-          <Orbit size={23} /> Meridian
+          <IconOrbit size={23} /> Meridian
         </strong>
         <h2 style={text("title-large")}>
           <button disabled={!inspect} onClick={() => pick("type:title-large")}>
@@ -181,7 +181,7 @@ export default function Scene({
         ) : (
           <>
             <label>
-              <Search size={16} /> {txt("Search")}
+              <IconSearch size={16} /> {txt("Search")}
               <input
                 readOnly={examining}
                 onClick={examining ? () => pick("border-neutral-primary") : undefined}
@@ -214,13 +214,13 @@ export default function Scene({
         >
           {done && (!inspect || orbit) ? (
             <>
-              <Check />
+              <IconCheck />
               {txt("Done")}
             </>
           ) : (
             <>
               {txt(label)}
-              <ArrowRight size={17} />
+              <IconArrowRight size={17} />
             </>
           )}
         </button>

@@ -42,11 +42,7 @@ for (const name of Object.keys(manifest.dependencies)) {
   const license = packages[path].license
   assert.ok(notices.includes('`' + name + '`'), name)
   assert.equal(JSON.parse(read(path + '/package.json')).version, packages[path].version)
-  if (name === 'lucide-react') {
-    assert.equal(license, 'ISC')
-    assert.match(terms, /ISC License.*Feather project.*MIT License.*Cole Bemis/s)
-    assert.match(notices, /Feather-derived\s+icons under MIT/)
-  } else if (name === '@fontsource-variable/inter') {
+  if (name === '@fontsource-variable/inter') {
     assert.equal(license, 'OFL-1.1')
     assert.match(terms, /Inter Project Authors.*SIL Open Font License, Version 1\.1/s)
   } else {

@@ -3,14 +3,17 @@ import { Contrast } from "./Contrast";
 import { Impact } from "./Impact";
 import type { StudioEvent } from "./studioProtocol";
 import { useState, type ReactNode } from "react";
-import { IconFocus2, IconFolder, IconGitBranch, IconPlus } from "@tabler/icons-react";
+import { IconContrast2, IconFocus2, IconFolder, IconGitBranch, IconPlus } from "@tabler/icons-react";
 import { Modal } from "./Controls";
 import { brand, color, steps, type Theme } from "./model";
 import { demo, views, type Branch } from "./preferences";
+import { tokens, type Draft } from "./draft";
 
 type Translate = (english: string, italian: string) => string;
 
-export function Navigation({ palette, current, branches, switchTo, page, navigate, focus, toggle, language, changeLanguage, tr }: {
+export function Navigation({ palette, current, branches, switchTo, page, navigate, focus, toggle, language, changeLanguage, appearance, changeAppearance, tr }: {
+  appearance: string;
+  changeAppearance: (appearance: string) => void;
   palette: ReactNode;
   current: Branch;
   branches: Branch[];
@@ -68,6 +71,15 @@ export function Navigation({ palette, current, branches, switchTo, page, navigat
         <option value="en" label="EN">English</option>
         <option value="it" label="IT">Italiano</option>
       </select>
+      <label className="iconSelect" title={tr("Alloy appearance", "Aspetto di Alloy")}>
+        <IconContrast2 />
+        <select aria-label={tr("Alloy appearance", "Aspetto di Alloy")} value={appearance}
+          onChange={e => changeAppearance(e.target.value)}>
+          <option value="light">Titanium</option>
+          <option value="dark">Graphite</option>
+          <option value="contrast">{tr("High Contrast", "Contrasto elevato")}</option>
+        </select>
+      </label>
       <button aria-label={tr("Focus mode","Modalità concentrazione")} aria-pressed={focus}
         title={tr("Focus mode","Modalità concentrazione")} onClick={toggle}><IconFocus2 /></button>
       {dialog && <Modal title={dialog} close={() => open("")}>
@@ -94,16 +106,6 @@ export function Navigation({ palette, current, branches, switchTo, page, navigat
       </Modal>}
     </nav>
   );
-}
-
-function tokens(t: Theme): Record<string,string> {
-  return Object.fromEntries([
-    ["Document", t.name], ["Font", t.fontFamily],
-    ...steps(t).map(k => [k, color(t,k)]),
-    ...t.semantics.map(s => [s.name, s.value]),
-    ...Object.entries(t.typography).map(([k,v]) => ["type:"+k, Object.values(v).join(" / ")]),
-    ...Object.entries(t.breakpoints).map(([k,v]) => ["bp:"+k,v]),
-  ]);
 }
 
 export function ProjectView({ back, source, components, workspace, start, change, page, t, origin, selected, current, pick, sample, tr }: {
@@ -166,6 +168,32 @@ export function ProjectView({ back, source, components, workspace, start, change
     {!(workspace && page === "Graph") && <button onClick={() => pick(selected)}>{tr("Selection","Selezione")} · {selected}</button>}
     {content()}
   </main>;
+}
+
+/** What is being changed, before and after. It stays in the header of every view. */
+export function DraftBadge({ draft, more, open, tr }: {
+  draft: Draft;
+  more: number;
+  open: () => void;
+  tr: Translate;
+}) {
+  const { token, before, after } = draft;
+  const name = token.replace(/^(type|bp):/, "");
+  const others = more > 0 ? tr(`${more} more`, `altre ${more}`) : "";
+  return <button className="draft" onClick={open} title={tr("Review changes", "Esamina modifiche")}
+    aria-label={[tr("Draft", "Bozza") + " " + name, before + " → " + after, others].filter(Boolean).join(" · ")}>
+    <code>{name}</code>
+    <DraftValue value={before} /> → <DraftValue value={after} />
+    {more > 0 && <small>+{more}</small>}
+  </button>;
+}
+
+function DraftValue({ value }: { value: string }) {
+  const paint = CSS.supports("color", value);
+  return <>
+    {paint && <i className="chip" style={{ background: value }} />}
+    <code className={paint ? "draftColor" : "draftText"}>{value}</code>
+  </>;
 }
 
 export function Divider({ side, label, value, change }: {

@@ -84,6 +84,7 @@ test.describe("touch review", () => {
   test.use({viewport:{width:320,height:680},hasTouch:true,isMobile:true,reducedMotion:"reduce"});
   test("review, reopen and undo a token without dragging", async ({page}) => {
     const button = (name:string) => page.getByRole("button",{name,exact:true});
+    await button("Tokens").tap();
     await button("primary.500").tap();
     const hex = page.getByLabel("HEX",{exact:true});
     await hex.fill("#123456");
