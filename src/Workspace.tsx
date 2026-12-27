@@ -108,7 +108,8 @@ export function Navigation({ palette, current, branches, switchTo, page, navigat
   );
 }
 
-export function ProjectView({ back, source, components, workspace, start, change, page, t, origin, selected, current, pick, tr }: {
+export function ProjectView({ back, source, components, workspace, start, change, page, t, origin, selected, current, pick, sample, tr }: {
+  sample?: (node: string) => ReactNode;
   back?: () => void;
   source?: ReactNode;
   components?: ReactNode;
@@ -133,7 +134,7 @@ export function ProjectView({ back, source, components, workspace, start, change
         return components;
       case "Graph": {
         const links = t.semantics.map(s => ({
-          from:s.value, to:s.name, type:"alias", evidence:tr("Theme","Tema"),
+          from:s.value, to:s.name, type:"alias", evidence:"confirmed", source:{file:t.name},
         }));
         const graph = workspace ? workspace.snapshot : {
           nodes:[...new Set([...steps(t), ...links.flatMap(e => [e.from,e.to])])],
@@ -145,7 +146,7 @@ export function ProjectView({ back, source, components, workspace, start, change
           {source}
           {graph && node ? <Impact graph={graph} start={node} change={change} root={workspace?.root}
             definitions={source ? [] : workspace?.registry?.filter(d => d.kind === "token" && d.name === node) ?? []}
-            tr={tr} pick={workspace ? undefined : pick} /> :
+            tr={tr} pick={workspace ? undefined : pick} sample={sample?.(node)} /> :
             <p>{tr("No indexed nodes yet.","Nessun nodo indicizzato.")}</p>}
         </>;
       }

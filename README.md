@@ -191,13 +191,32 @@ the file has several definitions with the same name and context.
 Cancelling a scan keeps the selected source visible.
 
 In **Graph**, select a token from the palette or choose a start node.
-Follow **Consumers** downstream or **Dependencies** upstream. Arrows always
-point toward the consumer. Drag or scroll the map to pan. Zoom out for node
-names and in for full IDs and evidence types. Filter by text or result type.
-**List** keeps the same paths, filters and selection. Tab to a path and
-press Enter, then use **View evidence** to reach its source locations.
-Cycles end at the repeated node. Incomplete paths show the analyzer’s reason.
+Follow **Consumers** downstream or **Dependencies** upstream. Each node
+appears once, even when several paths reach it. Arrows always point toward
+the consumer. Line styles separate confirmed, observed, inferred and unknown
+links. Dashed boxes are routes that the start does not reach. They say **No path
+found** instead of **Not affected** when the index has gaps.
+
+Drag or scroll the map to pan. At 50% zoom, nodes of the same kind and area
+form groups. Open one to see its nodes, or zoom in for files and evidence.
+Graphs with more than 80 nodes start at 50%. Filter by text or result type to
+keep the matches and the paths that lead to them. Press Enter in the filter to
+select the first match.
+
+By keyboard, Tab to the map and use the arrow keys to pan it. Tab again to
+reach a node, then use the arrow keys to follow links, Enter to select or open
+a group and Escape to close the group. Press + or − to zoom and 0 to reset.
+**Map** and **List** share one Tab stop. Use the left and right arrow keys
+between them. **List** keeps the same nodes, filters and selection, and is the
+default on a phone. **View evidence** goes to the source location of every link between the
+start and the selected node. Nodes in a cycle or with incomplete analysis are
+labeled, and their evidence names the cycle or the analyzer’s reason.
 Locations without line information show the available file or byte range.
+
+Beside the map, a portable theme shows the scene open in **Studio**, and the
+RouteCard sample while it is selected in **Components**. For a
+project token, Graph shows its indexed value. Studio does not run project code,
+so open the page in Orbit to see it rendered.
 
 For local clients, the URL fragment is a per-launch token. Use it as a
 Bearer credential for `GET /api` (current state) and `POST /api` (JSON

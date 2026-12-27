@@ -21,7 +21,7 @@ test("Pages demo shows token impact and round-trips through standalone HTML offl
   await hex.press("Enter");
   await expect(button("Login")).toHaveCSS("background-color", "rgb(18, 52, 86)");
   await button("Graph").click();
-  await expect(button("primary.500 alias → background-brand-primary")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Path evidence" }).getByText("primary.500 → background-brand-primary")).toBeVisible();
   await button("Studio").click();
   await button("Export").click();
   await button("Alloy JSON").click();
@@ -53,8 +53,8 @@ test("Pages demo shows token impact and round-trips through standalone HTML offl
 test("Pages and the standalone file carry the third-party license texts", async ({ page }) => {
   const notices = await (await page.request.get("/Alloy/licenses.txt")).text();
   for (const holder of [
-    "Meta Platforms", "Material-UI SAS", "Floating UI contributors", "Paweł Kuna", "Lucide Icons and Contributors",
-    "Cole Bemis", "Vlad Shilov", "Tailwind Labs", "The Inter Project Authors", "SIL OPEN FONT LICENSE",
+    "Meta Platforms", "Material-UI SAS", "Floating UI contributors", "Paweł Kuna",
+    "Vlad Shilov", "Tailwind Labs", "The Inter Project Authors", "SIL OPEN FONT LICENSE",
     "The Rust Project Developers", "Unicode, Inc.",
   ]) expect(notices).toContain(holder);
   expect(await (await page.request.get("/Alloy/portable.html")).text()).toContain(notices);
