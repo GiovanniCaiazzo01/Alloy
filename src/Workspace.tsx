@@ -106,9 +106,10 @@ function tokens(t: Theme): Record<string,string> {
   ]);
 }
 
-export function ProjectView({ back, source, workspace, start, change, page, t, origin, selected, current, pick, tr }: {
+export function ProjectView({ back, source, components, workspace, start, change, page, t, origin, selected, current, pick, tr }: {
   back?: () => void;
   source?: ReactNode;
+  components?: ReactNode;
   workspace?: StudioEvent; start: string; change: (node: string) => void;
   page: string; t: Theme; origin: Theme; selected: string; current: Branch;
   pick: (key:string) => void; tr: Translate;
@@ -127,18 +128,7 @@ export function ProjectView({ back, source, workspace, start, change, page, t, o
             </div>)}
         </>;
       case "Components":
-        return <>
-          <h2>{tr("Components","Componenti")}</h2>
-          {source}
-          <h3>{tr("Primary button","Pulsante principale")}</h3>
-          <button className="solid" style={{ background: color(t,brand) ?? undefined, color: color(t,"text-brand-primary") ?? undefined }}
-            onClick={() => pick(brand)}>{tr("Edit background","Modifica sfondo")}</button>
-          {["title-large","body","caption"].filter(k => t.typography[k]).map(k =>
-            <button key={k} className="reportRow" onClick={() => pick("type:"+k)}>
-              <span style={{ ...t.typography[k], fontFamily: `"${t.fontFamily}", Inter, sans-serif` }}>{k}</span>
-              <code>{t.typography[k].size}</code>
-            </button>)}
-        </>;
+        return components;
       case "Graph": {
         const links = t.semantics.map(s => ({
           from:s.value, to:s.name, type:"alias", evidence:tr("Theme","Tema"),

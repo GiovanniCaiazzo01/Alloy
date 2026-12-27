@@ -1,4 +1,6 @@
 import { useId, type ReactNode } from "react";
+import { Toggle } from "@base-ui/react/toggle";
+import { ToggleGroup } from "@base-ui/react/toggle-group";
 import styles from "./Studio.module.css";
 
 type SurfaceProps = { title: string; children: ReactNode };
@@ -45,6 +47,23 @@ export function ToolPicker({
         </label>
       ))}
     </fieldset>
+  );
+}
+
+/** One choice out of a few. Arrow keys move between them. */
+export function Segments({ title, options, value, onChange }: {
+  title: string;
+  options: { value: string; label: string }[];
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <ToggleGroup aria-label={title} className={styles.segments} value={[value]}
+      // Pressing the current choice would clear it.
+      onValueChange={([next]) => next !== undefined && onChange(next)}>
+      {options.map(option =>
+        <Toggle key={option.value} value={option.value}>{option.label}</Toggle>)}
+    </ToggleGroup>
   );
 }
 

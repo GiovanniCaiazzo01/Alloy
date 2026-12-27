@@ -44,13 +44,23 @@ a {
   text-decoration: none;
   font-weight: 500;
   min-height: 34px;
+  transition: scale var(--motion) ease;
 }
 button:disabled {
   color: var(--muted);
   cursor: not-allowed;
 }
-button:not(:disabled):active {
-  box-shadow: inset 0 0 0 2px var(--focus);
+/* A press never delays the action. Releasing early reverses it from where it is. */
+button:not(:disabled, [data-handle]):active,
+a:active {
+  scale: 0.97;
+}
+@media (prefers-reduced-motion: reduce) {
+  button:not(:disabled, [data-handle]):active,
+  a:active {
+    scale: none;
+    box-shadow: inset 0 0 0 2px currentColor;
+  }
 }
 @media (hover: hover) and (pointer: fine) {
 button:not(:disabled):hover,
@@ -61,11 +71,12 @@ summary:hover {
 }
 button[aria-pressed="true"],
 button[aria-pressed="true"]:hover {
-  color: var(--blue);
+  color: var(--ink);
   background: var(--selected);
+  box-shadow: inset 0 0 0 1px var(--mark);
 }
 :focus-visible {
-  outline: 2px solid var(--focus);
+  outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
 button svg,
@@ -90,8 +101,10 @@ kbd,
   color: var(--muted);
 }
 code,
-kbd {
-  font-family: ui-monospace, monospace;
+kbd,
+.numeric {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
 }
 p {
   color: var(--muted);
@@ -137,6 +150,9 @@ h1 {
   margin: 0;
   border-right: 1px solid var(--line);
 }
+h1 svg {
+  color: var(--mark);
+}
 .document {
   font-weight: 600;
   min-width: 0;
@@ -166,7 +182,16 @@ h1 {
 }
 }
 .solid:disabled {
-  opacity: 0.45;
+  color: var(--on-solid);
+  opacity: 0.5;
+}
+/* Muted text is white here, so color alone would not show the state. */
+[data-studio-theme="contrast"] button:disabled:not(.sample *) {
+  opacity: 0.6;
+}
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
 }
 .mobile,
 .back {
@@ -249,6 +274,10 @@ kbd {
   overflow-wrap: anywhere;
   text-align: left;
 }
+:is(.group, .item, .steps button)[aria-pressed="true"] {
+  box-shadow: inset 3px 0 var(--mark);
+  font-weight: 650;
+}
 .group {
   padding: 0 10px;
 }
@@ -304,7 +333,7 @@ details {
   height: 21px;
   border-radius: 5px;
   flex-shrink: 0;
-  box-shadow: inset 0 0 0 1px #0001;
+  box-shadow: inset 0 0 0 1px var(--boundary);
 }
 .steps code {
   font-size: 12px;
@@ -413,6 +442,15 @@ details {
     0 0 0 1px #2525361a;
   overflow: hidden;
   overflow-wrap: anywhere;
+}
+/* The product keeps its own colors in every Alloy appearance. */
+.sample button:disabled {
+  color: inherit;
+}
+@media (hover: hover) and (pointer: fine) {
+  .sample button:not(:disabled):hover {
+    background-color: color-mix(in srgb, currentColor 8%, transparent);
+  }
 }
 .landscape {
   display: block;
@@ -549,7 +587,7 @@ h2 {
   overflow: hidden;
 }
 .hex input {
-  font-family: monospace;
+  font-family: var(--mono);
 }
 .hex button,
 footer button {
@@ -615,7 +653,7 @@ dialog > .stack {
 }
 dialog textarea,
 pre {
-  font: 13px monospace;
+  font: 13px var(--mono);
   height: 190px;
   overflow: auto;
 }
@@ -640,9 +678,13 @@ pre {
 }
 .toast,
 [role="alert"] {
-  background: #8c201e;
-  color: white;
+  background: var(--danger);
+  color: var(--on-danger);
   overflow-wrap: anywhere;
+}
+[role="alert"] {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
 }
 .toast {
   position: fixed;
@@ -854,7 +896,7 @@ button, a {
 }
 .destinations [aria-current] {
   background: var(--selected);
-  color: var(--blue);
+  box-shadow: inset 0 -3px var(--mark);
 }
 .language {
   margin-left: auto;
@@ -876,8 +918,8 @@ button, a {
   margin-bottom: 14px;
 }
 .report > button:first-child {
-  background: var(--soft);
-  color: var(--blue);
+  background: var(--selected);
+  box-shadow: inset 0 0 0 1px var(--mark);
 }
 .report h2 {
   font-size: 24px;
@@ -920,8 +962,8 @@ button, a {
   }
   .navigation .compact {
     display: block;
-    color: var(--blue);
     background: var(--selected);
+    box-shadow: inset 0 -3px var(--mark);
   }
   .navigation .branch {
     max-width: 20vw;
@@ -971,7 +1013,7 @@ button, a {
 }
 .palette-grid input {
   min-width: 0;
-  font-family: monospace;
+  font-family: var(--mono);
 }
 
 @media (min-width: 550px) {
@@ -1046,10 +1088,10 @@ dialog input[type="range"] {
 }
 .results [aria-selected="true"] {
   background: var(--selected);
-  color: var(--blue);
+  box-shadow: inset 3px 0 var(--mark);
 }
 .sourceSelection {
-  border-left: 3px solid var(--blue);
+  border-left: 3px solid var(--mark);
   padding: 12px;
   background: var(--soft);
   align-items: flex-start;

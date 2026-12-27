@@ -1,0 +1,33 @@
+import { test, expect } from "@playwright/test";
+
+test("find RouteCard and follow its color from the inspector to Studio and back", async ({ page }) => {
+  await page.route("https://**", route => route.abort());
+  await page.setViewportSize({ width: 700, height: 800 });
+  await page.goto("./");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const view = page.getByLabel("View", { exact: true });
+  await view.selectOption("Components");
+  await button("Primary button").click();
+  await page.reload();
+  await expect(button("Edit background")).toBeVisible();
+  await page.getByRole("searchbox", { name: "Search components" }).fill("route");
+  await button("RouteCard").press("Enter");
+  const cards = page.getByRole("article");
+  await expect(cards).toHaveCount(4);
+  const action = cards.first().getByText("Plan this route");
+  await expect(action).toHaveCSS("background-color", "rgb(255, 196, 4)");
+  const details = page.getByRole("complementary", { name: "Component details" });
+  await expect(details).toContainText("Uses primary.500");
+  await button("Selection · primary.500").click();
+  const hex = page.getByLabel("HEX", { exact: true });
+  await hex.fill("#123456");
+  await hex.press("Enter");
+  await view.selectOption("Components");
+  await expect(action).toHaveCSS("background-color", "rgb(18, 52, 86)");
+  await expect(details).toContainText("#123456");
+  await page.getByLabel("Language").selectOption("it");
+  await expect(cards.first()).toContainText("12,4 km");
+  await page.getByRole("button", { name: /^Modifica border-neutral-active/ }).click();
+  await expect(page.locator(".selected h2")).toHaveText("border-neutral-active");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
