@@ -291,7 +291,7 @@ for (const language of ["en","it"]) test.describe("phone in "+language, () => {
     await expect(frame).toBeInViewport();
     expect(await canvas.evaluate(el => el.scrollLeft)).toBe(place);
     await button("Save layout","Salva disposizione").tap();
-    await expect(page.getByText(t("Layout saved","Disposizione salvata"))).toBeVisible();
+    await expect(page.getByText(t("Layout saved","Disposizione salvata"))).toBeInViewport({ratio:1});
     await page.reload();
     await expect(frame).toContainText("RouteCard");
     await expect(frame).toBeInViewport();

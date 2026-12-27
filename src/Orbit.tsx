@@ -227,7 +227,6 @@ export default function Orbit({ theme, origin, prefix, token, workspace, back, l
           report(txt("Layout saved"));
         } catch { report(txt("Storage unavailable. Layout not saved.")); }
       }}>{txt("Save layout")}</button>
-      {!playing && <span role="status">{message}</span>}
     </div>
     <div className="orbitTools" inert={playing}>
       <select aria-label={txt("Frame list")} value={selected} onChange={e => reveal(Number(e.target.value))}>
@@ -339,5 +338,6 @@ export default function Orbit({ theme, origin, prefix, token, workspace, back, l
         })}
       </div>
     </div>
+    {!playing && <div className="orbitTools orbitMessage"><span role="status">{message}</span></div>}
   </section>;
 }

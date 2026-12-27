@@ -16,6 +16,9 @@
   border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
+/* Results keep their own row, so that a scrolled toolbar never hides them. */
+.orbitMessage { border: 0; border-top: 1px solid var(--line); }
+.orbitMessage:has(:empty) { padding: 0; border: 0; }
 /* In a narrow pane each group stays on one line and scrolls, so that the frames keep the room. */
 .orbit { container-type: inline-size; }
 @container (max-width: 760px) {
