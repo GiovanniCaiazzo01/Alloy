@@ -26,7 +26,7 @@ export function ProjectRole({ registry, value, shared, share, open, tr }: {
   const bound = binding(registry, role);
   return <section className="projectRole stack">
     <label className="field">{tr("Project role", "Ruolo del progetto")}
-      <select value={role} onChange={e => choose(e.target.value)}>
+      <select aria-label={tr("Project role", "Ruolo del progetto")} value={role} onChange={e => choose(e.target.value)}>
         {roles.map(name => <option key={name}>{name}</option>)}
       </select>
     </label>

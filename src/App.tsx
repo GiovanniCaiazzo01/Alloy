@@ -70,6 +70,8 @@ const Orbit = lazy(() => import("./Orbit"));
 const Scene = lazy(() => import("./Scene"));
 // A phone shows one pane at a time and starts from the product.
 const phone = matchMedia("(max-width: 760px)");
+// Room for one panel beside the product. A wider window shows both.
+const middle = matchMedia("(min-width: 761px) and (max-width: 1099px)");
 function usePhone() {
   return useSyncExternalStore(changed => {
     phone.addEventListener("change", changed);
@@ -221,7 +223,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage, a
   const [matrix, grid] = usePreference(prefix+"matrix", false, () => true);
   const [before, compare] = useState(false);
   const [narrow, width] = usePreference(prefix+"narrow", false, () => true);
-  const [panel, view] = usePreference(prefix+"panel", phone.matches ? "canvas" : "inspector", p => panels.includes(p));
+  const [panel, view] = usePreference(prefix+"panel", middle.matches ? "inspector" : "canvas", p => panels.includes(p));
   const [stage, setStage] = usePreference(prefix+"stage", stages[0], s => stages.includes(s));
   const [split, divide] = usePreference(prefix+"split", false, () => true);
   const [splitAt, moveSplit] = usePreference(prefix+"ratio", 50, n => n >= 30 && n <= 70);

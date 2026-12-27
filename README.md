@@ -326,7 +326,8 @@ can prevent a visible change.
 Moving a frame offscreen pauses its scripts and timers. Bring it back to
 continue from the same state. Dedicated workers keep running while paused.
 Orbit allows six concurrent local sessions, including paused ones. Stop a
-frame, change its settings or leave Orbit to close it. Following a token to **Graph**
+frame, change its settings, or switch to **Scene** or another view to close it.
+On a phone, opening the inspector pauses the frames instead. Following a token to **Graph** also
 pauses the frames until you return. Idle sessions expire
 after five minutes. URLs and sessions are never saved with the layout.
 
