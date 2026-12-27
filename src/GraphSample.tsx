@@ -20,8 +20,6 @@ export function SceneSample({ t, component, scene, narrow, node, pick, tr }: {
     <Suspense fallback={<p>{txt("Loading scene…")}</p>}>
       <Scene t={t} scene={scene} narrow={narrow} inspect pick={pick} />
     </Suspense>
-    <p>{tr("The component and scene open in Studio. Select a part of the scene to edit it.",
-      "Il componente e la scena aperti in Studio. Seleziona una parte della scena per modificarla.")}</p>
   </>;
 }
 
@@ -56,7 +54,6 @@ export function TokenSample({ registry = [], node, openOrbit, tr }: {
       </div>;
     })}
     {!items.length && <p>{tr("No value is indexed for this node.","Nessun valore indicizzato per questo nodo.")}</p>}
-    <p>{tr("Open a local page in Orbit to see it rendered.","Apri una pagina locale in Orbit per vederlo applicato.")}</p>
     <button className="solid" onClick={openOrbit}>{tr("Open Orbit","Apri Orbit")}</button>
   </>;
 }

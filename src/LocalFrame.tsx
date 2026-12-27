@@ -137,13 +137,11 @@ export default function LocalFrame({ token, workspace, shared, back, demo, visib
       void update({action:"open", authorized:true, url, width, theme:dark ? "dark" : "light"});
     }}>
       <h2>{tr("Open your app", "Apri la tua app")}</h2>
-      <p>{tr("Start its development server, then enter the address it prints.",
-        "Avvia il suo server di sviluppo, poi inserisci l’indirizzo che mostra.")}</p>
       <label>{tr("Local page or story URL", "URL della pagina o storia locale")}
         <input required type="url" placeholder="http://localhost:5173/" value={url} onChange={event => setUrl(event.target.value)} />
       </label>
-      <p>{tr("Run a trusted local page in isolated Chromium. Clicks and keyboard checks can change server data. Moving the frame out of view pauses the page. Leaving Orbit closes the session, unless you follow a token to the graph.",
-        "Apri una pagina locale attendibile in un Chromium isolato. Clic e controlli da tastiera possono modificare i dati del server. La pagina va in pausa quando il riquadro esce dalla vista. Uscire da Orbit chiude la sessione, a meno che tu non segua un token nel grafo.")}</p>
+      <p>{tr("Only open pages you trust. Clicks can change data on your server.",
+        "Apri solo pagine attendibili. I clic possono modificare i dati del server.")}</p>
       <button className="solid" disabled={busy}>{tr("Authorize preview", "Autorizza anteprima")}</button>
       <button type="button" disabled={busy} onClick={demo}>{tr("Use a demo scene", "Usa una scena demo")}</button>
     </form> : <>

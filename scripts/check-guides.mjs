@@ -17,7 +17,7 @@ for (const file of pages) {
   assert.match(read(article(name)), /^---\ntitle: .+\n/)
   assert(config.includes(`'${name === 'index' ? '/' : name}'`), file)
 }
-for (const file of ['README.md', 'site/README.md', ...pages.map(page => join(docs, page))]) {
+for (const file of ['README.md', 'docs/studio.md', 'docs/cli.md', 'docs/visual-testing.md', 'site/README.md', ...pages.map(page => join(docs, page))]) {
   const prose = read(file).replace(/```[\s\S]*?```/g, '')
   for (const [, href] of prose.matchAll(/\]\(([^)]+)\)/g)) {
     if (href.startsWith('https://')) {

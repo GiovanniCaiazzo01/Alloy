@@ -34,7 +34,6 @@ export default function AuditImpact({items}:{items:AuditItem[]}) {
     </select></label>
     <p>{level === "A" ? "Level A" : "Levels A to "+level} and findings without a WCAG level.
       {hidden > 0 && ` ${hidden} above this level hidden.`}</p>
-    <p>Compared with the first scan of this frame. Token links reflect observed color changes. Component labels come from page metadata.</p>
     {["Verified fixes","Suggested changes","Manual review"].map(status => {
       const groups = new Map<string,AuditItem[]>();
       for (const item of shown) {

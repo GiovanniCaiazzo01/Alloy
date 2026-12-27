@@ -176,7 +176,7 @@ export function LocalInspector({ token, workspace }: { token: string; workspace?
               <option value="light">Light</option><option value="dark">Dark</option>
             </select>
           </label>
-          <p>Only inspect servers you trust. This runs project code once in a fresh Chromium session and captures the first matching element. For Storybook, use the iframe.html story URL.</p>
+          <p>This runs code from the page, so only use servers you trust. For Storybook, use the iframe.html story URL.</p>
           <button disabled={busy || !url.trim() || !selector.trim()} onClick={inspect}>
             {busy ? "Inspecting…" : "Authorize and inspect"}
           </button>

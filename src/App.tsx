@@ -933,10 +933,6 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage, a
                   <IconArrowUpRight />
                 </button>
               )}
-              <p>
-                {tr("Remap this role here, or edit the source to change all linked roles.",
-                  "Modifica questo ruolo o cambia l’origine per aggiornare tutti i ruoli collegati.")}
-              </p>
             </section>
           )}
           {type && (
@@ -970,8 +966,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage, a
               <details>
                 <summary><IconChevronRight />{tr("Responsive sizes", "Dimensioni responsive")}</summary>
                 <div className="stack">
-                  <p>{tr("Minimum widths. Leave blank to inherit. Preview at 360 or 1280 px.",
-                    "Larghezze minime. Lascia vuoto per ereditare. Anteprima a 360 o 1280 px.")}</p>
+                  <p>{tr("Leave blank to inherit.", "Lascia vuoto per ereditare.")}</p>
                   {Object.entries(t.breakpoints).map(([at, width]) => (
                     <div key={at}>
                       <small>{width}</small>
@@ -1001,10 +996,6 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage, a
               >
                 {font ? "0123456789" : "Aa Bb Cc"}
               </div>
-              <p>
-                {tr("Scenes use title-large, caption, body and display-small. Other styles appear here.",
-                  "Le scene usano title-large, caption, body e display-small. Gli altri stili appaiono qui.")}
-              </p>
             </section>
           )}
           {bp && (
@@ -1020,8 +1011,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage, a
                 }
               />
               <p>
-                {tr("Exported as", "Esportato come")} --breakpoint-{bp}.
-                {tr(" Scene width is controlled independently.", " La larghezza della scena è indipendente.")}
+                {tr("Exported as", "Esportato come")} --breakpoint-{bp}
               </p>
             </section>
           )}
