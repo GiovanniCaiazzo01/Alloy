@@ -275,6 +275,7 @@ test('Studio preserves edits and previous evidence when a local server stops', {
   page.setDefaultTimeout(5000)
   await page.goto(url.href)
   const button = name => page.getByRole('button',{name,exact:true})
+  await button('Scene').click()
   await button('Login').click()
   await button('Edit primary.500').click()
   const hex = page.getByLabel('HEX',{exact:true})
@@ -503,7 +504,6 @@ test('a hidden local frame pauses, resumes and recovers when its server restarts
   page.setDefaultTimeout(8000)
   await page.setViewportSize({width:500,height:900})
   await page.goto(url.href)
-  await page.getByLabel('View',{exact:true}).selectOption('Orbit')
   await page.getByLabel('Frame scene').selectOption('Local page')
   const frame = page.locator('.orbitFrame').first()
   const status = text => frame.getByText(text).waitFor()
@@ -762,8 +762,8 @@ test('a selected element survives a trip to the graph and reports when it change
 
   // Only the trip to the graph keeps the session. Other views still close it.
   await evidence.getByText('Show in graph').first().click()
-  await button('Overview').click()
-  await button('Orbit').click()
+  await page.locator('.destinations').getByText('Overview').click()
+  await button('Studio').click()
   await frame.getByText('Suspended').waitFor({state:'hidden'})
   assert.equal(await frame.locator('img').count(),0)
 })
@@ -1765,8 +1765,8 @@ test('Rust serves a two-package workspace without Node on PATH', {timeout:30000}
   const button = name => page.getByRole('button',{name,exact:true})
   const toolbar = page.getByRole('region',{name:'Local workspace'})
   await toolbar.getByText(/nodes indexed/).waitFor()
-  for (const view of ['Overview','Studio','Components','Graph','Preview','Audit','Changes','Orbit']) {
-    await button(view).click()
+  for (const view of ['Overview','Studio','Components','Graph','Preview','Audit','Changes']) {
+    await page.locator('.destinations').getByText(view).click()
     for (const text of [basename(root),'feature/brand',revision.slice(0,7)])
       assert.ok(await toolbar.getByText(text).first().isVisible(),view+' hides '+text)
   }

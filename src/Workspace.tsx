@@ -5,6 +5,7 @@ import type { StudioEvent } from "./studioProtocol";
 import { useState, type ReactNode } from "react";
 import { IconContrast2, IconFocus2, IconFolder, IconGitBranch, IconPlus } from "@tabler/icons-react";
 import { Modal } from "./Controls";
+import { RouteCard } from "./RouteCard";
 import { brand, color, steps, type Theme } from "./model";
 import { demo, views, type Branch } from "./preferences";
 import { tokens, type Draft } from "./draft";
@@ -28,7 +29,7 @@ export function Navigation({ palette, current, branches, switchTo, page, navigat
 }) {
   const [dialog, open] = useState("");
   const [name, rename] = useState("");
-  const labels = ["Panoramica", "Studio", "Componenti", "Grafo", "Anteprima", "Verifica", "Modifiche", "Orbit"];
+  const labels = ["Panoramica", "Studio", "Componenti", "Grafo", "Anteprima", "Verifica", "Modifiche"];
   const project = tr("Open project", "Apri progetto");
   const branch = tr("Branch", "Ramo");
   const create = tr("Create design system", "Crea sistema di design");
@@ -108,7 +109,23 @@ export function Navigation({ palette, current, branches, switchTo, page, navigat
   );
 }
 
-export function ProjectView({ back, source, components, workspace, start, change, page, t, origin, selected, current, pick, sample, tr }: {
+/** The views that also fit in the second pane of Studio. */
+export function Contents({ page, t, origin, current, tr }: {
+  page: string; t: Theme; origin: Theme; current: Branch; tr: Translate;
+}) {
+  return page === "Audit" ? <>
+    <h2>{tr("Audit","Verifica")}</h2>
+    <h3>{tr("Button contrast","Contrasto pulsante")}</h3>
+    <Contrast text={color(t,"text-brand-primary")} layers={[color(t,brand)]} />
+  </> : <>
+    <h2>{tr("Changes","Modifiche")}</h2>
+    <Changes key={current.id} branch={current.id} tr={tr} start={tokens(origin)} now={tokens(t)}/>
+  </>;
+}
+
+export function ProjectView({ back, source, components, workspace, start, change, page, t, origin, selected, current, pick, edit, sample, tr }: {
+  /** Edit the sample on aligned Orbit frames. */
+  edit?: () => void;
   sample?: (node: string) => ReactNode;
   back?: () => void;
   source?: ReactNode;
@@ -124,6 +141,11 @@ export function ProjectView({ back, source, components, workspace, start, change
           <h2>{tr("Overview","Panoramica")}</h2>
           <p>{current.project} / {current.branch}</p>
           <h3>{t.name}</h3>
+          <div className="samples">
+            <RouteCard t={t} variant="Standard" dark={false} tr={tr} />
+            <RouteCard t={t} variant="Standard" dark tr={tr} />
+          </div>
+          {edit && <button className="solid" onClick={edit}>{tr("Edit RouteCard in Orbit", "Modifica RouteCard in Orbit")}</button>}
           {[steps(t),t.semantics,Object.keys(t.typography),Object.keys(t.breakpoints)].map((items,i) =>
             <div className="reportRow" key={i}>
               {tr(["Colors","Roles","Typography","Breakpoints"][i],["Colori","Ruoli","Tipografia","Punti di interruzione"][i])}
@@ -150,17 +172,8 @@ export function ProjectView({ back, source, components, workspace, start, change
             <p>{tr("No indexed nodes yet.","Nessun nodo indicizzato.")}</p>}
         </>;
       }
-      case "Audit":
-        return <>
-          <h2>{tr("Audit","Verifica")}</h2>
-          <h3>{tr("Button contrast","Contrasto pulsante")}</h3>
-          <Contrast text={color(t,"text-brand-primary")} layers={[color(t,brand)]} />
-        </>;
-      case "Changes":
-        return <>
-          <h2>{tr("Changes","Modifiche")}</h2>
-          <Changes key={current.id} branch={current.id} tr={tr} start={tokens(origin)} now={tokens(t)}/>
-        </>;
+      default:
+        return <Contents page={page} current={current} t={t} origin={origin} tr={tr} />;
     }
   }
   return <main className="report">
@@ -171,19 +184,22 @@ export function ProjectView({ back, source, components, workspace, start, change
 }
 
 /** What is being changed, before and after. It stays in the header of every view. */
-export function DraftBadge({ draft, more, open, tr }: {
+export function DraftBadge({ draft, more = 0, note, open, tr }: {
   draft: Draft;
-  more: number;
+  more?: number;
+  /** Where a draft that is not part of the theme shows up. */
+  note?: string;
   open: () => void;
   tr: Translate;
 }) {
   const { token, before, after } = draft;
   const name = token.replace(/^(type|bp):/, "");
   const others = more > 0 ? tr(`${more} more`, `altre ${more}`) : "";
-  return <button className="draft" onClick={open} title={tr("Review changes", "Esamina modifiche")}
-    aria-label={[tr("Draft", "Bozza") + " " + name, before + " → " + after, others].filter(Boolean).join(" · ")}>
+  return <button className="draft" onClick={open} title={note ?? tr("Review changes", "Esamina modifiche")}
+    aria-label={[tr("Draft", "Bozza") + " " + name, before + " → " + after, note, others].filter(Boolean).join(" · ")}>
     <code>{name}</code>
     <DraftValue value={before} /> → <DraftValue value={after} />
+    {note && <small>{note}</small>}
     {more > 0 && <small>+{more}</small>}
   </button>;
 }
@@ -197,29 +213,30 @@ function DraftValue({ value }: { value: string }) {
 }
 
 export function Divider({ side, label, value, change }: {
-  side: "left" | "right";
+  side: "left" | "right" | "split";
   label: string;
   value: number;
   change: (width: number) => void;
 }) {
-  const left = side === "left";
-  const [min, max] = left ? [220, 330] : [270, 380];
+  const right = side === "right", split = side === "split";
+  const [min, max] = { left: [220, 330], right: [270, 380], split: [30, 70] }[side];
   const clamp = (n: number) => change(Math.round(Math.min(max, Math.max(min, n))));
   return (
     <div role="separator" aria-orientation="vertical" aria-label={label}
       aria-valuenow={value} aria-valuemin={min} aria-valuemax={max}
-      aria-valuetext={value + " px"} tabIndex={0} className={"resize " + side}
+      aria-valuetext={value + (split ? " %" : " px")} tabIndex={0} className={"resize " + side}
       onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)}
       onPointerMove={e => {
         if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
         const bounds = e.currentTarget.parentElement!.getBoundingClientRect();
-        clamp(left ? e.clientX - bounds.left : bounds.right - e.clientX);
+        clamp(right ? bounds.right - e.clientX
+          : (e.clientX - bounds.left) / (split ? bounds.width / 100 : 1));
       }}
       onKeyDown={e => {
         if (e.key === "Home") change(min);
         else if (e.key === "End") change(max);
         else if (e.key === "ArrowRight" || e.key === "ArrowLeft")
-          clamp(value + ((e.key === "ArrowRight") === left ? 10 : -10));
+          clamp(value + ((e.key === "ArrowRight") !== right ? 1 : -1) * (split ? 5 : 10));
         else return;
         e.preventDefault();
       }}

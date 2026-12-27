@@ -1,6 +1,7 @@
-import { useText } from "./language";
+import { useText, useTranslate } from "./language";
 import { useId, useState, type CSSProperties } from "react";
 import { IconArrowRight, IconOrbit, IconSearch, IconCheck } from "@tabler/icons-react";
+import { RouteCard } from "./RouteCard";
 import { brand, color, previewSize, type Theme } from "./model";
 
 function Landscape({ ink }: { ink: string }) {
@@ -67,6 +68,7 @@ export default function Scene({
   narrow = false,
   completed = false,
   orbit = false,
+  dark = false,
   inspect,
   pick,
 }: {
@@ -76,10 +78,13 @@ export default function Scene({
   narrow?: boolean;
   completed?: boolean;
   orbit?: boolean;
+  /** Background of the RouteCard sample. Other scenes take it from their theme. */
+  dark?: boolean;
   inspect: boolean;
   pick: (key: string) => void;
 }) {
   const txt = useText();
+  const tr = useTranslate();
   const [done, set] = useState(completed);
   const [query, search] = useState("");
   const get = (k: string, f: string) => color(t, k) || f;
@@ -119,6 +124,14 @@ export default function Scene({
       : scene === "Marketing"
         ? "Get started"
         : "Run command";
+  if (scene === "RouteCard") return (
+    <article className={"sample routes " + (inspect ? "inspect" : "")} data-dark={dark || undefined}
+      style={{ fontFamily: `"${t.fontFamily}",Inter,sans-serif` }}>
+      <h2>{tr("Routes", "Percorsi")}</h2>
+      <RouteCard t={t} variant={done ? "Saved" : "Standard"} dark={dark} act={() => act(brand)} tr={tr} />
+      <RouteCard t={t} variant="Closed" dark={dark} tr={tr} />
+    </article>
+  );
   return (
     <article
       className={"sample " + (inspect ? "inspect" : "")}

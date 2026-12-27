@@ -110,6 +110,7 @@ function Results({ tokens, registry, activity, navigate, pick, choose, tr, close
     ...views.map((view,i) => ({
       id: view, name: tr(view,labels[i]), description: tr("Go to","Vai a"), run: () => navigate(view),
     })),
+    { id: "Orbit", name: "Orbit", description: tr("Go to","Vai a"), run: () => navigate("Orbit") },
     ...(registry ?? []).map(item => ({
       id: identify(item), name: item.name, description: [item.kind === "token" ? "Token" : component, address(item), details(item,tr)].filter(Boolean).join(" · "),
       run: () => choose(item),

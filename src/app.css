@@ -368,8 +368,72 @@ details {
   inset-block: 0;
   background: var(--focus);
 }
-.collapsed .resize.left, .focused .resize, [data-page="Preview"] .resize {
+.collapsed .resize.left, .focused .space > .resize, [data-page="Preview"] .space > .resize {
   display: none;
+}
+.resize.split { left: calc(var(--split) - 5px); }
+.panes {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.panes > :not(.resize) {
+  flex: 1;
+  min-width: 0;
+}
+.panes[data-split] > :not(.resize, .second) {
+  flex: 0 0 var(--split);
+}
+.second {
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+}
+.second > .report {
+  padding: 16px;
+}
+.second .return {
+  display: none;
+}
+.original {
+  padding: 16px;
+}
+.routes {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  padding: 18px;
+  background: #f7f6f2;
+  color: #1c2622;
+}
+.routes h2 {
+  margin: 0;
+}
+.routes[data-dark] {
+  background: #101815;
+  color: #eef4f0;
+}
+.samples {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 16px;
+  margin-block: 20px;
+}
+.projectRole {
+  gap: 6px;
+  margin-top: 14px;
+}
+.projectRole p {
+  overflow-wrap: anywhere;
+}
+.projectRole input[type="color"] {
+  flex: 0 0 44px;
+  padding: 3px;
+}
+.projectRole button {
+  border: 1px solid var(--line);
+  font-size: 13px;
 }
 .workspace {
   min-width: 0;
@@ -699,15 +763,27 @@ pre {
   height: auto;
   padding-block: 4px;
 }
-.draft {
-  background: var(--selected);
-  box-shadow: inset 0 0 0 1px var(--mark);
+.drafts {
+  display: flex;
+  justify-content: flex-end;
   gap: 6px;
   margin-left: auto;
   min-width: 0;
 }
-.draft + .end {
+.drafts + .end {
   margin-left: 0;
+}
+/* Several drafts leave room only for names and colors. The label keeps the rest. */
+@media (min-width: 761px) {
+  .drafts:has(.draft + .draft) :is(.draftColor, small) {
+    display: none;
+  }
+}
+.draft {
+  background: var(--selected);
+  box-shadow: inset 0 0 0 1px var(--mark);
+  gap: 6px;
+  min-width: 0;
 }
 .draft > code {
   overflow: hidden;
@@ -729,7 +805,7 @@ pre {
 }
 @media (max-width: 1099px) {
   .desktop,
-  .resize {
+  .space > .resize {
     display: none;
   }
   .mobile {
@@ -830,14 +906,35 @@ pre {
     height: auto;
     flex-wrap: wrap;
   }
-  header .draft {
+  header .drafts {
     order: 1;
     flex: 1 0 100%;
+    flex-direction: column;
     margin: 0 0 5px;
+  }
+  header .draft {
     padding-block: 4px;
   }
-  header .draft + .end {
+  header .drafts + .end {
     margin-left: auto;
+  }
+  .panes[data-split] > :not(.second) {
+    flex: 1;
+  }
+  .second,
+  .panes > .resize,
+  [data-panel="second"] .library,
+  [data-panel="second"] .inspector,
+  [data-panel="second"] .panes > :not(.second) {
+    display: none;
+  }
+  [data-panel="second"] .workspace,
+  [data-panel="second"] .second,
+  .second .return {
+    display: flex;
+  }
+  .second > .toolbar {
+    flex-wrap: wrap;
   }
   .steps button,
   .item,
@@ -883,10 +980,10 @@ pre {
   opacity: 0.76;
 }
 @media (min-width: 761px) and (max-width: 1099px) {
-  [data-panel="canvas"] .space {
+  :is([data-panel="canvas"], [data-panel="second"]) .space {
     grid-template-columns: 100%;
   }
-  [data-panel="canvas"] .library {
+  :is([data-panel="canvas"], [data-panel="second"]) .library {
     display: none;
   }
 }
@@ -1001,8 +1098,8 @@ button, a {
 .reportRow code {
   text-align: right;
 }
-.focused header:not(:has(.draft)),
-.focused header > :not(.draft),
+.focused header:not(:has(.drafts)),
+.focused header > :not(.drafts),
 .studio[data-page="Preview"] .mobile,
 .studio[data-page="Preview"] .space aside,
 .studio[data-page="Preview"] .desktop {

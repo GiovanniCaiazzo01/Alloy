@@ -267,6 +267,7 @@ test("the demo sample shows the scene, theme and token open in Studio", async ({
   await page.route("https://**", route => route.abort());
   await page.goto("./");
   const button = (name: string) => page.getByRole("button",{name,exact:true});
+  await button("Scene").click();
   await page.getByLabel("Preview scene").selectOption("Dashboard");
   const hex = page.getByLabel("HEX",{exact:true});
   await hex.fill("#123456");

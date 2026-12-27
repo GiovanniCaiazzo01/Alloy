@@ -39,8 +39,9 @@ export function divergence(frame: Element, step: Step): string | undefined {
   let found: string, matches: boolean;
   switch (step.kind) {
     case "theme":
-      found = text(":scope > button");
-      matches = found.includes(step.value);
+      // The visible title is translated.
+      found = frame.getAttribute("data-frame-theme") ?? "nothing";
+      matches = found === step.value;
       break;
     case "menu":
       found = frame.querySelector(".orbitReports [aria-expanded]")?.getAttribute("aria-expanded") ?? "nothing";

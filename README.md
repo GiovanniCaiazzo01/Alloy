@@ -231,10 +231,19 @@ Chromium installed to exercise both transports offline.
 
 ### Compare frames in Orbit
 
-Open **Orbit** from the workspace navigation. Start with the light and dark
-dashboards or choose a scene, viewport and initial component state for each
-frame. **Current** uses your open document. **Add frame** copies the selected
-settings, up to 24 frames.
+**Orbit** is the main area of Studio, between the token list and the inspector.
+Choose **Scene** beside it for a single preview or the color matrix. Start with
+the light and dark dashboards or choose a scene, viewport and initial component
+state for each frame. **Edit RouteCard in Orbit** in **Overview** adds a light
+and a dark RouteCard side by side. Frames show every edit you make in the
+inspector. **Current** uses your open document, while **Light** and **Dark** add
+your edits to the default themes. RouteCard always uses your document, on a light
+or dark background. **Add frame** copies the selected settings, up to 24 frames.
+
+**Second pane** splits the area. It shows the selected frame before your edits,
+**Audit** or **Changes**. Drag the divider or use the arrow keys on it. The split,
+its tab and **Focus mode** are saved for each branch. On a phone the second pane
+replaces the frame, and **Back to preview** returns to it.
 
 - In **Design**, drag a title or focus it and press the arrow keys. Shift
   moves in larger steps. Drag the dotted background to pan, scroll with a
@@ -243,9 +252,10 @@ settings, up to 24 frames.
   layout** stores frame settings, positions, zoom and pan in this browser for
   this branch. Previews unmount offscreen. Scenario steps still reach suspended dashboards.
 - **Interact** runs scene controls. **Inspect** shows the token behind a
-  scene action or heading. **Apply draft** previews one primitive color across
-  scenes that use it, including linked roles. **Discard** restores their original
-  colors. Drafts never enter the document, layout or export.
+  scene action or heading and selects it in the inspector. **Scene color** opens
+  a trial: **Apply draft** previews one primitive color across scenes that use it,
+  including linked roles. **Discard** restores their original colors. Trials never
+  enter the document, layout or export.
 
 #### Record an Orbit scenario
 
@@ -294,8 +304,8 @@ Restart the server, then select **Reload page** to open the authorized URL
 again. **Stop** closes a session at any time, even while the page is busy.
 Other frames keep their own browser, storage and origin.
 
-To compare one change across frames, choose a color under **Project role** and
-select **Preview in local frames**. Studio lists CSS variables from the
+To compare one change across frames, choose a color under **Project role**, below
+the token value in the inspector, and select **Preview in local frames**. Studio lists CSS variables from the
 workspace index that resolve to a color, with their alias path and source
 lines. Each visible frame shows the change or explains why it has none:
 
@@ -316,7 +326,8 @@ can prevent a visible change.
 Moving a frame offscreen pauses its scripts and timers. Bring it back to
 continue from the same state. Dedicated workers keep running while paused.
 Orbit allows six concurrent local sessions, including paused ones. Stop a
-frame, change its settings or leave Orbit to close it. Following a token to **Graph**
+frame, change its settings, or switch to **Scene** or another view to close it.
+On a phone, opening the inspector pauses the frames instead. Following a token to **Graph** also
 pauses the frames until you return. Idle sessions expire
 after five minutes. URLs and sessions are never saved with the layout.
 

@@ -117,6 +117,7 @@ test("400% reflow at 1280 by 720 keeps the keyboard editor usable with reduced m
     getComputedStyle(el).transitionDuration !== "0s").map(el => el.tagName))).toEqual([]);
   await page.screenshot({path:test.info().outputPath("zoom.png")});
   await page.getByRole("button",{name:"Preview",exact:true}).press("Enter");
+  await page.getByRole("button",{name:"Scene",exact:true}).press("Enter");
   const login = page.getByRole("button",{name:"Login",exact:true});
   await login.press("Shift+Tab",{timeout:3000});
   await page.keyboard.press("Tab");

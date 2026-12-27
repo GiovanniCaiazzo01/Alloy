@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 test.beforeEach(async ({ page }) => {
   await page.route("https://**", (route) => route.abort());
   await page.goto("./");
+  await page.getByRole("button", { name: "Scene", exact: true }).click();
 });
 for (const width of [320, 390, 768, 1024, 1280, 1440])
   test("edit through scene " + width, async ({ page }) => {
