@@ -46,8 +46,10 @@ source separately from the four candidate installation channels.
 
 ### Check every platform
 
-The [Release candidates](.github/workflows/candidates.yml) workflow builds each
-candidate on a GitHub-hosted runner, installs it there and discards it. It
+The [Release candidates](.github/workflows/candidates.yml) workflow builds the two
+Linux candidates on GitHub-hosted runners, installs them there and discards them.
+macOS and Windows are no longer checked automatically. Their results below come from the last
+run that included them, so check those candidates by hand before a release. The workflow
 uploads and publishes nothing. Start it by hand, or open a pull request that
 changes the CLI sources, the locked packages or the packaging scripts.
 

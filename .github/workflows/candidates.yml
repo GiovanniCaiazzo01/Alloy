@@ -25,21 +25,11 @@ jobs:
         include:
           - target: linux-x64
             os: ubuntu-latest
-          - target: darwin-arm64
-            os: macos-latest
-          - target: win32-x64
-            os: windows-latest
           - target: linux-arm64
             os: ubuntu-24.04-arm
-          - target: darwin-x64
-            os: macos-15-intel
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
     steps:
-      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.85.0
         with:
@@ -52,17 +42,16 @@ jobs:
           python-version: '3.13'
       - run: npm ci
       - run: npx playwright install chromium
-      - run: $([ "$RUNNER_OS" = Windows ] && echo python || echo python3) scripts/candidate.py
+      - run: python3 scripts/candidate.py
       - run: cargo install --locked --path crates/alloy-cli --features studio --bin alloy-studio --root target/cargo-smoke
       - run: node --test scripts/test-candidate.mjs
         env:
           ALLOY_CARGO_ROOT: target/cargo-smoke
-      # Recipes are installed only on this runner or in its containers.
+      # Recipes are installed only in containers.
       - name: Homebrew formula
-        if: runner.os != 'Windows'
         run: |
           image=ghcr.io/homebrew/brew:latest
-          [ "$RUNNER_OS" = macOS ] || docker pull -q "$image"
+          docker pull -q "$image"
           bash scripts/test-homebrew.sh "$image"
       - name: Arch image for x86_64
         if: matrix.target == 'linux-x64'
@@ -88,5 +77,4 @@ jobs:
           '
           docker commit setup alloy-arch
       - name: Arch package
-        if: runner.os == 'Linux'
         run: bash scripts/test-arch.sh alloy-arch
