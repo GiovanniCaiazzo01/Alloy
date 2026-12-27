@@ -6,12 +6,12 @@ const preview: Preview = {
   globalTypes: {
     theme: {
       toolbar: {
-        title: "Theme",
+        title: "Appearance",
         dynamicTitle: true,
         items: [
-          { value: "light", title: "Light" },
-          { value: "dark", title: "Dark" },
-          { value: "contrast", title: "High contrast" },
+          { value: "light", title: "Titanium" },
+          { value: "dark", title: "Graphite" },
+          { value: "contrast", title: "High Contrast" },
         ],
       },
     },

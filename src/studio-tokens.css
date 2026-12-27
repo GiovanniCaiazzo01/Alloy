@@ -13,9 +13,14 @@
   --radius: 7px;
   --motion: 140ms;
   --type-small: 0.875rem;
+  /* Geist Mono is used when installed. It is not bundled. */
+  --mono: "Geist Mono", ui-monospace, monospace;
   font: 87.5% Inter, system-ui, sans-serif;
 }
 
+/* Alloy's appearance: Titanium by default, Graphite as "dark" and High Contrast.
+   --mark and --selected are only for Alloy itself and the current selection,
+   --focus only for keyboard focus, and --blue only for links and actions. */
 :root,
 [data-studio-theme] {
   color-scheme: light;
@@ -26,8 +31,12 @@
   --soft: #f4f5f7;
   --muted: #626671;
   --blue: #4848d7;
-  --selected: #eeefff;
-  --focus: #5252ee;
+  --mark: #ffc62b;
+  --on-mark: #221a00;
+  --selected: #fff3cc;
+  --focus: #4040d8;
+  --danger: #8c201e;
+  --on-danger: #fff;
   --success: #18764f;
   --solid: #23242a;
   --solid-hover: #43444d;
@@ -47,8 +56,12 @@
   --soft: #2b2d36;
   --muted: #b7bac9;
   --blue: #c1c5ff;
-  --selected: #34365c;
+  --mark: #ffc62b;
+  --on-mark: #221a00;
+  --selected: #473a12;
   --focus: #a4afff;
+  --danger: #ffb4ab;
+  --on-danger: #2d0907;
   --success: #70deb1;
   --solid: #e9eaff;
   --solid-hover: #c5caff;
@@ -65,12 +78,16 @@
   --boundary: #fff;
   --soft: #303030;
   --muted: #fff;
-  --blue: #ffea53;
+  --blue: #9fd0ff;
+  --mark: #ffea53;
+  --on-mark: #000;
   --selected: #403600;
   --focus: #00ffff;
+  --danger: #ffb4ab;
+  --on-danger: #000;
   --success: #89ffb9;
   --solid: #fff;
-  --solid-hover: #ffea53;
+  --solid-hover: #d6d6d6;
   --on-solid: #000;
   --canvas: #000;
   --grid: #555;

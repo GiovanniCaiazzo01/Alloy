@@ -275,6 +275,14 @@ test("the demo sample shows the scene, theme and token open in Studio", async ({
   const sample = page.getByRole("complementary",{name:"Live sample"});
   await expect(sample).toContainText("primary.500 #123456");
   await expect(sample.getByRole("button",{name:"View report"})).toHaveCSS("background-color","rgb(18, 52, 86)");
+  const action = sample.getByRole("article",{name:"RouteCard Standard"}).getByText("Plan this route");
+  await expect(action).toHaveCSS("background-color","rgb(18, 52, 86)");
+  // Zoom, filters and the list leave the card alone.
+  await page.getByRole("button",{name:"Zoom in"}).click();
+  await page.getByLabel("Filter paths").fill("background");
+  await button("List").click();
+  await expect(action).toHaveCSS("background-color","rgb(18, 52, 86)");
+  await page.getByLabel("Filter paths").clear();
   await page.getByLabel("Start node").selectOption("primary.600");
   await expect(button("Selection · primary.600")).toBeVisible();
   await expect(sample).toContainText("primary.600");

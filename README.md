@@ -59,7 +59,8 @@ permissions. Download or select the export text if copying is denied.
 Storage can be temporary or unavailable for local files and private windows.
 Keep the JSON to move between browsers, origins or file paths.
 
-The editor uses installed fonts and bundles Inter. Generated Tailwind CSS
+The editor bundles Inter. Code and values use Geist Mono if it is installed,
+or the system monospace font. Generated Tailwind CSS
 includes a Google Fonts import as text. Remove that import and supply a
 local font when using the CSS in an offline project.
 
@@ -205,13 +206,15 @@ select the first match.
 By keyboard, Tab to the map and use the arrow keys to pan it. Tab again to
 reach a node, then use the arrow keys to follow links, Enter to select or open
 a group and Escape to close the group. Press + or − to zoom and 0 to reset.
-**List** keeps the same nodes, filters and selection, and is the default on a
-phone. **View evidence** goes to the source location of every link between the
+**Map** and **List** share one Tab stop. Use the left and right arrow keys
+between them. **List** keeps the same nodes, filters and selection, and is the
+default on a phone. **View evidence** goes to the source location of every link between the
 start and the selected node. Nodes in a cycle or with incomplete analysis are
 labeled, and their evidence names the cycle or the analyzer’s reason.
 Locations without line information show the available file or byte range.
 
-Beside the map, a portable theme shows the scene open in **Studio**. For a
+Beside the map, a portable theme shows the scene open in **Studio**, and the
+RouteCard sample while it is selected in **Components**. For a
 project token, Graph shows its indexed value. Studio does not run project code,
 so open the page in Orbit to see it rendered.
 
@@ -815,6 +818,17 @@ keep the field when they save or export it. They do not show the source color, a
 start again from the hex of step 500. They also leave the field in place when you
 edit a shade, so this version drops it the next time it opens that theme. Merging
 the theme into another with an older version drops the field without a warning.
+
+### Inspect a component
+
+Open **Components** and search the library. **RouteCard** is a sample drawn with
+your theme, in four variants on a light or dark background. The panel beside it
+lists the role behind each part and marks those that follow the selected token.
+Choose a role to edit it in Studio.
+
+In [local Studio](#launch-local-studio), the library also lists project
+components with their file and the variants found in source. Studio does not
+render them there. Open their page in [Orbit](#local-frames) instead.
 
 ### JavaScript library
 

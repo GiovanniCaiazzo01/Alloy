@@ -1644,7 +1644,9 @@ test('keyboard source journey traces, previews, verifies and undoes after reopen
   await page.keyboard.type('--ink')
   await press('Enter')
   await page.getByRole('region',{name:'Selected source'}).getByText(/theme.css/).waitFor()
-  await tabTo(button('List'))
+  // Map and List share one tab stop. Arrow keys move between them.
+  await tabTo(button('Map'))
+  await tabTo(button('List'),'ArrowRight')
   await press('Enter')
   await page.getByRole('button',{name:/--label/}).first().waitFor()
   await tabTo(button('Edit source'),'Shift+Tab')

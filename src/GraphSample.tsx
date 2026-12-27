@@ -1,25 +1,27 @@
 import { lazy, Suspense } from "react";
 import { useText } from "./language";
 import { color, type Theme } from "./model";
+import { RouteCard } from "./RouteCard";
 import type { Definition } from "./studioProtocol";
 
 const Scene = lazy(() => import("./Scene"));
 type Translate = (english: string, italian: string) => string;
 
-/** The scene open in Studio, painted with the current theme. */
-export function SceneSample({ t, scene, narrow, node, pick, tr }: {
-  t: Theme; scene: string; narrow: boolean; node: string; pick: (key: string) => void; tr: Translate;
+/** The component and scene chosen elsewhere in Studio, painted with the current theme. */
+export function SceneSample({ t, component, scene, narrow, node, pick, tr }: {
+  t: Theme; component: string; scene: string; narrow: boolean; node: string; pick: (key: string) => void; tr: Translate;
 }) {
   const txt = useText();
   const value = color(t, node);
   return <>
-    <h3>{txt(scene)} · {t.name}</h3>
-    {value && <p className="row"><i className="chip" style={{ background: value }} />{node} {value}</p>}
+    <h3>{component === "RouteCard" && component + " · "}{txt(scene)}</h3>
+    {value && <p className="row"><i className="chip" style={{ background: value }} /><span className="numeric">{node} {value}</span></p>}
+    {component === "RouteCard" && <RouteCard t={t} variant="Standard" dark={false} tr={tr} />}
     <Suspense fallback={<p>{txt("Loading scene…")}</p>}>
       <Scene t={t} scene={scene} narrow={narrow} inspect pick={pick} />
     </Suspense>
-    <p>{tr("The same scene and theme as Studio. Select a part to edit it.",
-      "Stessa scena e stesso tema di Studio. Seleziona una parte per modificarla.")}</p>
+    <p>{tr("The component and scene open in Studio. Select a part of the scene to edit it.",
+      "Il componente e la scena aperti in Studio. Seleziona una parte della scena per modificarla.")}</p>
   </>;
 }
 

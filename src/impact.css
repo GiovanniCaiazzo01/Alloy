@@ -32,7 +32,6 @@
 }
 .impactTools > span {
   color: var(--muted);
-  font-variant-numeric: tabular-nums;
 }
 .impactTools > .row {
   margin-left: auto;
@@ -59,8 +58,6 @@
   --solid: #e9eaff;
   --solid-hover: #c5caff;
   --on-solid: #181920;
-  --mark: #ffc62b;
-  --on-mark: #221a00;
   color-scheme: dark;
   color: var(--ink);
   background: var(--surface);
@@ -81,13 +78,7 @@
   --blue: #9fd0ff;
   --selected: #403600;
   --focus: #0ff;
-  --mark: #ffea53;
-  --on-mark: #000;
   border: 1px solid var(--line);
-}
-.impactTools button[aria-pressed=true] {
-  color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--mark);
 }
 .impactField h3 {
   font-size: 1.2rem;

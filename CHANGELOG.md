@@ -27,6 +27,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 
 - Release candidates are [checked automatically](DISTRIBUTION.md#check-every-platform) only on Linux x64 and ARM64. macOS and Windows candidates can still be built and checked by hand.
 - `verify_css` returns findings in pages of 20 by default. Follow `nextOffset` to read the rest ([#109](../../issues/109)).
+- Studio’s [Components view](README.md#inspect-a-component) is a searchable library with the variants and theme roles of a sample RouteCard, plus the components of a local project. Yellow now marks only Alloy and the current selection, blue marks focus, links and actions, and pressing a control gives brief feedback that reduced motion turns off ([#91](../../issues/91)).
 - `alloy analyze` [graph queries](README.md#trace-a-token-change) no longer need Node.js, and explain why each file is incomplete. Studio without Node.js now also shows components and routes. Rust code can follow dependencies with `graph::trace` ([#87](../../issues/87)).
 - The [CSS language server](README.md#css-language-server) no longer needs Node.js. It reports unsupported documents, and rename warns about other files that contain the old name ([#85](../../issues/85)).
 - Studio [turns repeated values into tokens](README.md#turn-repeated-values-into-tokens). Select the uses, name the token and review the changes before anything is written ([#83](../../issues/83)).

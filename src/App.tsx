@@ -46,6 +46,8 @@ import {
 import { createDefaultScale, createDefaultTypographyToken } from "./constants";
 import { brand, steps, color, contrast, previewSize } from "./model";
 import { CommandPalette, SourceSelection } from "./Palette";
+import { Components } from "./Components";
+import { samples } from "./samples";
 import { locate } from "./definitions";
 import type { Definition } from "./studioProtocol";
 import { Navigation, ProjectView, Divider } from "./Workspace";
@@ -207,11 +209,14 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
   const [right, resize] = usePreference(prefix+"right", 308, n => n >= 270 && n <= 380);
   const [impactStart, setImpactStart] = useState("");
   const [selectionSource, setSource] = useState<Definition>();
+  const [sample, showSample] = usePreference(prefix+"component", samples[0], s => samples.includes(s));
   const workspace = local?.event?.id === current.id ? local.event : undefined;
   // Following a token from Orbit keeps its sessions until the user returns.
   const [trail, setTrail] = useState<{ back: () => void; orbit: boolean }>();
   if (trail && page !== "Graph") setTrail(undefined);
   const source = locate(workspace?.registry, selectionSource);
+  const details = source && workspace?.root &&
+    <SourceSelection key={source.kind + source.name + source.source.file} item={source} root={workspace.root} tr={tr} />;
   const refs = steps(t);
   const valid = (key: string) =>
     key.startsWith("type:")
@@ -438,6 +443,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
       <Navigation palette={<CommandPalette tr={tr} tokens={entries.flat()} registry={workspace?.registry}
         activity={workspace && local?.toolbar} navigate={navigate} pick={pick} choose={item => {
           setSource(item);
+          if (!item) showSample("Primary button");
           if (item?.kind === "token") setImpactStart(item.name);
           navigate(item?.kind === "token" ? "Graph" : "Components");
         }} />} current={current} branches={branches}
@@ -461,8 +467,17 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
         </FollowToken>
       </Suspense>}
       {page === "Orbit" ? null : page !== "Studio" && page !== "Preview" ?
-        <ProjectView back={trail?.back} source={source && workspace?.root && (source.kind === "token" ? page === "Graph" : page === "Components")
-          ? <SourceSelection item={source} root={workspace.root} tr={tr} /> : undefined}
+        <ProjectView back={trail?.back} source={source?.kind === "token" && details}
+          components={<Components t={t} registry={workspace?.registry} selected={key} pick={pick} tr={tr}
+            source={source?.kind === "component" && details}
+            component={source?.kind === "component" ? source : sample}
+            choose={item => {
+              if (typeof item !== "string") setSource(item);
+              else {
+                showSample(item);
+                if (source?.kind === "component") setSource(undefined);
+              }
+            }} />}
           workspace={workspace} start={impactStart}
           change={node => {
             setImpactStart(node);
@@ -471,7 +486,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
           }}
           sample={node => workspace
             ? <TokenSample registry={workspace.registry} node={node} openOrbit={() => navigate("Orbit")} tr={tr} />
-            : <SceneSample t={t} scene={scene} narrow={narrow} node={node} pick={pick} tr={tr} />}
+            : <SceneSample t={t} component={sample} scene={scene} narrow={narrow} node={node} pick={pick} tr={tr} />}
           page={page} selected={key} current={current} t={t} origin={origin}
           pick={pick} tr={tr} /> :
       <div className="space" role="main">

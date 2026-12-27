@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
-import { List, Network, Minus, Plus, RotateCcw, X } from "lucide-react";
+import { Minus, Plus, RotateCcw, X } from "lucide-react";
 import { EditorLink } from "./Palette";
+import { Segments } from "./Studio";
 import { arrange, between, connect, describer, impact, shortest,
   type Impact as Result, type Kind, type Line, type Pair, type Step } from "./impactPaths";
 import type { Definition, Site, Snapshot } from "./studioProtocol";
@@ -356,17 +357,18 @@ export function Impact({graph, start, change, root, definitions, tr, pick, sampl
       <div className="impactField">
         <h3>{title}</h3>
         <div className="impactTools">
-          <button aria-pressed={!list} onClick={() => setLayout("map")}><Network />{tr("Map","Mappa")}</button>
-          <button aria-pressed={list} onClick={() => {
-            const el = viewport.current;
-            if (!list && el) position.current = {left:el.scrollLeft,top:el.scrollTop};
-            setLayout("list");
-          }}><List />{tr("List","Elenco")}</button>
-          <span role="status">{matches.length} / {result.nodes.length}</span>
+          <Segments title={tr("Graph layout","Vista del grafo")} value={list ? "list" : "map"}
+            options={[{value:"map",label:tr("Map","Mappa")},{value:"list",label:tr("List","Elenco")}]}
+            onChange={next => {
+              const el = viewport.current;
+              if (!list && el) position.current = {left:el.scrollLeft,top:el.scrollTop};
+              setLayout(next === "list" ? "list" : "map");
+            }} />
+          <span role="status" className="numeric">{matches.length} / {result.nodes.length}</span>
           {active && <button onClick={() => evidence.current?.focus()}>{tr("View evidence","Mostra prove")} ↓</button>}
           <div className="row">
             <button aria-label={tr("Zoom out","Riduci")} disabled={zoom <= zooms[0]} onClick={() => rescale(-1)}><Minus /></button>
-            {zoom}%
+            <span className="numeric">{zoom}%</span>
             <button aria-label={tr("Zoom in","Ingrandisci")} disabled={zoom >= zooms.at(-1)!} onClick={() => rescale(1)}><Plus /></button>
             <button aria-label={tr("Reset view","Ripristina vista")} onClick={reset}><RotateCcw /></button>
           </div>
