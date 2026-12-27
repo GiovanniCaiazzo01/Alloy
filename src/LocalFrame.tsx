@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import AuditImpact from "./AuditImpact";
+import { useTranslate } from "./language";
 import { Evidence } from "./LocalInspector";
 import type { OrbitAction, OrbitResult, Simulation, AuditItem, Inspection, StudioEvent } from "./studioProtocol";
 
@@ -21,6 +22,7 @@ async function send(token: string, action: OrbitAction): Promise<OrbitResult> {
 export default function LocalFrame({ token, workspace, shared, back, visible, width, dark, mode }: {
   shared?: RoleDraft; back: () => void; token: string; workspace?: StudioEvent; visible: boolean; width: number; dark: boolean; mode: string;
 }) {
+  const tr = useTranslate();
   const [paused, pause] = useState(false);
   const [evidence, trace] = useState<{ capture: Inspection; lost?: boolean }>();
   const [applied, attach] = useState<RoleDraft>();
@@ -72,7 +74,7 @@ export default function LocalFrame({ token, workspace, shared, back, visible, wi
   async function update(action: OrbitAction, role = { draft: applied }) {
     const id = action.action === "open" ? "" : action.id;
     setBusy(true);
-    setStatus("Rebuilding preview…");
+    setStatus(tr("Rebuilding preview…", "Aggiornamento anteprima…"));
     if (action.action === "close") {
       // Any answer still on its way belongs to a revoked session.
       session.current = "";
@@ -111,10 +113,10 @@ export default function LocalFrame({ token, workspace, shared, back, visible, wi
       if (action.action === "simulate") simulate(action.mode);
       if (next.report) remember(next.report.impact);
       if (action.action === "draft") review(next.detail ?? "");
-      setStatus(next.detail ?? "Preview rebuilt");
+      setStatus(next.detail ?? tr("Preview rebuilt", "Anteprima aggiornata"));
     } catch (error) {
       if (action.action === "close" || (id && session.current !== id)) return;
-      setStatus(error instanceof Error ? error.message : "Cannot reach Studio.");
+      setStatus(error instanceof Error ? error.message : tr("Cannot reach Studio.", "Impossibile raggiungere Studio."));
       if (action.action !== "open") {
         session.current = "";
         void send(token, {action:"close", id:action.id}).catch(() => {});
@@ -131,41 +133,42 @@ export default function LocalFrame({ token, workspace, shared, back, visible, wi
       event.preventDefault();
       void update({action:"open", authorized:true, url, width, theme:dark ? "dark" : "light"});
     }}>
-      <label>Local page or story URL
+      <label>{tr("Local page or story URL", "URL della pagina o storia locale")}
         <input required type="url" value={url} onChange={event => setUrl(event.target.value)} />
       </label>
-      <p>Run a trusted local page in isolated Chromium. Clicks and keyboard checks can change server data. Moving the frame out of view pauses the page. Leaving Orbit closes the session, unless you follow a token to the graph.</p>
-      <button className="solid" disabled={busy}>Authorize preview</button>
+      <p>{tr("Run a trusted local page in isolated Chromium. Clicks and keyboard checks can change server data. Moving the frame out of view pauses the page. Leaving Orbit closes the session, unless you follow a token to the graph.",
+        "Apri una pagina locale attendibile in un Chromium isolato. Clic e controlli da tastiera possono modificare i dati del server. La pagina va in pausa quando il riquadro esce dalla vista. Uscire da Orbit chiude la sessione, a meno che tu non segua un token nel grafo.")}</p>
+      <button className="solid" disabled={busy}>{tr("Authorize preview", "Autorizza anteprima")}</button>
     </form> : <>
       <form className="orbitTools" onSubmit={event => {
         event.preventDefault();
         void update({action:"draft", id:result.id, name, value});
       }}>
-        <input aria-label="CSS variable" required pattern="--[a-zA-Z0-9_\-]+" value={name}
+        <input aria-label={tr("CSS variable", "Variabile CSS")} required pattern="--[a-zA-Z0-9_\-]+" value={name}
           onChange={event => setName(event.target.value)} />
-        <input type="color" aria-label="CSS color" value={value} onChange={event => setValue(event.target.value)} />
-        <button disabled={busy}>Apply CSS draft</button>
+        <input type="color" aria-label={tr("CSS color", "Colore CSS")} value={value} onChange={event => setValue(event.target.value)} />
+        <button disabled={busy}>{tr("Apply CSS draft", "Applica bozza CSS")}</button>
         <button type="button" disabled={busy || !draft} onClick={() =>
-          update({action:"draft", id:result.id, name:draft.split(" ")[0], value:""})}>Discard CSS draft</button>
-        <button type="button" disabled={busy} onClick={() => update({action:"refresh", id:result.id})}>Refresh</button>
-        <button type="button" disabled={busy} onClick={() => update({action:"reload", id:result.id})}>Reload page</button>
-        <button type="button" onClick={() => update({action:"close", id:result.id})}>Stop</button>
+          update({action:"draft", id:result.id, name:draft.split(" ")[0], value:""})}>{tr("Discard CSS draft", "Scarta bozza CSS")}</button>
+        <button type="button" disabled={busy} onClick={() => update({action:"refresh", id:result.id})}>{tr("Refresh", "Aggiorna")}</button>
+        <button type="button" disabled={busy} onClick={() => update({action:"reload", id:result.id})}>{tr("Reload page", "Ricarica pagina")}</button>
+        <button type="button" onClick={() => update({action:"close", id:result.id})}>{tr("Stop", "Ferma")}</button>
         <button type="button" disabled={busy || simulation !== "none"} onClick={() =>
-          update({action:"accessibility", id:result.id})}>Check accessibility</button>
+          update({action:"accessibility", id:result.id})}>{tr("Check accessibility", "Controlla accessibilità")}</button>
         <button type="button" disabled={busy} onClick={() =>
-          update({action:"escape", id:result.id})}>Check dialog Escape</button>
+          update({action:"escape", id:result.id})}>{tr("Check dialog Escape", "Controlla Esc nella finestra")}</button>
       </form>
       {draft && <p>Proposed patch · preview only · {draft}<br /><code dir="ltr">:root {"{"} {draft.replace(" ", ": ")} !important {"}"}</code>
         <br />{patch}<br />{previous ? "Use Check accessibility to compare with the baseline." : "Discard and check the original first to compare fixes."}</p>}
     </>}
     {result && <div className="orbitTools">
-      <label>Preview simulation
+      <label>{tr("Preview simulation", "Simulazione")}
         <select disabled={busy} value={simulation} onChange={e =>
           update({action:"simulate",id:result.id,mode:e.target.value as Simulation})}>
-          <option value="none">Off</option>
-          <option value="forced">Forced colors</option>
-          <option value="reduced">Reduced motion</option>
-          <optgroup label="Color vision">
+          <option value="none">{tr("Off", "Disattivata")}</option>
+          <option value="forced">{tr("Forced colors", "Colori forzati")}</option>
+          <option value="reduced">{tr("Reduced motion", "Movimento ridotto")}</option>
+          <optgroup label={tr("Color vision", "Visione dei colori")}>
             <option value="protanopia">Protanopia</option>
             <option value="deuteranopia">Deuteranopia</option>
             <option value="tritanopia">Tritanopia</option>
@@ -181,15 +184,16 @@ export default function LocalFrame({ token, workspace, shared, back, visible, wi
       </span>}
     </div>}
     <p role="status">{status}</p>
-    {result?.stopped && <p role="alert">The local server stopped, so this preview may be out of date. Restart the server, then select Reload page.</p>}
+    {result?.stopped && <p role="alert">{tr("The local server stopped, so this preview may be out of date. Restart the server, then select Reload page.",
+      "Il server locale si è fermato, quindi l’anteprima potrebbe non essere aggiornata. Riavvia il server e scegli Ricarica pagina.")}</p>}
     {result?.report && <div className="orbitTools">
       <button onClick={() => {
         findings.current?.focus({preventScroll:true});
         findings.current?.scrollIntoView({block:"start",inline:"nearest"});
-      }}>View findings</button>
+      }}>{tr("View findings", "Mostra risultati")}</button>
       <span>{result.report.stops.length} Tab {result.report.stops.length === 1 ? "stop" : "stops"} observed</span>
     </div>}
-    {result && <div className="orbitImage"><img alt="Local preview" draggable={false} src={"data:image/png;base64," + result.image}
+    {result && <div className="orbitImage"><img alt={tr("Local preview", "Anteprima locale")} draggable={false} src={"data:image/png;base64," + result.image}
       onClick={event => {
         if (busy || mode === "Design") return;
         const box = event.currentTarget.getBoundingClientRect();

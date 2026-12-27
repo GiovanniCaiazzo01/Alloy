@@ -5,8 +5,31 @@ export function useText() {
   const language = useContext(Language);
   return (key: string) => language === "it" ? italian[key] ?? key : key;
 }
+/** For text that is written beside its translation. */
+export function useTranslate() {
+  const language = useContext(Language);
+  return (english: string, italian: string) => language === "it" ? italian : english;
+}
 
 const italian: Record<string, string> = {
+  Orbit: "Orbit", RouteCard: "RouteCard", "Local page": "Pagina locale",
+  Light: "Chiaro", Dark: "Scuro", Current: "Corrente", Default: "Predefinito", Design: "Disponi",
+  Suspended: "Sospeso", "Zoom out": "Riduci", "Zoom in": "Ingrandisci", "Align row": "Allinea riga",
+  "Frames aligned": "Riquadri allineati", "Add frame": "Aggiungi riquadro", "Save layout": "Salva disposizione",
+  "Layout saved": "Disposizione salvata",
+  "Storage unavailable. Layout not saved.": "Archiviazione non disponibile. Disposizione non salvata.",
+  "Frame list": "Elenco riquadri", "Frame scene": "Scena del riquadro", "Frame theme": "Tema del riquadro",
+  "Frame viewport": "Larghezza del riquadro", "Component state": "Stato del componente", Locate: "Individua",
+  "Orbit canvas": "Area Orbit", "Scene color": "Colore di prova", "Draft token": "Token di prova",
+  "Draft color": "Colore della prova", "Apply draft": "Applica prova", Discard: "Scarta",
+  "Previews rebuilt": "Anteprime aggiornate", "Original colors restored": "Colori originali ripristinati",
+  Fallback: "Valore di riserva", "Launch local Studio to authorize this frame.": "Avvia Studio in locale per autorizzare questo riquadro.",
+  "Dashboard scenarios": "Scenari del riepilogo", "Include frame": "Includi riquadro", "Sync selected": "Sincronizza inclusi",
+  "Record scenario": "Registra scenario", "Stop recording": "Ferma registrazione", "Recording stopped": "Registrazione fermata",
+  "Recording frame": "Registrazione del riquadro", step: "passo", steps: "passi", Replay: "Riproduci",
+  "Replaying…": "Riproduzione in corso…", "Stop replay": "Ferma riproduzione", "Replay stopped": "Riproduzione fermata",
+  "Replay complete": "Riproduzione completata", "Not compared offscreen": "Non confrontati perché fuori vista",
+  "Export Playwright": "Esporta Playwright",
   "Edit palette": "Modifica tavolozza", "Apply palette": "Applica tavolozza",
   "Generate shades": "Genera tonalità", "Shade": "Tonalità",
   "Hue shift": "Variazione di tinta", "End chroma": "Croma agli estremi",

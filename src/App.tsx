@@ -12,6 +12,7 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useSyncExternalStore,
   type CSSProperties,
 } from "react";
 import { HexColorPicker } from "react-colorful";
@@ -29,6 +30,7 @@ import {
   IconPointer,
   IconPlayerPlay,
   IconColumns2,
+  IconLayoutColumns,
   IconLayoutGrid,
   IconStack2,
   IconTypography,
@@ -48,11 +50,16 @@ import { brand, steps, color, contrast, previewSize } from "./model";
 import { CommandPalette, SourceSelection } from "./Palette";
 import { Components } from "./Components";
 import { samples } from "./samples";
-import { locate } from "./definitions";
 import type { Definition } from "./studioProtocol";
-import { Navigation, ProjectView, Divider, DraftBadge } from "./Workspace";
-import { active, changes } from "./draft";
-import { appearances, demo, home, panels, scenes, usePreference, validRegistry, views, type Branch } from "./preferences";
+import { Navigation, ProjectView, Contents, Divider, DraftBadge } from "./Workspace";
+import { active, changes, type Draft } from "./draft";
+import { binding, locate } from "./definitions";
+import { ProjectRole } from "./ProjectRole";
+import { Original } from "./Original";
+import { Segments } from "./Studio";
+import type { RoleDraft } from "./LocalFrame";
+import { layoutKey, local as localPage, restore, withRouteCard } from "./orbitLayout";
+import { appearances, demo, home, migrate, panels, scenes, seconds, stages, usePreference, validRegistry, views, type Branch } from "./preferences";
 import type { Theme } from "./model";
 import { useSession } from "./session";
 import { Field, Modal, PaletteEditor, Transfer, CopyButton } from "./Controls";
@@ -62,6 +69,12 @@ const Orbit = lazy(() => import("./Orbit"));
 const Scene = lazy(() => import("./Scene"));
 // A phone shows one pane at a time and starts from the product.
 const phone = matchMedia("(max-width: 760px)");
+function usePhone() {
+  return useSyncExternalStore(changed => {
+    phone.addEventListener("change", changed);
+    return () => phone.removeEventListener("change", changed);
+  }, () => phone.matches);
+}
 const groups = ["Colors", "Roles", "Typography", "Breakpoints"];
 const icons = [IconPalette, IconStack2, IconTypography, IconDeviceDesktop];
 type ScaleProps = {
@@ -197,7 +210,8 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage, a
   const prefix = current.id + ":";
   const txt = useText();
   const tr = (en: string, it: string) => language === "it" ? it : en;
-  const [page, navigate] = usePreference(prefix+"page", "Studio", v => views.includes(v));
+  useState(() => migrate(prefix));
+  const [page, setPage] = usePreference(prefix+"page", "Studio", v => views.includes(v));
   const [selection, select] = usePreference<string>(prefix+"selection", "primary.500", Boolean);
   const [group, tab] = usePreference(prefix+"group", 0, i => Number.isInteger(i) && !!groups[i]);
   const [query, search] = useState("");
@@ -206,7 +220,25 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage, a
   const [matrix, grid] = usePreference(prefix+"matrix", false, () => true);
   const [before, compare] = useState(false);
   const [narrow, width] = usePreference(prefix+"narrow", false, () => true);
-  const [panel, view] = usePreference(prefix+"panel", phone.matches ? "canvas" : "library", p => panels.includes(p));
+  const [panel, view] = usePreference(prefix+"panel", phone.matches ? "canvas" : "inspector", p => panels.includes(p));
+  const [stage, setStage] = usePreference(prefix+"stage", stages[0], s => stages.includes(s));
+  const [split, divide] = usePreference(prefix+"split", false, () => true);
+  const [splitAt, moveSplit] = usePreference(prefix+"ratio", 50, n => n >= 30 && n <= 70);
+  const [second, setSecond] = usePreference(prefix+"second", seconds[0], s => seconds.includes(s));
+  const small = usePhone();
+  const paired = split && (!small || panel === "second");
+  const [layout, arrange] = useState(() => restore(layoutKey(prefix)));
+  const [frame, chooseFrame] = usePreference(prefix+"frame", "", () => true);
+  const place = useRef<number[]>(undefined);
+  const [trial, attempt] = useState<Draft>();
+  const [projectDraft, setProjectDraft] = useState<RoleDraft>();
+  const navigate = useCallback((next: string) => {
+    if (next === "Orbit") {
+      setStage("Orbit");
+      if (phone.matches) view("canvas");
+    }
+    setPage(next === "Orbit" ? "Studio" : next);
+  }, [setPage, setStage, view]);
   const [opener, cameFrom] = useState("canvas");
   const [hide, collapse] = usePreference(prefix+"hide", false, () => true);
   const [focus, concentrate] = usePreference(prefix+"focus", false, () => true);
@@ -389,8 +421,19 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage, a
   function follow(item: Definition, back: () => void) {
     setSource(item);
     setImpactStart(item.name);
-    setTrail({ back, orbit: page === "Orbit" });
+    setTrail({ back, orbit: page === "Studio" && stage === "Orbit" });
     navigate("Graph");
+  }
+  // A second pane that is closed leaves the product on a phone.
+  const pane = panel === "second" && !split ? "canvas" : panel;
+  const main = page === "Preview" ? "Scene" : stage;
+  const inStage = page === "Studio" || page === "Preview";
+  const chosen = layout.frames.find(f => f.id === frame) ?? layout.frames[0];
+  const projectRole = workspace && <ProjectRole registry={workspace.registry} value={draft || value}
+    shared={projectDraft} share={setProjectDraft} open={layout.frames.some(f => f.scene === localPage)} tr={tr} />;
+  function toggleSplit() {
+    divide(!paired);
+    if (small) view(paired ? "canvas" : "second");
   }
   const title =
     modal === "Add"
@@ -401,7 +444,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage, a
     <div
       className={"studio " + (hide ? "collapsed " : "") + (focus ? "focused" : "")}
       data-page={page}
-      data-panel={panel}
+      data-panel={pane}
       style={{ "--left": left + "px", "--right": right + "px" } as CSSProperties}
     >
       <header>
@@ -426,7 +469,12 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage, a
           <IconCloudCheck />
           {saved ? txt("Saved locally") : txt("Not saved")}
         </button>
-        {draftShown && <DraftBadge draft={draftShown} more={drafts.length - 1} open={() => navigate("Changes")} tr={tr} />}
+        {(draftShown || trial || projectDraft) && <div className="drafts">
+          {projectDraft && <DraftBadge note={tr("Local frames only", "Solo riquadri locali")} open={() => navigate("Orbit")} tr={tr}
+            draft={{ token: projectDraft.name, before: binding(workspace?.registry, projectDraft.name).value || "—", after: projectDraft.value }} />}
+          {trial && <DraftBadge note={tr("Orbit frames only", "Solo riquadri Orbit")} open={() => navigate("Orbit")} tr={tr} draft={trial} />}
+          {draftShown && <DraftBadge draft={draftShown} more={drafts.length - 1} open={() => navigate("Changes")} tr={tr} />}
+        </div>}
         <div className="row end">
           <button
             title={txt("Undo")}
@@ -469,26 +517,19 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage, a
         language={language} changeLanguage={changeLanguage}
         appearance={appearance} changeAppearance={changeAppearance} tr={tr} />
       {page === "Studio" && <nav className="mobile" aria-label={tr("Panels","Pannelli")}>
-        {["canvas", "library", "inspector"].map((x, i) => (
-          <button key={x} aria-pressed={panel === x} onClick={() => {
+        {["canvas", "library", "inspector", ...(small && split ? ["second"] : [])].map((x, i) => (
+          <button key={x} aria-pressed={pane === x} onClick={() => {
             if (panel !== "inspector") cameFrom(panel);
             view(x);
           }}>
-            {txt(["Preview", "Tokens", "Inspector"][i])}
+            {txt(["Preview", "Tokens", "Inspector", "Compare"][i])}
           </button>
         ))}
         <button aria-label={txt("Document settings")} onClick={() => open("Document")}>
           <IconAdjustmentsHorizontal />
         </button>
       </nav>}
-      {(page === "Orbit" || trail?.orbit) && <Suspense fallback={<p>Loading Orbit…</p>}>
-        <FollowToken value={follow}>
-          <Orbit theme={t} prefix={prefix} token={local?.token} workspace={workspace}
-            hidden={page !== "Orbit"} back={() => navigate("Orbit")} />
-        </FollowToken>
-      </Suspense>}
-      {page === "Orbit" ? null : page !== "Studio" && page !== "Preview" ?
-        <ProjectView back={trail?.back} source={source?.kind === "token" && details}
+      {!inStage && <ProjectView back={trail?.back} source={source?.kind === "token" && details}
           components={<Components t={t} registry={workspace?.registry} selected={key} pick={pick} tr={tr}
             source={source?.kind === "component" && details}
             component={source?.kind === "component" ? source : sample}
@@ -501,9 +542,16 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage, a
             }} />}
           workspace={workspace} start={impactStart}
           change={node => {setImpactStart(node); setSource(undefined);}}
-          page={page} selected={key} current={current} t={t} origin={origin}
-          pick={pick} tr={tr} /> :
-      <div className="space" role="main">
+          page={page} selected={key} current={current} t={live} origin={origin}
+          edit={() => {
+            const next = withRouteCard(layout);
+            arrange(next.layout);
+            chooseFrame(next.id);
+            place.current = undefined;
+            navigate("Orbit");
+          }}
+          pick={pick} tr={tr} />}
+      {(inStage || trail?.orbit) && <div className="space" role="main" style={inStage ? undefined : { display: "none" }}>
         <aside aria-label={txt("Token library")} className="library">
           <div className="row heading">
             {txt("Tokens")}
@@ -562,6 +610,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage, a
               aria-label={txt("View matrix")}
               onClick={() => {
                 grid(true);
+                setStage("Scene");
                 view("canvas");
               }}
             >
@@ -607,7 +656,9 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage, a
             >
               <IconLayoutSidebar />
             </button>
-            <select
+            {page === "Studio" && <Segments title={tr("Main area", "Area principale")} value={stage} onChange={setStage}
+              options={stages.map(value => ({ value, label: tr(value, value === "Scene" ? "Scena" : value) }))} />}
+            {main === "Scene" && <select
               aria-label={txt("Preview scene")}
               value={matrix ? "Matrix" : scene}
               onChange={(e) => {
@@ -618,9 +669,9 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage, a
               {[...scenes, "Matrix"].map((x) => (
                 <option key={x} value={x}>{txt(x)}</option>
               ))}
-            </select>
+            </select>}
             <div className="row end">
-              {!matrix && (
+              {main === "Scene" && !matrix && (
                 <>
                   <button
                     aria-label={txt("Mobile width")}
@@ -641,16 +692,27 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage, a
                   </button>
                 </>
               )}
-              <button
+              {main === "Scene" && <button
                 aria-label={txt("Toggle matrix")}
                 aria-pressed={matrix}
                 onClick={() => grid(!matrix)}
               >
                 <IconLayoutGrid />
+              </button>}
+              <button aria-label={tr("Second pane", "Secondo riquadro")} title={tr("Second pane", "Secondo riquadro")}
+                aria-pressed={paired} onClick={toggleSplit}>
+                <IconLayoutColumns />
               </button>
             </div>
           </div>
-          {matrix ? (
+          <div className="panes" data-split={split || undefined} style={{ "--split": splitAt + "%" } as CSSProperties}>
+          {main === "Orbit" ? <Suspense fallback={<p>{tr("Loading Orbit…", "Caricamento Orbit…")}</p>}>
+            <FollowToken value={follow}>
+              <Orbit theme={live} origin={origin} prefix={prefix} token={local?.token} workspace={workspace}
+                layout={layout} change={arrange} frame={frame} choose={chooseFrame} place={place}
+                trial={trial} attempt={attempt} shared={projectDraft} pick={pick} back={() => navigate("Orbit")} />
+            </FollowToken>
+          </Suspense> : matrix ? (
             <div className="matrix">
               <h2>{txt("Color matrix")}</h2>
               {scales.map((s) => (
@@ -704,6 +766,23 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage, a
               </div>
             </div>
           )}
+          {split && <>
+            <Divider side="split" label={tr("Second pane width", "Larghezza secondo riquadro")} value={splitAt} change={moveSplit} />
+            <section className="second" aria-label={tr("Second pane", "Secondo riquadro")}>
+              <div className="toolbar row">
+                <button className="return" onClick={() => view("canvas")}>
+                  <IconArrowLeft />{txt("Back to preview")}
+                </button>
+                <Segments title={tr("Second pane content", "Contenuto del secondo riquadro")} value={second} onChange={setSecond}
+                  options={[["Original", "Originale"], ["Audit", "Verifica"], ["Changes", "Modifiche"]].map(([value, label]) =>
+                    ({ value, label: tr(value, label) }))} />
+              </div>
+              {second === "Original" ? <Original origin={origin} frame={main === "Orbit" ? chosen
+                : { scene, theme: "Current", width: narrow ? 360 : 1280, completed: false }} /> :
+                <div className="report"><Contents page={second} current={current} t={live} origin={origin} tr={tr} /></div>}
+            </section>
+          </>}
+          </div>
         </section>
         <aside aria-label={txt("Inspector")} className="inspector">
           <div className="heading row">
@@ -775,6 +854,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage, a
                 />
                 <CopyButton label={txt("Copy hex")} text={draft || value} />
               </div>
+              {projectRole}
               <button className="palette-action" onClick={() => open("Edit palette")}>
                 <IconPalette />{txt("Edit palette")}
               </button>
@@ -932,6 +1012,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage, a
               </p>
             </section>
           )}
+          {!direct && projectRole}
           <hr />
           <div className="heading row">{tr("Theoretical button contrast", "Contrasto teorico pulsante")}</div>
           <div className="contrast row">

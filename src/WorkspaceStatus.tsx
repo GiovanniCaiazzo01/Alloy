@@ -1,17 +1,18 @@
 import type { ReactNode } from "react";
 import { IconFolderOpen } from "@tabler/icons-react";
+import { useTranslate } from "./language";
 import type { StudioEvent } from "./studioProtocol";
 
-function describe(event: StudioEvent) {
+function describe(event: StudioEvent, tr: ReturnType<typeof useTranslate>) {
   switch (event.status) {
     case "ready": {
       const count = event.snapshot?.nodes.length;
-      return `${count} node${count === 1 ? "" : "s"} indexed`;
+      return count === 1 ? tr("1 node indexed", "1 nodo indicizzato") : tr(`${count} nodes indexed`, `${count} nodi indicizzati`);
     }
     case "error": return event.error;
-    case "linking": return "Linking dependencies…";
-    case "cancelled": return "Indexing cancelled";
-    default: return "Indexing…";
+    case "linking": return tr("Linking dependencies…", "Collegamento delle dipendenze…");
+    case "cancelled": return tr("Indexing cancelled", "Indicizzazione annullata");
+    default: return tr("Indexing…", "Indicizzazione…");
   }
 }
 
@@ -23,6 +24,7 @@ export function WorkspaceStatus({ event, offline, reconnect, send, children }: {
   send: (type: "index" | "cancel") => void;
   children?: ReactNode;
 }) {
+  const tr = useTranslate();
   const running = event?.status === "indexing" || event?.status === "linking";
   const issues = event?.snapshot?.incomplete ?? [];
   const seen = new Set<string>();
@@ -33,28 +35,29 @@ export function WorkspaceStatus({ event, offline, reconnect, send, children }: {
     seen.add(key);
   }
   return (
-    <section className="local-workspace" aria-label="Local workspace">
+    <section className="local-workspace" aria-label={tr("Local workspace", "Progetto locale")}>
       <IconFolderOpen size={16} aria-hidden />
       <strong title={event?.root}>{event?.workspace}</strong>
       {event && <span className="checkout">
-        <span title={event.branch}>{event.branch ?? (event.revision ? "Detached" : "No Git branch")}</span>
+        <span title={event.branch}>{event.branch ?? (event.revision ? tr("Detached", "Senza ramo") : tr("No Git branch", "Nessun ramo Git"))}</span>
         {event.revision && <code title={event.revision}>{event.revision.slice(0, 7)}</code>}
       </span>}
       <span role="status">
-        {offline ? "Disconnected" : event ? describe(event) : "Connecting…"}
-        {(event?.status === "linking" || !!issues.length) && " · Partial results"}
-        {(event?.stale || (offline && event?.snapshot)) && " · Previous index is stale"}
+        {offline ? tr("Disconnected", "Disconnesso") : event ? describe(event, tr) : tr("Connecting…", "Connessione…")}
+        {(event?.status === "linking" || !!issues.length) && tr(" · Partial results", " · Risultati parziali")}
+        {(event?.stale || (offline && event?.snapshot)) && tr(" · Previous index is stale", " · L’indice precedente è superato")}
       </span>
       {(issues.length > 0 || conflicts.size > 0) && <details>
-        <summary>Activity · {issues.length} incomplete · {conflicts.size} {conflicts.size === 1 ? "name conflict" : "name conflicts"}</summary>
-        {[...conflicts].map(key => <p key={key}>{key} — choose by source in the command palette.</p>)}
+        <summary>{tr("Activity", "Attività")} · {issues.length} {tr("incomplete", "incompleti")} · {conflicts.size} {conflicts.size === 1 ? tr("name conflict", "conflitto di nomi") : tr("name conflicts", "conflitti di nomi")}</summary>
+        {[...conflicts].map(key => <p key={key}>{key} — {tr("choose by source in the command palette.", "scegli in base all’origine nella tavolozza comandi.")}</p>)}
         {issues.map(({source,node,reason},i) => <p key={i}>{source.file} {node} · {reason}</p>)}
       </details>}
       {offline ? (
-        <button onClick={reconnect}>Reconnect</button>
+        <button onClick={reconnect}>{tr("Reconnect", "Riconnetti")}</button>
       ) : (
         <button disabled={!event} onClick={() => send(running ? "cancel" : "index")}>
-          {running ? "Cancel indexing" : event?.status === "error" ? "Retry indexing" : "Reindex"}
+          {running ? tr("Cancel indexing", "Annulla indicizzazione") : event?.status === "error"
+            ? tr("Retry indexing", "Riprova indicizzazione") : tr("Reindex", "Indicizza di nuovo")}
         </button>
       )}
       {children}
