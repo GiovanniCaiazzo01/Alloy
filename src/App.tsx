@@ -1,5 +1,6 @@
 import { useLocalWorkspace } from "./useLocalWorkspace";
 import { FollowToken } from "./follow";
+import { SceneSample, TokenSample } from "./GraphSample";
 import { createContext, useContext } from "react";
 import { Language, useText } from "./language";
 import {
@@ -463,7 +464,14 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
         <ProjectView back={trail?.back} source={source && workspace?.root && (source.kind === "token" ? page === "Graph" : page === "Components")
           ? <SourceSelection item={source} root={workspace.root} tr={tr} /> : undefined}
           workspace={workspace} start={impactStart}
-          change={node => {setImpactStart(node); setSource(undefined);}}
+          change={node => {
+            setImpactStart(node);
+            setSource(undefined);
+            if (!workspace && valid(node)) select(node);
+          }}
+          sample={node => workspace
+            ? <TokenSample registry={workspace.registry} node={node} openOrbit={() => navigate("Orbit")} tr={tr} />
+            : <SceneSample t={t} scene={scene} narrow={narrow} node={node} pick={pick} tr={tr} />}
           page={page} selected={key} current={current} t={t} origin={origin}
           pick={pick} tr={tr} /> :
       <div className="space" role="main">
