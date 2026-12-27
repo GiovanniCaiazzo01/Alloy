@@ -23,6 +23,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 
 ### Changed
 
+- Release candidates are [checked automatically](DISTRIBUTION.md#check-every-platform) only on Linux x64 and ARM64. macOS and Windows candidates can still be built and checked by hand.
 - `verify_css` returns findings in pages of 20 by default. Follow `nextOffset` to read the rest ([#109](../../issues/109)).
 - `alloy analyze` [graph queries](README.md#trace-a-token-change) no longer need Node.js, and explain why each file is incomplete. Studio without Node.js now also shows components and routes. Rust code can follow dependencies with `graph::trace` ([#87](../../issues/87)).
 - The [CSS language server](README.md#css-language-server) no longer needs Node.js. It reports unsupported documents, and rename warns about other files that contain the old name ([#85](../../issues/85)).
