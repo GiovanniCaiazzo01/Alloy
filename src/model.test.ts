@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { PRESETS, DEFAULT_PRESET as base } from "./constants";
 import { check, parse, contrast, brand, color } from "./model";
 import { generateExport } from "./utils/export";
+import { generateShades } from "./engine";
 import { compile } from "tailwindcss";
 for (const t of PRESETS)
   test("round trip " + t.name, () => {
@@ -107,4 +108,68 @@ test("structured primitive trees and responsive type patches keep their data", (
 test("theoretical contrast composites text and leaves a missing backdrop unknown", () => {
   expect(contrast("#0008", "#fff")).toBeCloseTo(4.478, 3);
   expect(contrast("#111", "#fff8")).toBeNaN();
+});
+
+const { color: p3, ...settings } = {
+  color: "color(display-p3 1 0 0 / 0.5)", anchor: 600, light: 0.96, dark: 0.24, hue: 12, chroma: 0.04,
+};
+const sourced = {
+  ...base,
+  primitives: { ...base.primitives, primary: generateShades({ source: p3, ...settings }).shades },
+  scaleSources: { primary: { color: p3, ...settings } },
+};
+const portable = (theme: object) => JSON.stringify({ format: "alloy/1", theme });
+
+test("a scale source never changes an export and themes without one stay the same", () => {
+  const { scaleSources, ...plain } = sourced;
+  expect(check(sourced)).toEqual(sourced);
+  for (const format of ["tailwind", "tailwind-v3"] as const)
+    expect(generateExport(sourced, format)).toBe(generateExport(plain, format));
+  expect(generateExport(plain, "json")).toBe(portable(plain));
+  expect(JSON.parse(generateExport(sourced, "json")).theme.scaleSources).toEqual(scaleSources);
+});
+test("editing any generated shade or removing the scale drops its source", () => {
+  for (const step of [50, 600, 950]) {
+    const edited = structuredClone(sourced);
+    edited.primitives.primary[step] = "#123456";
+    expect(check(edited).scaleSources).toBeUndefined();
+  }
+  const others = Object.fromEntries(Object.entries(base.primitives).filter(([name]) => name !== "primary"));
+  expect(check({ ...sourced, primitives: { ...others, renamed: sourced.primitives.primary }, semantics: [] })
+    .scaleSources).toBeUndefined();
+  const neighbor = structuredClone(sourced);
+  neighbor.primitives.primary[725] = "#123456";
+  expect(check(neighbor).scaleSources).toEqual(sourced.scaleSources);
+});
+test("imports carry a source only next to the shades it produced", () => {
+  const { primitives: { primary }, scaleSources } = sourced;
+  expect(parse(portable(sourced), base, false).scaleSources).toEqual(scaleSources);
+  expect(parse(portable(sourced), base, true).scaleSources).toEqual(scaleSources);
+  const partial = JSON.stringify({ primitives: { primary }, scaleSources });
+  for (const merge of [true, false])
+    expect(parse(partial, base, merge).scaleSources).toEqual(scaleSources);
+
+  // DTCG tokens hold colors, not generation settings, so new shades arrive without a source.
+  const tokens = (name: string, shades: object) => JSON.stringify({ primitives: { [name]:
+    Object.fromEntries(Object.entries(shades).map(([step, $value]) => [step, { $type: "color", $value }])) } });
+  expect(parse(tokens("primary", base.primitives.primary), sourced, true).scaleSources).toBeUndefined();
+  expect(parse(tokens("primary", primary), base, false).scaleSources).toBeUndefined();
+  // Shades that the import leaves alone keep theirs.
+  expect(parse(tokens("other", primary), sourced, true).scaleSources).toEqual(scaleSources);
+  for (const preset of PRESETS) expect(check(preset).scaleSources).toBeUndefined();
+});
+test("malformed scale sources are rejected on every import path", () => {
+  const { primary } = sourced.scaleSources;
+  for (const wrong of [
+    { color: "url(x)" }, { color: 5 }, { anchor: 601 }, { light: 2 }, { dark: "0.2" }, { hue: null }, { chroma: 1 },
+    { color: undefined }, { light: undefined }, { lock: { step: 400, background: "#0000", minimum: 3 } },
+    { note: "x".repeat(1024) },
+  ]) {
+    const theme = { ...sourced, scaleSources: { primary: { ...primary, ...wrong } } };
+    const partial = JSON.stringify({ primitives: sourced.primitives, scaleSources: theme.scaleSources });
+    for (const merge of [true, false]) {
+      expect(() => parse(portable(theme), base, merge)).toThrow();
+      expect(() => parse(partial, base, merge)).toThrow();
+    }
+  }
 });

@@ -203,55 +203,10 @@ fn resolve(req: &json::Node, root: json::Node) -> json::Result<String> {
 }
 
 fn palette(req: &json::Node, root: json::Node) -> json::Result<String> {
-    use crate::color::{Color, Endpoint, Lock, Scale, ScaleError, Space};
-    let seed = Color::parse(root.text()?).ok_or(root.span.error("Unsupported source color. Use hex, color(srgb), color(display-p3), lab(), lch(), oklab() or oklch(). Percentages work only for lightness, RGB channels and alpha."))?;
-    let number = |node: &json::Node, low: f64, high: f64| {
-        node.raw
-            .parse::<f64>()
-            .ok()
-            .filter(|n| (low..=high).contains(n))
-            .ok_or(node.span.error("invalid palette setting"))
-    };
-    let optional = |name, low, high, default| {
-        req.find(name)
-            .map_or(Ok(default), |node| number(node, low, high))
-    };
-    let step = |node: &json::Node| {
-        node.raw
-            .parse::<u16>()
-            .ok()
-            .filter(|step| crate::PRIMITIVE_STEPS.contains(step))
-            .ok_or(node.span.error("unknown scale step"))
-    };
-    let hue = number(req.get("hue")?, -180., 180.)?;
-    let chroma = number(req.get("chroma")?, 0., 0.4)?;
-    let lock = match req.find("lock") {
-        None => None,
-        Some(node) => {
-            let background = node.get("background")?;
-            Some(Lock {
-                step: step(node.get("step")?)?,
-                background: Color::hex(background.text()?)
-                    .filter(|c| c.alpha() == 1.)
-                    .ok_or(background.span.error("expected an opaque hex background"))?,
-                minimum: number(node.get("minimum")?, 1., 21.)?,
-            })
-        }
-    };
-    let scale = Scale {
-        anchor: req.find("anchor").map_or(Ok(500), step)?,
-        light: Endpoint {
-            lightness: optional("light", 0., 1., 0.96)?,
-            chroma,
-            hue_shift: -hue,
-        },
-        dark: Endpoint {
-            lightness: optional("dark", 0., 1., 0.24)?,
-            chroma,
-            hue_shift: hue,
-        },
-        lock,
-    };
+    use crate::color::{ScaleError, Space};
+    let seed = crate::document::source_color(&root)?;
+    let scale = crate::document::scale_settings(req)?;
+    let lock = scale.lock;
     let shades = match (scale.generate(seed), lock) {
         (Ok(shades), _) => shades,
         (Err(ScaleError::Anchor { ratio }), Some(lock)) => {

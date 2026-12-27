@@ -49,6 +49,7 @@ export function parse(text: string, base: Theme, merge: boolean) {
     semantics: summary.semantics ? theme.semantics : undefined,
     typography: summary.typography ? theme.typography : undefined,
     breakpoints: summary.breakpoints ? theme.breakpoints : undefined,
+    scaleSources: raw.scaleSources ? theme.scaleSources : undefined,
     fontFamily: raw.fontFamily ? theme.fontFamily : undefined,
   };
   return read(run({ op: "merge", source: portable(base), patch: JSON.stringify(patch) }));

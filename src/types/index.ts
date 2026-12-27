@@ -5,6 +5,17 @@ export type PrimitiveStep = number;
 export type PrimitiveScale = Record<PrimitiveStep, string>;
 export type PrimitiveCollection = Record<string, PrimitiveScale>;
 
+/** What generated a scale: the source color as typed and every setting. */
+export type ScaleSource = {
+  color: string;
+  anchor: PrimitiveStep;
+  light: number;
+  dark: number;
+  hue: number;
+  chroma: number;
+  lock?: { step: PrimitiveStep; background: string; minimum: number };
+};
+
 export type SemanticTokenType = "color";
 
 export type SemanticToken = {
@@ -33,6 +44,8 @@ export type DesignTheme = {
   semantics: SemanticToken[];
   typography: TypographyCollection;
   breakpoints: BreakpointCollection;
+  /** By scale name. The engine drops a source that no longer produces its scale. */
+  scaleSources?: Record<string, ScaleSource>;
 };
 
 export type ThemeImportSummary = {

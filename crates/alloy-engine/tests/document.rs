@@ -117,3 +117,164 @@ fn patch_collision_points_to_new_declaration_even_when_processed_first() {
     assert_eq!(err.span.source, 1);
     assert_eq!(err.previous.unwrap().source, 0);
 }
+
+const SOURCE: &str = r##"{"color":"color(display-p3 1 0 0 / 0.5)","anchor":600,"light":0.96,"dark":0.24,"hue":12,"chroma":0.04,"lock":{"step":400,"background":"#000000","minimum":3}}"##;
+
+/// A theme whose `red` scale comes from `SOURCE`, with one step of its own.
+fn sourced() -> String {
+    let settings = SOURCE.replacen(r#"{"color":"color(display-p3 1 0 0 / 0.5)","#, "", 1);
+    let request =
+        format!(r#"{{"op":"palette","source":"\"color(display-p3 1 0 0 / 0.5)\"",{settings}"#);
+    let reply = alloy_engine::parse_json(&alloy_engine::compiler::request(&request), 0).unwrap();
+    let shades = reply.get("content").unwrap().text().unwrap();
+    let scale = shades.replacen('{', r##"{"725":"#abc","##, 1);
+    CUSTOM
+        .replace(
+            r#""primitives":{"#,
+            &format!(r#""primitives":{{"red":{scale},"#),
+        )
+        .replace(
+            r#""breakpoints""#,
+            &format!(r#""scaleSources":{{"red":{SOURCE}}},"breakpoints""#),
+        )
+}
+
+fn compact(text: &str) -> String {
+    Document::parse(text).unwrap().export()
+}
+
+#[test]
+fn a_matching_scale_source_survives_verbatim_and_stays_out_of_stylesheets() {
+    use alloy_engine::compiler::{compile, Format};
+    let with = sourced();
+    let without = with.replace(&format!(r#""scaleSources":{{"red":{SOURCE}}},"#), "");
+    assert!(!without.contains("scaleSources"));
+    assert_eq!(compact(&with), with.replace('\n', ""));
+    assert_eq!(compact(&without), without.replace('\n', ""));
+    for format in [
+        Format::Css,
+        Format::Tailwind,
+        Format::TailwindV3,
+        Format::Scss,
+    ] {
+        let [a, b] = [&with, &without].map(|text| compile(text, format).unwrap());
+        assert_eq!(a.content, b.content);
+        assert_eq!(a.warnings, b.warnings);
+    }
+    // Spelling does not matter, and steps the settings never made are not compared.
+    for (old, new) in [("#ff000080", "#FF000080"), ("#abc", "#def")] {
+        assert_ne!(with.replacen(old, new, 1), with);
+        assert!(compact(&with.replacen(old, new, 1)).contains(SOURCE));
+    }
+}
+
+#[test]
+fn a_scale_source_that_no_longer_matches_is_dropped() {
+    let text = sourced();
+    let edits = [
+        // Any generated shade, not only the anchor.
+        text.replacen("#ff000080", "#ff000081", 1),
+        text.replacen(r#""950":"#, r##""951":"##, 1),
+        // The scale was renamed or removed.
+        text.replacen(r#""red":{"725""#, r#""crimson":{"725""#, 1),
+        // Settings that produce another scale, or none.
+        text.replacen(r#""hue":12"#, r#""hue":13"#, 1),
+        text.replacen(r#""minimum":3"#, r#""minimum":21"#, 1),
+    ];
+    for edited in edits {
+        assert_ne!(edited, text);
+        let exported = compact(&edited);
+        assert!(!exported.contains("scaleSources"), "{exported}");
+    }
+    // Only the entry that lost its scale goes.
+    let extra = text.replacen(
+        r#""scaleSources":{"#,
+        &format!(r#""scaleSources":{{"gone":{SOURCE},"#),
+        1,
+    );
+    assert_eq!(compact(&extra), compact(&text));
+}
+
+#[test]
+fn malformed_scale_sources_are_rejected_at_the_offending_field() {
+    let long = format!("#ff0000{}", " ".repeat(1024));
+    for (old, new) in [
+        (
+            r#""scaleSources":{"red""#,
+            r#""scaleSources":{"constructor""#,
+        ),
+        ("color(display-p3 1 0 0 / 0.5)", "url(x)"),
+        (
+            "color(display-p3 1 0 0 / 0.5)",
+            "color(display-p3 1 0 1e999)",
+        ),
+        ("color(display-p3 1 0 0 / 0.5)", long.as_str()),
+        (r#""anchor":600"#, r#""anchor":650"#),
+        (r#""anchor":600"#, r#""anchor":"600""#),
+        (r#""light":0.96"#, r#""light":1.5"#),
+        (r#""dark":0.24"#, r#""dark":-1"#),
+        (r#""hue":12"#, r#""hue":1e999"#),
+        (r#""chroma":0.04"#, r#""chroma":null"#),
+        (r#""step":400"#, r#""step":401"#),
+        (r##""background":"#000000""##, r##""background":"#0000""##),
+        (r#""minimum":3"#, r#""minimum":0"#),
+    ] {
+        let text = sourced();
+        let input = text.replacen(old, new, 1);
+        assert_ne!(input, text);
+        let error = Document::parse(&input).unwrap_err();
+        let value = new.rsplit([':', '{']).next().unwrap();
+        assert!(
+            input[error.span.range()].contains(value),
+            "{new}: {error:?}"
+        );
+    }
+    for setting in ["color", "anchor", "light", "dark", "hue", "chroma"] {
+        let input = sourced().replacen(&format!(r#""{setting}":"#), r#""other":"#, 1);
+        let error = Document::parse(&input).unwrap_err();
+        assert_eq!(error.message, "missing required field", "{setting}");
+    }
+    for input in [
+        sourced().replacen(&format!(r#"{{"red":{SOURCE}}}"#), "[]", 1),
+        sourced().replacen(SOURCE, "1", 1),
+    ] {
+        assert!(Document::parse(&input).is_err());
+    }
+}
+
+#[test]
+fn merging_shades_keeps_or_drops_the_scale_source_with_them() {
+    let text = sourced();
+    let base = Document::parse(&text).unwrap();
+    let merge = |patch: &str| base.merge(patch).unwrap().export();
+    assert!(merge(r##"{"primitives":{"ink":{"0":"#000"}}}"##).contains(SOURCE));
+    assert!(!merge(r##"{"primitives":{"red":{"300":"#000"}}}"##).contains("scaleSources"));
+
+    // A patch can bring the scale and its source to a theme that has neither.
+    let plain = Document::parse(CUSTOM).unwrap();
+    assert_eq!(
+        plain.merge(&text).unwrap().export().matches(SOURCE).count(),
+        1
+    );
+    let renamed = text.replace(r#""red":"#, r#""Deep Red":"#);
+    let start = renamed.find(r#"{"Deep Red":{"725""#).unwrap();
+    let end = renamed.find(r#","ink""#).unwrap();
+    let patch = format!(
+        r#"{{"primitives":{}}},"scaleSources":{{"Deep Red":{SOURCE}}}}}"#,
+        &renamed[start..end]
+    );
+    let merged = plain.merge(&patch).unwrap().export();
+    assert!(merged.contains(&format!(r#""scaleSources":{{"deep-red":{SOURCE}}}"#)));
+
+    let only = format!(r#"{{"scaleSources":{{"red":{SOURCE}}}}}"#);
+    assert_eq!(
+        base.merge(&only).unwrap_err().message,
+        "no supported tokens"
+    );
+    let broken = patch.replace(r#""anchor":600"#, r#""anchor":1"#);
+    let error = plain.merge(&broken).unwrap_err();
+    assert_eq!(
+        (error.message, error.span.source),
+        ("unknown scale step", 1)
+    );
+}

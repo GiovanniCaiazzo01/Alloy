@@ -747,9 +747,10 @@ to cancel. **Edit palette** lets you change several shades together or
 generate eleven steps from 50 to 950. **Source color** starts as step 500. Choose
 the **Anchor step** that should hold it, or type another color such as
 `color(display-p3 1 0 0 / 0.5)`.
-Studio keeps the typed coordinates while the editor is open, lists steps
-clipped to sRGB, warns when an end reverses the order from light to dark and stores hex when you choose **Apply palette**, which commits
-one undo step. A **Contrast lock** holds one step to a minimum ratio and
+Studio lists steps clipped to sRGB and warns when an end reverses the order
+from light to dark. **Apply palette** commits one undo step. It stores the shades
+as hex and [the source color with its settings](#keep-the-source-color-of-a-scale),
+so you can reopen the theme and generate the same scale again. A **Contrast lock** holds one step to a minimum ratio and
 explains when the scale cannot reach it. Saved nine-step scales open unchanged
 and gain 50 and 950 only when you generate shades.
 In **Import**, open **Inspect resolved tokens** to read a DTCG file for one brand,
@@ -767,6 +768,36 @@ session JSON and choose **Restore session**, or keep a backup and start fresh.
 Document settings reopen recovery. The latest raw backup is stored under the
 session key plus `:backup`. Older copies receive numeric suffixes. If storage
 is full, download the original before freeing space.
+
+#### Keep the source color of a scale
+
+Themes in `alloy/1` JSON can hold an optional `scaleSources` object next to `primitives`:
+
+```json
+"scaleSources": {
+  "primary": {
+    "color": "color(display-p3 1 0 0 / 0.5)",
+    "anchor": 600, "light": 0.96, "dark": 0.24, "hue": 0, "chroma": 0.04,
+    "lock": { "step": 400, "background": "#000000", "minimum": 3 }
+  }
+}
+```
+
+The settings are those of the library’s [`palette` request](#javascript-library),
+and only `lock` is optional. The field never changes generated CSS, SCSS or Tailwind
+output, and JSON keeps it. Malformed entries are errors, like any other invalid value.
+
+Alloy generates the scale again whenever it reads the theme, and drops a source
+that no longer gives the saved shades. This happens when you edit a generated
+shade by hand, in Studio, in the file or with a `merge` request, and when you
+rename or remove the scale. Undo restores the source with its shades. Imported DTCG
+tokens carry colors, not settings, so a scale they change has no source.
+
+Versions of Alloy without this field open the theme, give the same stylesheets and
+keep the field when they save or export it. They do not show the source color, and
+start again from the hex of step 500. They also leave the field in place when you
+edit a shade, so this version drops it the next time it opens that theme. Merging
+the theme into another with an older version drops the field without a warning.
 
 ### JavaScript library
 
