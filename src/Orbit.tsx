@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { GripHorizontal, Minus, Plus } from "lucide-react";
+import { IconGripHorizontal, IconMinus, IconPlus } from "@tabler/icons-react";
 import { DARK_PRESET, DEFAULT_PRESET } from "./constants";
 import { color, steps, type Theme } from "./model";
 import { scenes } from "./preferences";
@@ -214,9 +214,9 @@ export default function Orbit({theme, prefix, token, workspace, hidden, back}: {
       {["Design","Interact","Inspect"].map(m =>
         <button key={m} aria-pressed={mode===m} onClick={() => {setMode(m); if (m!=="Interact") record(undefined); report("");}}>{m}</button>)}
       <div className="row">
-      <button aria-label="Zoom out" disabled={zoom<=.25} onClick={() => {layout({frames,zoom:zoom-.25}); report("");}}><Minus /></button>
+      <button aria-label="Zoom out" disabled={zoom<=.25} onClick={() => {layout({frames,zoom:zoom-.25}); report("");}}><IconMinus /></button>
       {Math.round(zoom*100)}%
-      <button aria-label="Zoom in" disabled={zoom>=2} onClick={() => {layout({frames,zoom:zoom+.25}); report("");}}><Plus /></button>
+      <button aria-label="Zoom in" disabled={zoom>=2} onClick={() => {layout({frames,zoom:zoom+.25}); report("");}}><IconPlus /></button>
       </div>
       <button onClick={() => {
         let x = 24;
@@ -351,7 +351,7 @@ export default function Orbit({theme, prefix, token, workspace, hidden, back}: {
                 const step = event.shiftKey ? 40 : 8;
                 update({x:Math.min(50000,Math.max(0,f.x+[ -step,step,0,0 ][n])),
                   y:Math.min(50000,Math.max(0,f.y+[0,0,-step,step][n]))},i);
-              }}><GripHorizontal />{title(f,i)}</button>
+              }}><IconGripHorizontal />{title(f,i)}</button>
             <VisiblePreview>{visible =>
               f.scene===local ? token ? <LocalFrame key={f.theme+f.width} token={token} visible={visible} shared={shared} back={back}
                 workspace={workspace} width={f.width} dark={f.theme==="Dark"} mode={mode} /> : <p>Launch local Studio to authorize this frame.</p>

@@ -11,37 +11,38 @@ import {
   useRef,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   type CSSProperties,
 } from "react";
 import { HexColorPicker } from "react-colorful";
 import {
-  Search,
-  ChevronDown,
-  ChevronRight,
-  Undo2,
-  Redo2,
-  Upload,
-  Download,
-  Plus,
-  Trash2,
-  ArrowUpRight,
-  MousePointer2,
-  Play,
-  Columns2,
-  Grid2x2,
-  Layers,
-  Type,
-  Palette,
-  Monitor,
-  Smartphone,
-  PanelLeft,
-  SlidersHorizontal,
-  CloudCheck,
-  RotateCcw,
-  ArrowLeft,
-  Link2,
-  Maximize2,
-} from "lucide-react";
+  IconSearch,
+  IconChevronDown,
+  IconChevronRight,
+  IconArrowBackUp,
+  IconArrowForwardUp,
+  IconUpload,
+  IconDownload,
+  IconPlus,
+  IconTrash,
+  IconArrowUpRight,
+  IconPointer,
+  IconPlayerPlay,
+  IconColumns2,
+  IconLayoutGrid,
+  IconStack2,
+  IconTypography,
+  IconPalette,
+  IconDeviceDesktop,
+  IconDeviceMobile,
+  IconLayoutSidebar,
+  IconAdjustmentsHorizontal,
+  IconCloudCheck,
+  IconRotate,
+  IconArrowLeft,
+  IconLink,
+  IconArrowsMaximize,
+} from "@tabler/icons-react";
 import { createDefaultScale, createDefaultTypographyToken } from "./constants";
 import { brand, steps, color, contrast, previewSize } from "./model";
 import { CommandPalette, SourceSelection } from "./Palette";
@@ -49,8 +50,9 @@ import { Components } from "./Components";
 import { samples } from "./samples";
 import { locate } from "./definitions";
 import type { Definition } from "./studioProtocol";
-import { Navigation, ProjectView, Divider } from "./Workspace";
-import { demo, home, panels, scenes, usePreference, validRegistry, views, type Branch } from "./preferences";
+import { Navigation, ProjectView, Divider, DraftBadge } from "./Workspace";
+import { active, changes } from "./draft";
+import { appearances, demo, home, panels, scenes, usePreference, validRegistry, views, type Branch } from "./preferences";
 import type { Theme } from "./model";
 import { useSession } from "./session";
 import { Field, Modal, PaletteEditor, Transfer, CopyButton } from "./Controls";
@@ -58,8 +60,10 @@ import { generateExport } from "./utils/export";
 
 const Orbit = lazy(() => import("./Orbit"));
 const Scene = lazy(() => import("./Scene"));
+// A phone shows one pane at a time and starts from the product.
+const phone = matchMedia("(max-width: 760px)");
 const groups = ["Colors", "Roles", "Typography", "Breakpoints"];
-const icons = [Palette, Layers, Type, Monitor];
+const icons = [IconPalette, IconStack2, IconTypography, IconDeviceDesktop];
 type ScaleProps = {
   s: string;
   values: Record<number, string>;
@@ -97,7 +101,7 @@ const ScaleRow = memo(
     return (
       <details open={!!selected}>
         <summary>
-          <ChevronRight />
+          <IconChevronRight />
           {s}
           <small className="end">{Object.keys(values).length}</small>
         </summary>
@@ -126,15 +130,24 @@ const ScaleRow = memo(
       JSON.stringify(a.values) === JSON.stringify(b.values)),
 );
 
+/** Enough of a saved definition to find it again in the index. */
+function validSource(item: Definition | null) {
+  return item === null || (typeof item.name === "string" && typeof item.source?.file === "string");
+}
+
 const Local = createContext<ReturnType<typeof useLocalWorkspace>>(null);
 
 export default function App() {
   const local = useLocalWorkspace();
+  const [appearance, changeAppearance] = usePreference("appearance", "light", a => appearances.includes(a));
+  useLayoutEffect(() => { document.documentElement.dataset.studioTheme = appearance; }, [appearance]);
   if (local && !local.event) return local.toolbar;
-  return <Local.Provider value={local}><Projects /></Local.Provider>;
+  return <Local.Provider value={local}><Projects appearance={appearance} changeAppearance={changeAppearance} /></Local.Provider>;
 }
 
-function Projects() {
+type Appearance = { appearance: string; changeAppearance: (value: string) => void };
+
+function Projects(look: Appearance) {
   const workspace = useContext(Local)?.event;
   const initial = workspace ? { ...home, project: workspace.workspace, id: workspace.id } : home;
   const [registry, update] = usePreference(workspace ? "projects:" + workspace.id : "projects", {
@@ -153,12 +166,12 @@ function Projects() {
   const [language, changeLanguage] = usePreference("language", "en", l => ["en","it"].includes(l));
   useEffect(() => { document.documentElement.lang = language; }, [language]);
   return <Language value={language}>
-    <Editor language={language} changeLanguage={changeLanguage} key={current.id} current={current} branches={registry.branches}
+    <Editor {...look} language={language} changeLanguage={changeLanguage} key={current.id} current={current} branches={registry.branches}
     seed={seed} switchTo={switchTo} />
   </Language>;
 }
 
-function Editor({ current, branches, seed, switchTo, language, changeLanguage }: {
+function Editor({ current, branches, seed, switchTo, language, changeLanguage, appearance, changeAppearance }: Appearance & {
   language: string;
   changeLanguage: (value: string) => void;
   current: Branch;
@@ -193,7 +206,8 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
   const [matrix, grid] = usePreference(prefix+"matrix", false, () => true);
   const [before, compare] = useState(false);
   const [narrow, width] = usePreference(prefix+"narrow", false, () => true);
-  const [panel, view] = usePreference(prefix+"panel", "library", p => panels.includes(p));
+  const [panel, view] = usePreference(prefix+"panel", phone.matches ? "canvas" : "library", p => panels.includes(p));
+  const [opener, cameFrom] = useState("canvas");
   const [hide, collapse] = usePreference(prefix+"hide", false, () => true);
   const [focus, concentrate] = usePreference(prefix+"focus", false, () => true);
   const [modal, setModal] = useState(needsRecovery ? "Recover session" : "");
@@ -206,14 +220,16 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
     [name, setName] = useState("");
   const [left, size] = usePreference(prefix+"left", 254, n => n >= 220 && n <= 330);
   const [right, resize] = usePreference(prefix+"right", 308, n => n >= 270 && n <= 380);
-  const [impactStart, setImpactStart] = useState("");
-  const [selectionSource, setSource] = useState<Definition>();
+  const [impactStart, setImpactStart] = usePreference(prefix+"node", "", () => true);
+  const [selectionSource, remember] = usePreference<Definition | null>(prefix+"source", null, validSource);
+  const setSource = (item?: Definition) => remember(item ?
+    { kind: item.kind, name: item.name, context: item.context, source: item.source } : null);
   const [sample, showSample] = usePreference(prefix+"component", samples[0], s => samples.includes(s));
   const workspace = local?.event?.id === current.id ? local.event : undefined;
   // Following a token from Orbit keeps its sessions until the user returns.
   const [trail, setTrail] = useState<{ back: () => void; orbit: boolean }>();
   if (trail && page !== "Graph") setTrail(undefined);
-  const source = locate(workspace?.registry, selectionSource);
+  const source = locate(workspace?.registry, selectionSource ?? undefined);
   const details = source && workspace?.root &&
     <SourceSelection key={source.kind + source.name + source.source.file} item={source} root={workspace.root} tr={tr} />;
   const refs = steps(t);
@@ -244,6 +260,8 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
           },
         }
       : t;
+  const drafts = changes(origin, live);
+  const draftShown = active(drafts, key, live);
   const uses = t.semantics.filter((s) => s.value === key);
   const ratio = contrast(color(live, "text-brand-primary") ?? "", color(live, brand) ?? "");
   const known = Number.isFinite(ratio);
@@ -259,12 +277,13 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
     if (!workspace) setImpactStart("");
     tint(undefined);
     select(id);
+    if (panel !== "inspector") cameFrom(panel);
     view("inspector");
     compare(false);
     tab(category);
     navigate("Studio");
     concentrate(false);
-  }, [select, view, tab, navigate, concentrate, workspace]);
+  }, [select, view, tab, navigate, concentrate, workspace, setImpactStart, panel]);
   function pick(id: string) {
     if (!valid(id)) {
       warn("This scene uses a fallback. Add " + id + " to edit it.");
@@ -385,8 +404,6 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
       data-panel={panel}
       style={{ "--left": left + "px", "--right": right + "px" } as CSSProperties}
     >
-      <FollowToken value={follow}>{local?.toolbar}</FollowToken>
-      {local?.editor}
       <header>
         <h1>
           <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
@@ -399,16 +416,17 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
         </h1>
         <button className="document" onClick={() => open("Presets")}>
           <span>{t.name}</span>
-          <ChevronDown />
+          <IconChevronDown />
         </button>
         <button
           title={txt("Rename or reset document")}
           className="save"
           onClick={() => open("Document")}
         >
-          <CloudCheck />
+          <IconCloudCheck />
           {saved ? txt("Saved locally") : txt("Not saved")}
         </button>
+        {draftShown && <DraftBadge draft={draftShown} more={drafts.length - 1} open={() => navigate("Changes")} tr={tr} />}
         <div className="row end">
           <button
             title={txt("Undo")}
@@ -416,17 +434,17 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
             disabled={!canUndo}
             onClick={undo}
           >
-            <Undo2 />
+            <IconArrowBackUp />
           </button>
           <button aria-label={txt("Redo")} disabled={!canRedo} onClick={redo}>
-            <Redo2 />
+            <IconArrowForwardUp />
           </button>
           <button
             className="import"
             aria-label={txt("Import")}
             onClick={() => open("Import")}
           >
-            <Upload />
+            <IconUpload />
             <span>{txt("Import")}</span>
           </button>
           <button
@@ -434,7 +452,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
             aria-label={txt("Export")}
             onClick={() => open("Export")}
           >
-            <Download />
+            <IconDownload />
             <span>{txt("Export")}</span>
           </button>
         </div>
@@ -448,15 +466,19 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
         }} />} current={current} branches={branches}
         switchTo={(b, fork) => switchTo(b, fork ? t : undefined)}
         page={page} navigate={navigate} focus={focus} toggle={() => concentrate(!focus)}
-        language={language} changeLanguage={changeLanguage} tr={tr} />
+        language={language} changeLanguage={changeLanguage}
+        appearance={appearance} changeAppearance={changeAppearance} tr={tr} />
       {page === "Studio" && <nav className="mobile" aria-label={tr("Panels","Pannelli")}>
-        {["library", "canvas", "inspector"].map((x, i) => (
-          <button key={x} aria-pressed={panel === x} onClick={() => view(x)}>
-            {txt(["Tokens", "Preview", "Inspector"][i])}
+        {["canvas", "library", "inspector"].map((x, i) => (
+          <button key={x} aria-pressed={panel === x} onClick={() => {
+            if (panel !== "inspector") cameFrom(panel);
+            view(x);
+          }}>
+            {txt(["Preview", "Tokens", "Inspector"][i])}
           </button>
         ))}
         <button aria-label={txt("Document settings")} onClick={() => open("Document")}>
-          <SlidersHorizontal />
+          <IconAdjustmentsHorizontal />
         </button>
       </nav>}
       {(page === "Orbit" || trail?.orbit) && <Suspense fallback={<p>Loading Orbit…</p>}>
@@ -494,11 +516,11 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
                 open("Add");
               }}
             >
-              <Plus />
+              <IconPlus />
             </button>
           </div>
           <label className="search">
-            <Search />
+            <IconSearch />
             <input
               type="search"
               placeholder={txt("Search tokens")}
@@ -543,7 +565,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
                 view("canvas");
               }}
             >
-              <Grid2x2 />
+              <IconLayoutGrid />
             </button>
           </div>
           {group === 0 && !query
@@ -583,7 +605,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
               aria-label={txt("Toggle library")}
               onClick={() => collapse(!hide)}
             >
-              <PanelLeft />
+              <IconLayoutSidebar />
             </button>
             <select
               aria-label={txt("Preview scene")}
@@ -606,7 +628,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
                     aria-pressed={narrow}
                     onClick={() => width(!narrow)}
                   >
-                    {narrow ? <Smartphone /> : <Monitor />}
+                    {narrow ? <IconDeviceMobile /> : <IconDeviceDesktop />}
                   </button>
                   <button
                     aria-label={txt("Compare original")}
@@ -614,7 +636,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
                     aria-pressed={before}
                     onClick={() => compare(!before)}
                   >
-                    <Columns2 />
+                    <IconColumns2 />
                     <span>{txt("Compare")}</span>
                   </button>
                 </>
@@ -624,7 +646,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
                 aria-pressed={matrix}
                 onClick={() => grid(!matrix)}
               >
-                <Grid2x2 />
+                <IconLayoutGrid />
               </button>
             </div>
           </div>
@@ -648,17 +670,17 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
             <div className="canvas">
               <div className="mode row">
                 <button aria-pressed={inspect} onClick={() => mode(true)}>
-                  <MousePointer2 />
+                  <IconPointer />
                   {txt("Inspect")}
                 </button>
                 <button aria-pressed={!inspect} onClick={() => mode(false)}>
-                  <Play />
+                  <IconPlayerPlay />
                   {txt("Interact")}
                 </button>
               </div>
               <div className="stage" style={{ maxWidth: narrow ? 360 : 452 }}>
                 <div className="row caption">
-                  <Maximize2 />
+                  <IconArrowsMaximize />
                   {txt(before ? "Original" : scene)}{" "}
                   <span className="end">{before ? origin.name : t.name}</span>
                 </div>
@@ -687,10 +709,10 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
           <div className="heading row">
             <button
               className="back"
-              aria-label={txt("Back to library")}
-              onClick={() => view("library")}
+              aria-label={txt(opener === "library" ? "Back to library" : "Back to preview")}
+              onClick={() => view(opener)}
             >
-              <ArrowLeft />
+              <IconArrowLeft />
             </button>
             {txt("Inspector")}
             <button
@@ -698,14 +720,14 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
               className="end"
               onClick={() => open("Remove")}
             >
-              <Trash2 />
+              <IconTrash />
             </button>
           </div>
           <div className="selected row">
             {direct || role ? (
               <i style={{ background: draft || value }} />
             ) : (
-              <Type />
+              <IconTypography />
             )}
             <div>
               <small>
@@ -754,7 +776,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
                 <CopyButton label={txt("Copy hex")} text={draft || value} />
               </div>
               <button className="palette-action" onClick={() => open("Edit palette")}>
-                <Palette />{txt("Edit palette")}
+                <IconPalette />{txt("Edit palette")}
               </button>
               <hr />
               <div className="row heading">
@@ -767,9 +789,9 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
                   key={s.name}
                   onClick={() => pick(s.name)}
                 >
-                  <Link2 />
+                  <IconLink />
                   {s.name}
-                  <ArrowUpRight className="end" />
+                  <IconArrowUpRight className="end" />
                 </button>
               ))}
             </>
@@ -815,7 +837,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
               {refs.includes(role.value) && (
                 <button className="solid" onClick={() => pick(role.value)}>
                   {txt("Edit")} {role.value}
-                  <ArrowUpRight />
+                  <IconArrowUpRight />
                 </button>
               )}
               <p>
@@ -853,7 +875,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
                 ),
               )}
               <details>
-                <summary><ChevronRight />{tr("Responsive sizes", "Dimensioni responsive")}</summary>
+                <summary><IconChevronRight />{tr("Responsive sizes", "Dimensioni responsive")}</summary>
                 <div className="stack">
                   <p>{tr("Minimum widths. Leave blank to inherit. Preview at 360 or 1280 px.",
                     "Larghezze minime. Lascia vuoto per ereditare. Anteprima a 360 o 1280 px.")}</p>
@@ -984,7 +1006,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
                   open("");
                 }}
               >
-                <RotateCcw />
+                <IconRotate />
                 {txt("Reset to starting point")}
               </button>
             </>
@@ -1041,6 +1063,10 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
           {error} ×
         </button>
       )}
+      {local && <div className="activity">
+        <FollowToken value={follow}>{local.toolbar}</FollowToken>
+        {local.editor}
+      </div>}
     </div>
   );
 }

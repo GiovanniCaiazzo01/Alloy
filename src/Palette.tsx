@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Search } from "lucide-react";
+import { IconSearch } from "@tabler/icons-react";
 import { CopyButton, Modal } from "./Controls";
 import { usePreference, views } from "./preferences";
 import type { Definition } from "./studioProtocol";
@@ -74,7 +74,7 @@ export function CommandPalette(props: Props) {
   }, [shortcut]);
   return <>
     <button aria-label={title} title={title + " · Ctrl/Cmd+" + shortcut} onClick={() => show(true)}>
-      <Search size={16} />
+      <IconSearch size={16} />
     </button>
     {open && <Modal title={title} close={() => show(false)}>
       <Results {...props} close={() => show(false)} />

@@ -37,7 +37,7 @@ const italian: Record<string, string> = {
   "Original snapshot · Compare to return": "Originale · Confronta per tornare",
   "Select a button or title to inspect": "Seleziona un pulsante o un titolo da esaminare",
   "Interactive demo · No data sent": "Demo interattiva · Nessun dato inviato",
-  "Back to library": "Torna alla libreria", "Delete selection": "Elimina selezione",
+  "Back to library": "Torna alla libreria", "Back to preview": "Torna all’anteprima", "Delete selection": "Elimina selezione",
   Breakpoint: "Punto di interruzione", "Semantic role": "Ruolo semantico",
   "Color primitive": "Colore di base", "Copy hex": "Copia HEX", "Used by": "Usato da",
   "No linked roles yet.": "Nessun ruolo collegato.", "Role name": "Nome ruolo",

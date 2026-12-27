@@ -112,8 +112,8 @@ support Rust-only builds. Rebuild with `npm run build:studio` after UI changes.
 The HTML, styles, scripts and server are embedded. Indexing uses the existing
 checkout's analyzer modules and locked dependencies at runtime.
 
-The toolbar shows the project directory, branch and short revision in every
-view. Studio reads them from Git's files each time the index changes. It does
+The bar at the bottom shows the project directory, branch, short revision,
+indexing activity and recovery actions in every view. Studio reads them from Git's files each time the index changes. It does
 not run Git, hooks or project scripts.
 
 ### Open a project without Node.js
@@ -761,6 +761,12 @@ Use Up and Down on numeric fields, Shift for steps of ten and Alt for tenths.
 Under **Responsive sizes**, set optional minimum-width overrides. For example,
 `"sizes": {"md": "20px"}` on a typography token uses the theme’s md breakpoint.
 Scenes simulate 360 or 1280 CSS pixels with a 16px media-query baseline.
+
+The header shows the token you are changing, with its old and new value, in
+every view. Select it to open **Changes**. **Alloy appearance** switches the
+editor between Titanium, Graphite and High Contrast. The choice is saved in this
+browser and never changes your theme or its previews. On a phone, Studio shows
+one pane at a time and starts from the preview.
 
 Studio keeps the current theme and original comparison in browser storage
 under `alloy:studio:v1` for My project on main. Other branches use their own keys.

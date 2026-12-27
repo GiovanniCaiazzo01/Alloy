@@ -4,6 +4,9 @@ export const views = ["Overview", "Studio", "Components", "Graph", "Preview", "A
 export const scenes = ["Sign in", "Dashboard", "Marketing", "Command"];
 export const panels = ["library", "canvas", "inspector"];
 
+/** Titanium, Graphite and High Contrast, as the values of `data-studio-theme`. */
+export const appearances = ["light", "dark", "contrast"];
+
 export function usePreference<T>(name: string, fallback: T, valid: (value: T) => boolean) {
   const key = "alloy:workspace:" + name;
   const [value, set] = useState<T>(() => {

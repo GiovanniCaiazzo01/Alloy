@@ -1,5 +1,5 @@
 import type { VisualCause as Cause } from "./studioProtocol";
-import { ChevronRight } from "lucide-react";
+import { IconChevronRight } from "@tabler/icons-react";
 import { useRef, useState } from "react";
 import { usePreference } from "./preferences";
 import "./changes.css";
@@ -144,7 +144,7 @@ function Review({data,id,tr}:{data:Report;id:string;tr:Translate}) {
             {ranges.map((range,k) => <code key={k}>{k ? path[k-1] : tr("Use","Uso")} · {range}</code>)}
           </div>)}
           {paint && paint[0] !== paint[1] && <details>
-            <summary><ChevronRight aria-hidden="true"/>{tr("Background, text, border, opacity","Sfondo, testo, bordo, opacità")}</summary>
+            <summary><IconChevronRight aria-hidden="true"/>{tr("Background, text, border, opacity","Sfondo, testo, bordo, opacità")}</summary>
             <code>{paint[0] ?? "—"} → {paint[1] ?? "—"}</code></details>}
         </div>
         {!data.unstable && control(String(i),element)}
