@@ -231,6 +231,11 @@ test("press feedback reverses midway and reduced motion ends it", async ({ page 
   await expect(button).toHaveCSS("box-shadow", "none");
 });
 
+test("the return action never looks selected", async ({ page }) => {
+  await story(page, "workspace--return", "theme:light");
+  await expect(page.getByRole("button", { name: "Return to inspected element" })).toHaveCSS("background-color", "rgb(35, 36, 42)");
+});
+
 test.describe("touch", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 800 } });
   test("library rows and variants respond to a tap", async ({ page }) => {

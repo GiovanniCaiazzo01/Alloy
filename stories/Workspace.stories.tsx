@@ -61,6 +61,12 @@ function ComponentsFixture({ fixture }: { fixture: string }) {
       selected={selected} pick={pick} tr={plain} />} />;
 }
 
+/** Studio adds this action when a token was opened from an inspected element. */
+export const Return: StoryObj = {
+  render: () => <ProjectView page="Overview" back={() => {}} t={DEFAULT_PRESET} origin={DEFAULT_PRESET} current={home}
+    start="primary.500" change={() => {}} selected="primary.500" pick={() => {}} tr={plain} />,
+};
+
 export const ComponentLibrary: StoryObj = {
   render: (_, { globals }) => <ComponentsFixture key={globals.fixture} fixture={globals.fixture} />,
 };
