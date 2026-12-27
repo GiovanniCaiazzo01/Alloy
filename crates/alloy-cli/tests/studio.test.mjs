@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { chromium } from '@playwright/test'
+import { chromium, errors } from '@playwright/test'
 import { orbit } from '../src/inspect.ts'
 import { cli, launch, listen, studioPage } from './launch.mjs'
 
@@ -1591,6 +1591,16 @@ test('Orbit captures the new page when documents switch during a capture', {time
   assert.equal((await orbit({action:'click',id,x:10,y:10})).code,200)
   assert.equal((await orbit({action:'refresh',id})).code,200)
   assert.ok(Date.now()-start < 5000)
+  // A capture that never answers leaves time for another one.
+  prototype.screenshot = async function({timeout}) {
+    prototype.screenshot = screenshot
+    await this.evaluate(() => { location.href = '/' })
+    await delay(timeout ?? 8100)
+    throw new errors.TimeoutError('page.screenshot: Timeout exceeded.')
+  }
+  const recovered = await orbit({action:'refresh',id})
+  assert.equal(recovered.code,200)
+  assert.equal(recovered.body.image,image)
   // Without a new page the failure is real and ends the session.
   interrupt(async () => {})
   assert.equal((await orbit({action:'refresh',id})).code,502)
