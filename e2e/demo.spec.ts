@@ -21,7 +21,7 @@ test("Pages demo shows token impact and round-trips through standalone HTML offl
   await hex.press("Enter");
   await expect(button("Login")).toHaveCSS("background-color", "rgb(18, 52, 86)");
   await button("Graph").click();
-  await expect(button("primary.500 alias → background-brand-primary")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Path evidence" }).getByText("primary.500 → background-brand-primary")).toBeVisible();
   await button("Studio").click();
   await button("Export").click();
   await button("Alloy JSON").click();
