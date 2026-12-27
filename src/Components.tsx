@@ -95,10 +95,6 @@ export function Components({ t, registry, component, choose, source, selected, p
       {source}
       {(component === "RouteCard" || component === "Primary button") &&
         <Roles t={t} shown={component === "RouteCard" ? parts : parts.slice(0, 2)} selected={selected} pick={pick} tr={tr} />}
-      {component === "RouteCard" && <p>{tr(
-        "Closed has no filled button. Compact uses the brand color only for the status mark.",
-        "Chiuso non ha il pulsante pieno. Compatto usa il colore del marchio solo per il segno di stato.")}</p>}
-      {component === "Text styles" && <p>{tr("Select a style to edit it in Studio.", "Seleziona uno stile per modificarlo in Studio.")}</p>}
     </aside>
   </div>;
 }
@@ -118,8 +114,6 @@ function Variants({ item, tr }: { item: Definition; tr: Translate }) {
         <td>{values.join(", ")}</td>
       </tr>)}</tbody>
     </StudioTable> : <p>{tr("No variants found in the source.", "Nessuna variante trovata nel codice.")}</p>}
-    <p>{tr("This list comes from the source. To see the component rendered, open its page in Orbit.",
-      "L’elenco proviene dal codice. Per vedere il componente, apri la sua pagina in Orbit.")}</p>
   </div>;
 }
 

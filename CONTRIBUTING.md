@@ -19,7 +19,7 @@ additional terms.
 
 ## Reproduce Studio checks
 
-Use Node.js 24 and [the Rust workspace toolchain](README.md#rust-workspace).
+Use Node.js 24 and [the Rust workspace toolchain](docs/cli.md#rust-workspace).
 Run `npm ci` from the repository root. Full checks also need the Chromium
 build matching the locked Playwright version. With a populated offline cache
 and that browser already installed, use `npm ci --offline --ignore-scripts`.

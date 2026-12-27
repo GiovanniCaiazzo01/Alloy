@@ -86,7 +86,7 @@ unverified. The binaries are unsigned, so expect a warning on a downloaded copy.
 | --- | --- | --- |
 | Archive | No | Included |
 | npm or `npx` | No | 24+ on PATH for the launcher |
-| Cargo | 1.85+ to build | 24+ on PATH, or [CSS tokens only](README.md#open-a-project-without-nodejs) |
+| Cargo | 1.85+ to build | 24+ on PATH, or [CSS tokens only](docs/studio.md#open-a-project-without-nodejs) |
 
 If Node.js is missing, the npm launcher does not start. A Cargo installation
 opens Studio and indexes CSS tokens without Node.js. The full analysis needs
@@ -221,7 +221,7 @@ To try the tarball without a project, run
 `npx --yes --offline --package=./alloy-studio-1.0.0-linux-x64.tgz -- alloy-studio --help`.
 
 Open the printed private loopback URL in an existing browser.
-See [Cargo installation](README.md#private-release-candidates) for source builds.
+See [Cargo installation](docs/cli.md#private-release-candidates) for source builds.
 
 ### Private package recipes
 
@@ -333,12 +333,12 @@ install.
 
 1. Keep the previous verified installation. Back up the entire project,
    including untracked files and configuration. Export **Alloy JSON** for
-   each theme and branch using the [browser walkthrough](README.md#try-the-browser-demo).
+   each theme and branch using the [browser walkthrough](docs/studio.md#try-the-browser-demo).
    Keep these originals separate from any new exports.
 2. [Install alongside the old version](#use-a-candidate). Check that
    `alloy-studio --version` prints `alloy-studio 1.0.0`. Open a project copy
    first. Indexing reads existing files without migrating them. Review
-   [source edits and conflict handling](README.md#launch-local-studio)
+   [source edits and conflict handling](docs/studio.md#launch-local-studio)
    before writing to the original.
 3. Import each theme into a fresh branch and compare aliases and rendered
    values. Alloy JSON carries a theme. It omits project files, branch
@@ -350,7 +350,7 @@ install.
    may reject newer fields or formats.
 
 Studio 1.0 reads saved sessions whose theme and comparison both pass
-validation. Follow [session recovery](README.md#editing-and-recovering-a-studio-session)
+validation. Follow [session recovery](docs/studio.md#editing-and-recovering-a-studio-session)
 if saving pauses. Browser storage depends on the origin, including the port,
 which can change on each launch. Same-tab theme undo depends on matching
 session data. Source undo covers the last verified batch while the server
@@ -361,9 +361,9 @@ and check their schema version before consuming them.
 ### Compatibility within 1.x
 
 The supported installation interface covers `alloy-studio --help`,
-`--version` and [local launch](README.md#launch-local-studio). Keep these
+`--version` and [local launch](docs/studio.md#launch-local-studio). Keep these
 invocations and the ability to import valid 1.0 Alloy JSON themes across
-1.x updates. In version 1 [component reports](README.md#search-the-component-registry),
+1.x updates. In version 1 [component reports](docs/cli.md#search-the-component-registry),
 readers should tolerate additional fields. Removing required fields or
 changing their meaning requires a new schema version. Document incompatible
 changes and migration steps in the [changelog](CHANGELOG.md) before a major

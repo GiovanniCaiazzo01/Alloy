@@ -155,7 +155,7 @@ export function Transfer({
   if (title === "Presets")
     return (
       <>
-        <p>{txt("Start from a preset. Undo brings back your current document.")}</p>
+        <p>{txt("Undo brings back your current document.")}</p>
         {PRESETS.map((p) => (
           <button key={p.name} className="preset" onClick={() => apply(p)}>
             {p.name}
@@ -337,7 +337,6 @@ export function PaletteEditor({ scale, stored, apply }: {
     ["End chroma", chroma, adjust, 0, 0.4, 0.01, ""],
   ] as const;
   return <>
-    <p>{txt("Generate eleven shades around the anchor or edit individual colors.")}</p>
     <label className="field">{txt("Anchor step")}
       <select value={anchor} onChange={e => move(+e.target.value)}>
         {PRIMITIVE_STEPS.map(step => <option key={step}>{step}</option>)}

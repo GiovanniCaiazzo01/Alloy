@@ -67,7 +67,7 @@ export function Candidates({ root, ready, unavailable, post, applied }: {
     <dialog ref={dialog} aria-label="Review token candidates" className="source-editor">
       <button onClick={() => dialog.current?.close()}>Cancel</button>
       <h2>Token candidates</h2>
-      <p>Repeated values, most used first. Similar colors and roles stay separate. Select only the uses that mean the same thing.</p>
+      <p>Select only the uses that mean the same thing.</p>
       <p role="status">{unavailable || message || (busy ? "Working…" : "")}</p>
       {offer && !offer.candidates.length && <p>No repeated values found.</p>}
       {offer?.candidates.map(({ kind, role, name, value, contexts, uses, near }, i) => {
