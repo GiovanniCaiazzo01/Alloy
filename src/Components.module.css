@@ -1,0 +1,260 @@
+:global(.report):has(.atelier) {
+  padding-inline: 20px;
+  container-type: inline-size;
+}
+
+.atelier {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr) 290px;
+  border-top: 1px solid var(--line);
+}
+
+.atelier > * {
+  min-width: 0;
+  padding: var(--space-4);
+}
+
+.atelier h3,
+.atelier h4 {
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+.list {
+  border-right: 1px solid var(--line);
+  padding-left: 0;
+}
+
+.list h2 {
+  font-size: 1.25rem;
+  margin-bottom: var(--space-3);
+}
+
+.list h3 {
+  color: var(--muted);
+  font-size: var(--type-small);
+  margin-top: var(--space-2);
+}
+
+.list ul,
+.roles {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.list h3 + ul {
+  margin-top: 6px;
+}
+
+.list small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+/* Room for the focus ring inside the scrolling list. */
+.results {
+  max-height: 60dvh;
+  overflow: auto;
+  padding: 0 5px;
+  margin-inline: -5px;
+}
+
+.variants {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr));
+  gap: var(--space-4);
+  align-content: start;
+  justify-items: start;
+}
+
+.variants > * {
+  min-width: 0;
+}
+
+.variants > div {
+  width: 100%;
+}
+
+.variants h4 {
+  margin: 0 0 var(--space-2);
+}
+
+.head {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.variants .head h3 {
+  font-size: 1.4rem;
+  letter-spacing: -0.01em;
+}
+
+.wide {
+  grid-column: 1 / -1;
+}
+
+.wide > p {
+  margin-top: var(--space-3);
+}
+
+.details {
+  border-left: 1px solid var(--line);
+  padding-right: 0;
+  display: grid;
+  gap: var(--space-3);
+  align-content: start;
+}
+
+.roles li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0 var(--space-3);
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.roles li[data-selected] {
+  background: var(--selected);
+  box-shadow: inset 3px 0 var(--mark);
+}
+
+.roles button {
+  justify-self: end;
+  padding: var(--space-1);
+  text-align: end;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.value {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+@container (max-width: 900px) {
+  .atelier {
+    grid-template-columns: minmax(0, 1fr) 260px;
+  }
+  .list {
+    grid-column: 1 / -1;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    padding-inline: 0;
+  }
+  .variants {
+    padding-left: 0;
+  }
+  .results {
+    max-height: 40dvh;
+  }
+}
+
+@container (max-width: 620px) {
+  .atelier {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .variants,
+  .details {
+    padding-inline: 0;
+  }
+  .details {
+    border: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+
+@media (pointer: coarse) {
+  .roles button,
+  .list button {
+    min-height: 44px;
+  }
+}
+
+/* The sample product. Its surfaces are its own, the accents come from the theme. */
+.card {
+  --paper: #fff;
+  --card-ink: #1c2622;
+  --card-line: #d9d9d0;
+  --card-muted: #55605a;
+  display: grid;
+  gap: 9px;
+  padding: 13px;
+  border: 1px solid var(--card-line);
+  border-radius: 10px;
+  background: var(--paper);
+  color: var(--card-ink);
+  overflow-wrap: anywhere;
+}
+
+.card[data-dark] {
+  --paper: #18221e;
+  --card-ink: #eef4f0;
+  --card-line: #33413a;
+  --card-muted: #a9b8b0;
+}
+
+.cardTitle,
+.distance {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.cardTitle {
+  justify-content: space-between;
+}
+
+.state::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--mark-color);
+}
+
+.card svg {
+  width: 100%;
+  height: 46px;
+}
+
+.card path {
+  fill: none;
+  stroke: var(--profile);
+  stroke-width: 3;
+}
+
+.distance {
+  color: var(--card-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.action,
+.alternative {
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.action {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.alternative {
+  border-color: var(--card-line);
+  color: var(--card-muted);
+}

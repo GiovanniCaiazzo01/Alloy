@@ -59,7 +59,8 @@ permissions. Download or select the export text if copying is denied.
 Storage can be temporary or unavailable for local files and private windows.
 Keep the JSON to move between browsers, origins or file paths.
 
-The editor uses installed fonts and bundles Inter. Generated Tailwind CSS
+The editor bundles Inter. Code and values use Geist Mono if it is installed,
+or the system monospace font. Generated Tailwind CSS
 includes a Google Fonts import as text. Remove that import and supply a
 local font when using the CSS in an offline project.
 
@@ -798,6 +799,17 @@ keep the field when they save or export it. They do not show the source color, a
 start again from the hex of step 500. They also leave the field in place when you
 edit a shade, so this version drops it the next time it opens that theme. Merging
 the theme into another with an older version drops the field without a warning.
+
+### Inspect a component
+
+Open **Components** and search the library. **RouteCard** is a sample drawn with
+your theme, in four variants on a light or dark background. The panel beside it
+lists the role behind each part and marks those that follow the selected token.
+Choose a role to edit it in Studio.
+
+In [local Studio](#launch-local-studio), the library also lists project
+components with their file and the variants found in source. Studio does not
+render them there. Open their page in [Orbit](#local-frames) instead.
 
 ### JavaScript library
 

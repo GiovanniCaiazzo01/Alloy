@@ -25,6 +25,7 @@ export function Field({
     <label className="field">
       {label}
       <input
+        className={numeric ? "numeric" : undefined}
         value={draft ?? value}
         onChange={(e) => set(e.target.value)}
         onBlur={() => {
@@ -113,7 +114,7 @@ export function CopyButton({
   }, [state]);
   return (
     <Button
-      aria-label={label}
+      aria-label={txt(state) || label}
       title={txt(state) || label}
       onClick={async () => {
         try {

@@ -44,7 +44,7 @@
   background: var(--surface);
   box-shadow: 0 4px 16px #14151914, 0 0 0 1px var(--line);
 }
-.orbitFrame[data-selected=true] { outline: 2px solid var(--focus); z-index: 1; }
+.orbitFrame[data-selected=true] { outline: 3px solid var(--mark); z-index: 1; }
 .orbitFrame > button { width: 100%; justify-content: start; font-size: 13px; min-height: 44px; }
 .orbitFrame [data-handle] { cursor: move; touch-action: none; }
 .orbitPreview { height: 640px; overflow: auto; border-radius: 0 0 12px 12px; }
