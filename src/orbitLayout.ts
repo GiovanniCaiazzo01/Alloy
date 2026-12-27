@@ -14,10 +14,12 @@ export type Frame = {
 export type Layout = { frames: Frame[]; zoom: number; pan?: number[] };
 const first: Frame = { id: "first", x: 24, y: 24, width: 360, scene: "Dashboard", theme: "Light", completed: false };
 const initial: Layout = { frames: [first, { ...first, id: "second", theme: "Dark", x: 416 }], zoom: 1 };
+/** A project starts with its own app in the same arrangement. */
+const project: Layout = { ...initial, frames: initial.frames.map(f => ({ ...f, scene: local })) };
 
 export const layoutKey = (prefix: string) => "alloy:workspace:" + prefix + "orbit:1";
 
-export function restore(key: string): Layout {
+export function restore(key: string, connected = false): Layout {
   try {
     const data: Layout = JSON.parse(localStorage.getItem(key) ?? "null");
     if (data && Number.isFinite(data.zoom) && data.zoom >= .25 && data.zoom <= 2 &&
@@ -28,7 +30,7 @@ export function restore(key: string): Layout {
         && widths.includes(f.width) && [...scenes,local].includes(f.scene)
         && themes.includes(f.theme) && typeof f.completed === "boolean")) return data;
   } catch { /* Start in memory if browser storage is unavailable. */ }
-  return initial;
+  return connected ? project : initial;
 }
 
 /** Where a new frame goes: the end of the row. */

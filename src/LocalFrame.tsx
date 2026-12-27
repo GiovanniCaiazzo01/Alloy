@@ -19,7 +19,9 @@ async function send(token: string, action: OrbitAction): Promise<OrbitResult> {
   return result;
 }
 
-export default function LocalFrame({ token, workspace, shared, back, visible, width, dark, mode }: {
+export default function LocalFrame({ token, workspace, shared, back, demo, visible, width, dark, mode }: {
+  /** Show a built-in scene in this frame instead. */
+  demo: () => void;
   shared?: RoleDraft; back: () => void; token: string; workspace?: StudioEvent; visible: boolean; width: number; dark: boolean; mode: string;
 }) {
   const tr = useTranslate();
@@ -31,7 +33,8 @@ export default function LocalFrame({ token, workspace, shared, back, visible, wi
   const [simulation, simulate] = useState<Simulation>("none");
   const [previous, remember] = useState<AuditItem[]>();
   const [patch, review] = useState("");
-  const [url, setUrl] = useState("");
+  const [typed, setUrl] = useState<string>();
+  const url = typed ?? workspace?.page ?? "";
   const [result, setResult] = useState<OrbitResult>();
   const [name, setName] = useState("--primary-500");
   const [value, setValue] = useState("#028470");
@@ -133,12 +136,16 @@ export default function LocalFrame({ token, workspace, shared, back, visible, wi
       event.preventDefault();
       void update({action:"open", authorized:true, url, width, theme:dark ? "dark" : "light"});
     }}>
+      <h2>{tr("Open your app", "Apri la tua app")}</h2>
+      <p>{tr("Start its development server, then enter the address it prints.",
+        "Avvia il suo server di sviluppo, poi inserisci l’indirizzo che mostra.")}</p>
       <label>{tr("Local page or story URL", "URL della pagina o storia locale")}
-        <input required type="url" value={url} onChange={event => setUrl(event.target.value)} />
+        <input required type="url" placeholder="http://localhost:5173/" value={url} onChange={event => setUrl(event.target.value)} />
       </label>
       <p>{tr("Run a trusted local page in isolated Chromium. Clicks and keyboard checks can change server data. Moving the frame out of view pauses the page. Leaving Orbit closes the session, unless you follow a token to the graph.",
         "Apri una pagina locale attendibile in un Chromium isolato. Clic e controlli da tastiera possono modificare i dati del server. La pagina va in pausa quando il riquadro esce dalla vista. Uscire da Orbit chiude la sessione, a meno che tu non segua un token nel grafo.")}</p>
       <button className="solid" disabled={busy}>{tr("Authorize preview", "Autorizza anteprima")}</button>
+      <button type="button" disabled={busy} onClick={demo}>{tr("Use a demo scene", "Usa una scena demo")}</button>
     </form> : <>
       <form className="orbitTools" onSubmit={event => {
         event.preventDefault();

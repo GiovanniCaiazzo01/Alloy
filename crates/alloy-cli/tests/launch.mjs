@@ -25,8 +25,7 @@ export async function listen(t,server) {
   return 'http://127.0.0.1:'+server.address().port
 }
 
-export async function launch(t, {explicit = true, env = process.env, project, detached} = {}) {
-  const root = mkdtempSync(resolve('target/studio-'))
+export async function launch(t, {explicit = true, env = process.env, project, detached, root = mkdtempSync(resolve('target/studio-'))} = {}) {
   const write = (file, data) => writeFileSync(join(root,file), data)
   if (project) cpSync(project,root,{recursive:true})
   else write('theme.css', ':root { --ink: blue }')

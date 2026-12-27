@@ -282,7 +282,7 @@ test('Studio preserves edits and previous evidence when a local server stops', {
   await hex.fill('#6754ee')
   await hex.press('Enter')
   await button('Inspect local page').click()
-  await page.getByLabel('Page or story URL').fill(origin+'/iframe.html?id=button--save')
+  await page.getByLabel('Page or story URL',{exact:true}).fill(origin+'/iframe.html?id=button--save')
   await page.getByLabel('CSS selector').fill('button')
   assert.deepEqual(requests,[])
   const run = button('Authorize and inspect')
@@ -306,7 +306,7 @@ test('inspection evidence remains readable across fixture sizes', {timeout:45000
   const dialog = page.getByRole('dialog')
   for (const [data,count] of Object.entries({demo:2,worst:2,empty:0,one:1,huge:1000})) {
     const target = origin+'/fixture.html?data='+data
-    await page.getByLabel('Page or story URL').fill(target)
+    await page.getByLabel('Page or story URL',{exact:true}).fill(target)
     await page.getByRole('button',{name:'Authorize and inspect'}).click()
     await dialog.getByText(target,{exact:false}).first().waitFor({timeout:8000})
     assert.equal(await dialog.locator('strong').count(),count)
@@ -379,6 +379,51 @@ test('Studio traces a CSS token to the UTF-16 column of its alias reference', {t
   assert.match(await evidence.innerText(),/--ink → --action/)
   const href = 'vscode://file'+encodeURI(root)+'/theme.css:2:'+(alias.indexOf('var')+1)
   assert.equal(await evidence.getByRole('link').getAttribute('href'), href)
+})
+
+test('a project opens on its own app and suggests it again after a restart', {timeout:45000}, async t => {
+  const first = await launch(t)
+  const {root} = first
+  const visits = []
+  const app = await listen(t,createServer((req,res) => {
+    visits.push(req.url)
+    res.setHeader('content-type','text/html')
+    res.end('<style>button{width:200px;height:80px}</style><button>Pay</button>')
+  }))
+  const page = await studioPage(t)
+  page.setDefaultTimeout(8000)
+  await page.goto(first.url.href)
+  const frames = page.locator('.orbitFrame')
+  const address = index => frames.nth(index).getByLabel('Local page or story URL')
+  await address(1).waitFor()
+  assert.equal(await frames.count(),2)
+  assert.equal(await address(0).inputValue(),'')
+  await address(0).fill(app+'/shop?token=secret#pay')
+  await frames.first().getByText('Authorize preview').click()
+  await frames.first().getByText('Preview rebuilt').waitFor()
+  await page.waitForFunction(url => document.querySelectorAll('.orbitFrame')[1]
+    .querySelector('input[type=url]')?.value === url,app+'/shop')
+  assert.equal(readFileSync(join(root,'.cache/alloy/studio/page'),'utf8'),app+'/shop')
+  assert.equal(readFileSync(join(root,'.cache/alloy/studio/.gitignore'),'utf8'),'*\n')
+  // Refused and failed pages do not replace it.
+  const open = {type:'orbit',action:'open',authorized:true,width:360,theme:'light'}
+  assert.equal((await first.request({...open,url:'https://example.invalid/'})).status,403)
+  assert.equal((await first.request({...open,authorized:undefined,url:app+'/other'})).status,403)
+  assert.equal((await (await first.request()).json()).page,app+'/shop')
+
+  first.child.kill()
+  await page.goto('about:blank')
+  const count = visits.length
+  const second = await launch(t,{root})
+  await page.goto(second.url.href)
+  await address(0).waitFor()
+  assert.equal(await address(0).inputValue(),app+'/shop')
+  await delay(300)
+  assert.equal(visits.length,count,'a suggestion must not contact the server')
+  await frames.first().getByText('Use a demo scene').click()
+  await frames.first().getByRole('button',{name:/Dashboard/}).first().waitFor()
+  await frames.first().locator('.sample').waitFor()
+  assert.equal(await address(1).count(),1)
 })
 
 test('Orbit isolates local frames, clicks, inspects and discards CSS without writing source', {timeout:45000}, async t => {
@@ -775,7 +820,7 @@ test('the local page inspector returns from the graph with its capture', {timeou
   await page.getByText(/nodes indexed/).waitFor()
   await page.getByRole('button',{name:'Inspect local page'}).click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByLabel('Page or story URL').fill(origin)
+  await dialog.getByLabel('Page or story URL',{exact:true}).fill(origin)
   await dialog.getByRole('button',{name:'Authorize and inspect'}).click()
   await dialog.getByText('Open token --ink').click()
   const captured = await dialog.getByRole('region',{name:'Last successful inspection'}).locator('p').first().innerText()
@@ -1032,7 +1077,7 @@ test('rendered contrast rechecks light and dark suggestions and flags uncertain 
   await page.getByRole('button',{name:'Inspect local page'}).click()
   const panel = page.getByRole('region',{name:'Rendered state'})
   async function inspect(path,selector) {
-    await page.getByLabel('Page or story URL').fill(origin+path)
+    await page.getByLabel('Page or story URL',{exact:true}).fill(origin+path)
     await page.getByLabel('CSS selector').fill(selector)
     await page.getByRole('button',{name:'Authorize and inspect'}).click()
     await page.getByText(origin+path,{exact:false}).first().waitFor({timeout:8000})
@@ -1064,7 +1109,7 @@ async function inspector(t) {
   const evidence = page.getByRole('region',{name:'Last successful inspection'})
   const panel = page.getByRole('region',{name:'Rendered state'})
   async function inspect(url,theme = 'Light') {
-    await page.getByLabel('Page or story URL').fill(url)
+    await page.getByLabel('Page or story URL',{exact:true}).fill(url)
     await page.getByLabel('Preferred color scheme').selectOption(theme)
     await page.getByRole('button',{name:'Authorize and inspect'}).click()
     await evidence.locator('p').filter({hasText:url}).filter({hasText:'· '+theme.toLowerCase()}).first().waitFor({timeout:8000})
@@ -1350,7 +1395,7 @@ test('Studio compares observed paths with the index and keeps the selected token
   await open.click()
   const dialog = page.getByRole('dialog')
   const inspect = async path => {
-    await dialog.getByLabel('Page or story URL').fill(origin+path)
+    await dialog.getByLabel('Page or story URL',{exact:true}).fill(origin+path)
     await dialog.getByRole('button',{name:'Authorize and inspect'}).click()
     await dialog.getByRole('region',{name:'Last successful inspection'}).getByText(origin+path,{exact:true}).waitFor()
   }
@@ -1397,7 +1442,7 @@ test('matching token names cannot verify a different stylesheet', async t => {
   await page.getByText(/nodes indexed/).waitFor()
   await page.getByRole('button',{name:'Inspect local page'}).click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByLabel('Page or story URL').fill(origin)
+  await dialog.getByLabel('Page or story URL',{exact:true}).fill(origin)
   await dialog.getByRole('button',{name:'Authorize and inspect'}).click()
   await dialog.getByText('Last successful inspection').waitFor()
   assert.match(await dialog.innerText(),/Unknown provenance.*color/)
@@ -1420,7 +1465,7 @@ test('Studio checks a background alias and flags an inline custom property', asy
   await page.getByText(/nodes indexed/).waitFor()
   await page.getByRole('button',{name:'Inspect local page'}).click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByLabel('Page or story URL').fill(origin)
+  await dialog.getByLabel('Page or story URL',{exact:true}).fill(origin)
   const inspect = dialog.getByRole('button',{name:'Authorize and inspect'})
   await inspect.click()
   await dialog.getByText('<button>Save</button>').waitFor()

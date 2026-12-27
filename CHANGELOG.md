@@ -27,6 +27,7 @@ See the [entry conventions](CONTRIBUTING.md#changelog).
 
 ### Changed
 
+- A local project opens in Orbit with [your own app](README.md#local-frames) in a light and a dark frame instead of the demo dashboards. Studio suggests the last page you opened, also after a restart, and still asks for authorization each time.
 - Release candidates are [checked automatically](DISTRIBUTION.md#check-every-platform) only on Linux x64 and ARM64. macOS and Windows candidates can still be built and checked by hand.
 - `verify_css` returns findings in pages of 20 by default. Follow `nextOffset` to read the rest ([#109](../../issues/109)).
 - Studio’s [Components view](README.md#inspect-a-component) is a searchable library with the variants and theme roles of a sample RouteCard, plus the components of a local project. Yellow now marks only Alloy and the current selection, blue marks focus, links and actions, and pressing a control gives brief feedback that reduced motion turns off ([#91](../../issues/91)).

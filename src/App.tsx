@@ -230,7 +230,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage, a
   const [second, setSecond] = usePreference(prefix+"second", seconds[0], s => seconds.includes(s));
   const small = usePhone();
   const paired = split && (!small || panel === "second");
-  const [layout, arrange] = useState(() => restore(layoutKey(prefix)));
+  const [layout, arrange] = useState(() => restore(layoutKey(prefix), local?.event?.id === current.id));
   const [frame, chooseFrame] = usePreference(prefix+"frame", "", () => true);
   const place = useRef<number[]>(undefined);
   const [trial, attempt] = useState<Draft>();

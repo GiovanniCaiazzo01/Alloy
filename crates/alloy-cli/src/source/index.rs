@@ -21,30 +21,56 @@ fn engine() -> io::Result<String> {
     ))
 }
 
+/// Prepare a private folder in `.cache/alloy` in the workspace, or that folder
+/// itself. Links could lead outside it.
+pub fn folder(root: &Path, inside: Option<&str>) -> io::Result<PathBuf> {
+    let mut path = root.to_path_buf();
+    for part in [".cache", "alloy"].into_iter().chain(inside) {
+        path.push(part);
+        let mut folder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+        match folder.create(&path) {
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
+            _ => {}
+        }
+        if !fs::symlink_metadata(&path)?.is_dir() {
+            return Err(io::Error::other("expected a local cache directory"));
+        }
+    }
+    Ok(path)
+}
+
+/// Replace a private file in one step, so that an interrupted write or another
+/// process can never leave half of one.
+pub fn replace(path: &Path, parts: &[&str]) -> io::Result<()> {
+    let temporary = path.with_extension(random(8)?);
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let written = options.open(&temporary).and_then(|mut file| {
+        for part in parts {
+            file.write_all(part.as_bytes())?;
+        }
+        drop(file);
+        fs::rename(&temporary, path)
+    });
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written
+}
+
 pub struct Index {
     path: PathBuf,
     engine: String,
 }
 
 impl Index {
-    /// Prepare `.cache/alloy` in the workspace. Links could lead outside it.
     pub fn open(root: &Path) -> io::Result<Self> {
-        let mut path = root.to_path_buf();
-        for part in [".cache", "alloy"] {
-            path.push(part);
-            let mut folder = fs::DirBuilder::new();
-            #[cfg(unix)]
-            std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
-            match folder.create(&path) {
-                Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
-                _ => {}
-            }
-            if !fs::symlink_metadata(&path)?.is_dir() {
-                return Err(io::Error::other("expected a local cache directory"));
-            }
-        }
         Ok(Self {
-            path: path.join("graph"),
+            path: folder(root, None)?.join("graph"),
             engine: engine()?,
         })
     }
@@ -65,24 +91,7 @@ impl Index {
         (header == self.header(inputs, data)).then(|| data.into())
     }
 
-    /// Replace the record in one step, so that an interrupted write or another
-    /// scan can never leave half of one.
     pub fn write(&self, inputs: &[u8; 32], data: &str) -> io::Result<()> {
-        let temporary = self.path.with_extension(random(8)?);
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let written = options.open(&temporary).and_then(|mut file| {
-            file.write_all(self.header(inputs, data).as_bytes())?;
-            file.write_all(b"\n")?;
-            file.write_all(data.as_bytes())?;
-            drop(file);
-            fs::rename(&temporary, &self.path)
-        });
-        if written.is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
-        written
+        replace(&self.path, &[&self.header(inputs, data), "\n", data])
     }
 }
