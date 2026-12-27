@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 test("review moved and recolored elements independently with the keyboard", async ({page}) => {
+  // Each visual run starts its own browsers, which can exceed 30 seconds on a busy machine.
+  test.slow();
   const dir = await mkdtemp(join(tmpdir(),"alloy-changes-"));
   let edited = false;
   let moved = false;
