@@ -323,6 +323,99 @@ test("move the anchor, explain a contrast lock and repeat a P3 scale after reloa
   expect(await exported()).toEqual(first);
 });
 
+test("reopen a saved scale from its source color, repeat it and drop it after a manual edit", async ({ page }) => {
+  await page.waitForFunction(() => localStorage.getItem("alloy:studio:v1") !== null);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const field = (name: string) => page.getByLabel(name, { exact: true });
+  const choice = (name: string) => page.getByRole("combobox", { name, exact: true });
+  const theme = () => page.evaluate(() => JSON.parse(localStorage.getItem("alloy:studio:v1")!).theme);
+  const close = () => page.keyboard.press("Escape");
+  const color = "color(display-p3 1 0 0 / 0.5)";
+  const original = await theme();
+  expect(original).not.toHaveProperty("scaleSources");
+
+  await button("Edit palette").click();
+  await choice("Anchor step").selectOption("600");
+  await field("Source color").fill(color);
+  await page.getByLabel("Light end lightness").fill("0.98");
+  await page.getByLabel("Dark end lightness").fill("0.2");
+  await page.getByLabel("Hue shift").fill("12");
+  await page.getByLabel("End chroma").fill("0.1");
+  await choice("Contrast lock").selectOption("400");
+  await field("Lock background").fill("#000000");
+  await choice("Minimum contrast").selectOption("3");
+  await button("Generate shades").click();
+  // Settings changed after generating did not make these shades.
+  await page.getByLabel("Hue shift").fill("90");
+  await button("Apply palette").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const saved = await theme();
+  expect(saved.scaleSources).toEqual({ primary: {
+    color, anchor: 600, light: 0.98, dark: 0.2, hue: 12, chroma: 0.1,
+    lock: { step: 400, background: "#000000", minimum: 3 },
+  } });
+  async function exported() {
+    await button("Export").click();
+    const css = await field("Export output").inputValue();
+    await close();
+    return [...css.matchAll(/--color-primary-(\d+): (#\w+)/g)].map(([, step, hex]) => [step, hex]);
+  }
+  const first = await exported();
+  expect(first).toHaveLength(11);
+
+  await page.reload();
+  await button("Edit palette").click();
+  await expect(field("Source color")).toHaveValue(color);
+  await expect(choice("Anchor step")).toHaveValue("600");
+  await expect(page.getByLabel("Light end lightness")).toHaveValue("0.98");
+  await expect(page.getByLabel("Dark end lightness")).toHaveValue("0.2");
+  await expect(page.getByLabel("Hue shift")).toHaveValue("12");
+  await expect(page.getByLabel("End chroma")).toHaveValue("0.1");
+  await expect(choice("Contrast lock")).toHaveValue("400");
+  await expect(field("Lock background")).toHaveValue("#000000");
+  await expect(choice("Minimum contrast")).toHaveValue("3");
+  // Spoil every shade, so that only generating can bring the eleven values back.
+  for (const [step] of first) if (step !== "600") await field("Shade " + step).fill("#000000");
+  await button("Generate shades").click();
+  await button("Apply palette").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await exported()).toEqual(first);
+  expect(await theme()).toEqual(saved);
+
+  // The source follows its shades through history, also after a reload.
+  await button("Undo").click();
+  await expect.poll(theme).toEqual(original);
+  await page.reload();
+  await button("Redo").click();
+  await expect.poll(theme).toEqual(saved);
+
+  // Changing one shade in the inspector drops the source. Undo restores both.
+  await field("HEX").fill("#123456");
+  await field("HEX").press("Enter");
+  await expect.poll(async () => (await theme()).scaleSources).toBeUndefined();
+  await button("Undo").click();
+  await expect.poll(theme).toEqual(saved);
+
+  // Typing the anchor shade makes it the source color, and it no longer explains the others.
+  await button("Edit palette").click();
+  await field("Shade 600").fill("#336699");
+  await expect(field("Source color")).toHaveValue("#336699");
+  await button("Apply palette").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect.poll(async () => (await theme()).scaleSources).toBeUndefined();
+  await button("Edit palette").click();
+  await choice("Anchor step").selectOption("600");
+  await field("Source color").fill("#336699");
+  await button("Generate shades").click();
+  await button("Apply palette").click();
+  await expect.poll(async () => (await theme()).scaleSources?.primary.color).toBe("#336699");
+
+  await button("Delete selection").click();
+  await button("Confirm removal").click();
+  await expect.poll(async () => (await theme()).primitives.primary).toBeUndefined();
+  expect(await theme()).not.toHaveProperty("scaleSources");
+});
+
 test("generated notes explain a reversed end and clear after a manual edit", async ({ page }) => {
   const field = (name: string) => page.getByLabel(name, { exact: true });
   const generate = page.getByRole("button", { name: "Generate shades", exact: true });

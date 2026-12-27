@@ -922,8 +922,11 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage }:
       {modal && (
         <Modal title={txt(title)} close={() => open("")}>
           {modal === "Edit palette" ? (
-            <PaletteEditor scale={t.primitives[scale]} apply={values => {
-              if (edit(d => { d.primitives[scale] = values; })) {
+            <PaletteEditor scale={t.primitives[scale]} stored={t.scaleSources?.[scale]} apply={(values, source) => {
+              if (edit(d => {
+                d.primitives[scale] = values;
+                if (source) d.scaleSources = { ...d.scaleSources, [scale]: source };
+              })) {
                 warn("");
                 open("");
               }

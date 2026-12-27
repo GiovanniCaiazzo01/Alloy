@@ -7,6 +7,7 @@ import { IconX, IconCopy, IconDownload, IconCheck } from "@tabler/icons-react";
 import { PRESETS, PRIMITIVE_STEPS } from "./constants";
 import { generateExport, type ExportFormat } from "./utils/export";
 import { contrast, parse, steps, type Theme } from "./model";
+import type { ScaleSource } from "./types";
 
 export function Field({
   label,
@@ -288,32 +289,38 @@ export function Transfer({
 
 const minimums = [3, 4.5, 7];
 
-export function PaletteEditor({ scale, apply }: {
+export function PaletteEditor({ scale, stored, apply }: {
   scale: Record<number, string>;
-  apply: (next: Record<number, string>) => void;
+  stored?: ScaleSource;
+  apply: (next: Record<number, string>, source?: ScaleSource) => void;
 }) {
   const txt = useText();
   const [values, set] = useState(scale);
-  const [anchor, move] = useState(500);
+  // What generated the shades, not the settings still being edited. After a
+  // manual edit it no longer matches, and the engine drops it on save.
+  const [generated, remember] = useState(stored);
+  const [anchor, move] = useState(stored?.anchor ?? 500);
   // Moving the anchor keeps this color. It stays as authored until export.
-  const [authored, setSource] = useState(scale[500] ?? "");
-  const [light, lighten] = useState(0.96);
-  const [dark, darken] = useState(0.24);
-  const [hue, shift] = useState(0);
-  const [chroma, adjust] = useState(0.04);
-  const [locked, lock] = useState(0);
-  const [background, back] = useState("#ffffff");
-  const [minimum, demand] = useState(4.5);
+  const [authored, setSource] = useState(stored?.color ?? scale[500] ?? "");
+  const [light, lighten] = useState(stored?.light ?? 0.96);
+  const [dark, darken] = useState(stored?.dark ?? 0.24);
+  const [hue, shift] = useState(stored?.hue ?? 0);
+  const [chroma, adjust] = useState(stored?.chroma ?? 0.04);
+  const [locked, lock] = useState(stored?.lock?.step ?? 0);
+  const [background, back] = useState(stored?.lock?.background ?? "#ffffff");
+  const [minimum, demand] = useState(stored?.lock?.minimum ?? 4.5);
   const [notes, note] = useState<string[]>([]);
   const [problem, warn] = useState("");
   const source = authored.trim();
   const ratio = locked && values[locked] ? contrast(values[locked], background) : NaN;
   function generate() {
     try {
-      const { shades, warnings } = generateShades({
-        source, anchor, light, dark, hue, chroma,
+      const settings = {
+        anchor, light, dark, hue, chroma,
         lock: locked ? { step: locked, background: background.trim(), minimum } : undefined,
-      });
+      };
+      const { shades, warnings } = generateShades({ source, ...settings });
+      remember({ color: source, ...settings });
       set({ ...values, ...shades, ...(source.startsWith("#") && { [anchor]: source }) });
       note(warnings);
       warn("");
@@ -358,7 +365,7 @@ export function PaletteEditor({ scale, apply }: {
       </label>
       <label className="field">{txt("Minimum contrast")}
         <select value={minimum} onChange={e => demand(+e.target.value)}>
-          {minimums.map(value => <option key={value} value={value}>{value}:1</option>)}
+          {[...new Set([...minimums, minimum])].map(value => <option key={value} value={value}>{value}:1</option>)}
         </select>
       </label>
     </>}
@@ -382,6 +389,6 @@ export function PaletteEditor({ scale, apply }: {
         </label>
       ))}
     </div>
-    <button className="solid" onClick={() => apply(values)}>{txt("Apply palette")}</button>
+    <button className="solid" onClick={() => apply(values, generated)}>{txt("Apply palette")}</button>
   </>;
 }

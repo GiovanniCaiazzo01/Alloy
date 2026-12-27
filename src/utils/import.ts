@@ -3,6 +3,7 @@ import type {
   DesignTheme,
   PrimitiveCollection,
   PrimitiveScale,
+  ScaleSource,
   SemanticToken,
   ThemeImportSummary,
   TypographyCollection,
@@ -36,7 +37,7 @@ const CONTAINER_SEGMENTS = new Set([
 type ImportedThemeData = Partial<
   Pick<
     DesignTheme,
-    "name" | "fontFamily" | "primitives" | "semantics" | "typography" | "breakpoints"
+    "name" | "fontFamily" | "primitives" | "semantics" | "typography" | "breakpoints" | "scaleSources"
   >
 >;
 
@@ -76,6 +77,7 @@ export function importThemeFromJson(
     semantics: directTheme.semantics ?? structuredTokens.semantics,
     typography: directTheme.typography ?? structuredTokens.typography,
     breakpoints: directTheme.breakpoints ?? structuredTokens.breakpoints,
+    scaleSources: directTheme.scaleSources,
   };
 
   const summary = buildImportSummary(importedTheme);
@@ -138,6 +140,7 @@ function mergeImportedTheme(
     semantics: nextSemantics,
     typography: importedTheme.typography ?? baseTheme.typography,
     breakpoints: importedTheme.breakpoints ?? baseTheme.breakpoints,
+    scaleSources: importedTheme.scaleSources ?? baseTheme.scaleSources,
   };
 }
 
@@ -262,6 +265,11 @@ function extractDirectThemeFields(source: Record<string, unknown>): ImportedThem
     semantics,
     typography: typographyResult?.tokens,
     breakpoints,
+    // Only shades written next to their source can match it. The engine checks each entry.
+    scaleSources: primitives && isRecord(source.scaleSources)
+      ? Object.fromEntries(Object.entries(source.scaleSources)
+        .map(([scale, entry]) => [normalizeSegment(scale), entry as ScaleSource]))
+      : undefined,
   };
 }
 

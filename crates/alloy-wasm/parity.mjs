@@ -44,6 +44,25 @@ requests.push(
   { op: 'inspect', source: await readFile('examples/brands/tokens.json', 'utf8'), context: { brand: 'sun', mode: 'dark' } },
 )
 
+const settings = { anchor: 600, light: 0.98, dark: 0.2, hue: 20, chroma: 0.1, lock: { step: 400, background: '#000000', minimum: 3 } }
+const sourced = (shades, source = {}) => JSON.stringify({ format: 'alloy/1', theme: {
+  ...JSON.parse(studio).theme, primitives: { primary: shades },
+  scaleSources: { primary: { color: 'color(display-p3 1 0 0 / 0.5)', ...settings, ...source } },
+} })
+// What the palette request above returns, pinned to notice a generator change that would drop saved sources.
+const shades = {
+  50: '#ffddea80', 100: '#ffd3e180', 200: '#ffc0cc80', 300: '#ffaab480', 400: '#ff949780', 500: '#ff525580',
+  600: '#ff000080', 700: '#d0000080', 800: '#8e000080', 900: '#51000080', 950: '#35000080',
+}
+requests.push(
+  { op: 'import', source: sourced(shades) },
+  { op: 'merge', source: sourced(shades), patch: '{"primitives":{"primary":{"300":"#abc"}}}' },
+  { op: 'import', source: sourced(shades, { hue: 200 }) },
+  { op: 'compile', source: sourced(shades), format: 'css' },
+  { op: 'compile', source: sourced(shades), format: 'json' },
+  { op: 'compile', source: sourced(shades, { color: 'red' }), format: 'json' },
+)
+
 const input = requests.map(r => JSON.stringify(r)).join('\n')
 const native = execFileSync('cargo', ['run', '--quiet', '--locked', '-p', 'alloy-engine', '--example', 'requests'], { input, encoding: 'utf8' })
   .trim().split('\n').map(line => JSON.parse(line))
@@ -80,7 +99,14 @@ for (const result of native.slice(24, 29)) {
   assert.equal(result.message, 'cycle: a -> b -> a')
   assert.deepEqual(result.span, { source: 0, start: 42, end: 58 })
 }
-assert.match(native.at(-1).content, /"message":"cycle: draft\.loop/)
+assert.match(native[30].content, /"message":"cycle: draft\.loop/)
+const [kept, edited, wrong, css, json, unknown] = native.slice(31)
+assert.equal(kept.content, sourced(shades))
+assert.equal(JSON.parse(edited.content).theme.scaleSources, undefined)
+assert.match(wrong.message, /invalid palette setting/)
+assert.doesNotMatch(css.content, /display-p3/)
+assert.equal(json.content, sourced(shades) + '\n')
+assert.match(unknown.message, /Unsupported source color/)
 console.log('Native fixtures passed')
 
 // The CLI prints text, so read it back into a library result.

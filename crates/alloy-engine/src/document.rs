@@ -1,3 +1,4 @@
+use crate::color::{Color, Endpoint, Lock, Scale};
 use crate::json::{self, Kind, Node, Result, Span};
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 
@@ -41,8 +42,9 @@ impl Document {
         let root = json::parse(text, 0)?;
         Self::from_root(root)
     }
-    pub(crate) fn from_root(root: Node) -> Result<Self> {
+    pub(crate) fn from_root(mut root: Node) -> Result<Self> {
         let tokens = read(&root)?;
+        scale_sources(&mut root)?;
         Ok(Self {
             root,
             tokens,
@@ -183,6 +185,115 @@ fn read(root: &Node) -> Result<Vec<Token>> {
     Ok(tokens)
 }
 
+/// The color a scale is generated from.
+pub(crate) fn source_color(node: &Node) -> Result<Color> {
+    Color::parse(node.text()?).ok_or(node.span.error("Unsupported source color. Use hex, color(srgb), color(display-p3), lab(), lch(), oklab() or oklch(). Percentages work only for lightness, RGB channels and alpha."))
+}
+
+/// Generation settings, spelled the same in a `palette` request and a stored source.
+pub(crate) fn scale_settings(node: &Node) -> Result<Scale> {
+    let number = |node: &Node, low: f64, high: f64| {
+        node.raw
+            .parse::<f64>()
+            .ok()
+            .filter(|n| (low..=high).contains(n))
+            .ok_or(node.span.error("invalid palette setting"))
+    };
+    let optional = |name, low, high, default| {
+        node.find(name)
+            .map_or(Ok(default), |node| number(node, low, high))
+    };
+    let step = |node: &Node| {
+        node.raw
+            .parse::<u16>()
+            .ok()
+            .filter(|step| crate::PRIMITIVE_STEPS.contains(step))
+            .ok_or(node.span.error("unknown scale step"))
+    };
+    let hue = number(node.get("hue")?, -180., 180.)?;
+    let chroma = number(node.get("chroma")?, 0., 0.4)?;
+    let lock = match node.find("lock") {
+        None => None,
+        Some(node) => {
+            let background = node.get("background")?;
+            Some(Lock {
+                step: step(node.get("step")?)?,
+                background: Color::hex(background.text()?)
+                    .filter(|c| c.alpha() == 1.)
+                    .ok_or(background.span.error("expected an opaque hex background"))?,
+                minimum: number(node.get("minimum")?, 1., 21.)?,
+            })
+        }
+    };
+    Ok(Scale {
+        anchor: node.find("anchor").map_or(Ok(500), step)?,
+        light: Endpoint {
+            lightness: optional("light", 0., 1., 0.96)?,
+            chroma,
+            hue_shift: -hue,
+        },
+        dark: Endpoint {
+            lightness: optional("dark", 0., 1., 0.24)?,
+            chroma,
+            hue_shift: hue,
+        },
+        lock,
+    })
+}
+
+/// Validate the optional `scaleSources` and keep only those that still produce
+/// their scale. Whatever edits a shade or removes a scale, including versions of
+/// Alloy that ignore this field, leaves a source that no longer matches.
+fn scale_sources(root: &mut Node) -> Result<()> {
+    let theme = root.field_mut("theme")?;
+    let Some(sources) = theme.find("scaleSources") else {
+        return Ok(());
+    };
+    let mut kept = Vec::new();
+    for (key, source) in sources.object()? {
+        let scale = name(key)?;
+        if source.raw.len() > 1024 {
+            return Err(source.span.error("scale source exceeds 1024 bytes"));
+        }
+        // Stored settings must not depend on the defaults of a request.
+        for setting in ["anchor", "light", "dark"] {
+            source.get(setting)?;
+        }
+        let seed = source_color(source.get("color")?)?;
+        let settings = scale_settings(source)?;
+        let shades = theme.get("primitives")?.find(scale);
+        if shades.is_some_and(|shades| produces(settings, seed, shades)) {
+            kept.push(String::from(scale));
+        }
+    }
+    let Kind::Object(fields) = &mut theme.kind else {
+        unreachable!()
+    };
+    fields.retain_mut(|(key, value)| {
+        if key.text().ok() != Some("scaleSources") {
+            return true;
+        }
+        if let Kind::Object(sources) = &mut value.kind {
+            sources.retain(|(key, _)| key.text().is_ok_and(|k| kept.iter().any(|s| s == k)));
+        }
+        !kept.is_empty()
+    });
+    Ok(())
+}
+
+/// Whether every generated step has its exported color, however it is spelled.
+fn produces(settings: Scale, seed: Color, shades: &Node) -> bool {
+    let export = |color: Color| color.to_hex().value;
+    settings.generate(seed).is_ok_and(|generated| {
+        generated.into_iter().all(|(step, color)| {
+            shades
+                .find(&format!("{step}"))
+                .and_then(|shade| Color::hex(shade.text().ok()?))
+                .is_some_and(|shade| export(shade) == export(color))
+        })
+    })
+}
+
 fn name(node: &Node) -> Result<&str> {
     let s = node.text()?;
     if !s.starts_with(|c: char| c.is_ascii_alphabetic())
@@ -265,6 +376,15 @@ impl Document {
                     changed |= !value.array()?.is_empty();
                     merge_roles(theme.field_mut(field)?, value)?;
                 }
+                // Sources describe shades and are not tokens on their own.
+                "scaleSources" => match theme.field_mut(field) {
+                    Ok(sources) => overlay(sources, value, false)?,
+                    Err(_) => {
+                        if let Kind::Object(fields) = &mut theme.kind {
+                            fields.push((key.clone(), value.clone()));
+                        }
+                    }
+                },
                 "fontFamily" => *theme.field_mut(field)? = value.clone(),
                 _ => {}
             }
@@ -273,6 +393,7 @@ impl Document {
             return Err(patch.span.error("no supported tokens"));
         }
         let tokens = read(&root)?;
+        scale_sources(&mut root)?;
         Ok(Self {
             root,
             tokens,
@@ -396,7 +517,10 @@ fn normalize_patch(patch: &mut Node) -> Result<()> {
     };
     for (field, collection) in fields {
         match (field.text()?, &mut collection.kind) {
-            ("primitives" | "breakpoints" | "typography", Kind::Object(entries)) => {
+            (
+                "primitives" | "scaleSources" | "breakpoints" | "typography",
+                Kind::Object(entries),
+            ) => {
                 let mut names = BTreeMap::new();
                 for (key, token) in entries {
                     if field.text()? == "typography" {
