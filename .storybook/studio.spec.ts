@@ -110,11 +110,16 @@ test("tool selection responds during motion and tracks preference changes", asyn
 });
 
 test("workspace graph fits sparse, long and dense role lists", async ({ page }) => {
-  for (const [fixture, count] of [["Demo data", 2], ["Worst case", 3], ["Empty", 0], ["One", 1], ["1000 rows", 1000]] as const) {
+  // Each count includes the start node. A thousand roles start as one group.
+  for (const [fixture, count] of [["Demo data", 3], ["Worst case", 4], ["Empty", 1], ["One", 2], ["1000 rows", 2]] as const) {
     await page.setViewportSize({ width: 320, height: 740 });
     await story(page, "workspace--graph", `theme:dark;fixture:${fixture}`);
-    await expect(page.locator(".reportRow")).toHaveCount(count);
-    if (!count) await expect(page.getByText("No linked roles.")).toBeVisible();
+    await expect(page.locator(".impactNode")).toHaveCount(count);
+    if (fixture === "Empty") await expect(page.getByText("No links in this direction.")).toBeVisible();
+    if (fixture === "1000 rows") {
+      await page.getByRole("button", { name: /^surface Role × 1000/ }).press("Enter");
+      await expect(page.locator(".impactNode")).toHaveCount(1001);
+    }
     await checkFit(page);
     await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
     await checkFit(page);

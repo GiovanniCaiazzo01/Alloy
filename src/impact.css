@@ -53,14 +53,14 @@
   --boundary: #7d8192;
   --soft: #2b2d36;
   --muted: #b4b7c5;
-  --blue: #ffd873;
-  --selected: #3b3113;
+  --blue: #c1c5ff;
+  --selected: #473a12;
   --focus: #fff;
   --solid: #e9eaff;
   --solid-hover: #c5caff;
   --on-solid: #181920;
-  --trace: #ffc62b;
-  --on-trace: #221a00;
+  --mark: #ffc62b;
+  --on-mark: #221a00;
   color-scheme: dark;
   color: var(--ink);
   background: var(--surface);
@@ -78,10 +78,16 @@
   --line: #fff;
   --boundary: #fff;
   --muted: #fff;
+  --blue: #9fd0ff;
+  --selected: #403600;
   --focus: #0ff;
-  --trace: #ffea53;
-  --on-trace: #000;
+  --mark: #ffea53;
+  --on-mark: #000;
   border: 1px solid var(--line);
+}
+.impactTools button[aria-pressed=true] {
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--mark);
 }
 .impactField h3 {
   font-size: 1.2rem;
@@ -136,7 +142,7 @@
   min-height: 0;
   padding: .3em .8em;
   text-align: left;
-  border: 2px solid var(--trace);
+  border: 2px solid var(--mark);
   border-radius: 9px;
   background: var(--surface);
   color: var(--ink);
@@ -155,14 +161,14 @@
   white-space: nowrap;
 }
 .impact .impactNode.group {
-  box-shadow: 4px 4px 0 -1px var(--surface), 4px 4px 0 1px var(--trace);
+  box-shadow: 4px 4px 0 -1px var(--surface), 4px 4px 0 1px var(--mark);
 }
 .impact .impactNode.group.holds {
   background: var(--selected);
 }
 .impact .impactNode[aria-pressed=true] {
-  background: var(--trace);
-  color: var(--on-trace);
+  background: var(--mark);
+  color: var(--on-mark);
 }
 .impactNode[aria-pressed=true] small {
   color: inherit;
@@ -172,7 +178,7 @@
 }
 .impactLine {
   fill: none;
-  stroke: var(--trace);
+  stroke: var(--mark);
   stroke-width: .11;
 }
 .impactLine.on {
@@ -182,7 +188,7 @@
 .impactLine.observed { stroke-dasharray: 1 .25 .15 .25; }
 .impactLine.unknown { stroke-dasharray: .15 .3; }
 .impactDrawing marker path {
-  fill: var(--trace);
+  fill: var(--mark);
 }
 .impactLegend {
   display: flex;
