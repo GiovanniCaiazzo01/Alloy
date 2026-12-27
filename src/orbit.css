@@ -26,6 +26,7 @@
     scrollbar-width: thin;
   }
   .orbit > .orbitTools > * { flex-shrink: 0; }
+  .orbit > .orbitTools button { padding-inline: 6px; }
 }
 .orbitTools strong { margin-right: 8px; }
 .orbitTools select, .orbitTools input {

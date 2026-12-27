@@ -13,7 +13,7 @@ for (const width of [1440, 320]) {
       const button = (name: string) => page.getByRole("button", { name, exact: true });
       const visit = async (name: string) => {
         if (phone) await page.getByLabel("View", { exact: true }).selectOption(name);
-        else await button(name).click();
+        else await page.locator(".destinations").getByText(name, { exact: true }).click();
         await expect(page.locator(".studio")).toHaveAttribute("data-page", name);
       };
       if (!phone) {
@@ -52,6 +52,7 @@ for (const width of [1440, 320]) {
         await expect(page.locator(".library")).toHaveCSS("width","330px");
         await expect(page.locator(".inspector")).toHaveCSS("width","380px");
       }
+      await button("Scene").click();
       await expect(page.getByLabel("Preview scene")).toHaveValue("Dashboard");
       await expect(button("Interact")).toHaveAttribute("aria-pressed","true");
       await page.getByLabel("Language").selectOption("it");
@@ -108,6 +109,7 @@ test("drag both panel dividers and restore the matrix tab", async ({ page }) => 
     await page.mouse.move(target, bounds.y + 100, { steps: 4 });
     await page.mouse.up();
   }
+  await page.getByRole("button", { name: "Scene", exact: true }).click();
   await page.getByLabel("Toggle matrix").click();
   await page.reload();
   await expect(page.locator(".library")).toHaveCSS("width", "285px");
@@ -128,7 +130,7 @@ test("the draft stays in the header of every view and after a reload", async ({ 
   await hex.press("Enter");
   const draft = button("Draft primary.700 · #997602 → #654321 · 1 more");
   for (const name of ["Overview", "Components", "Graph", "Preview", "Audit", "Changes", "Studio"]) {
-    await button(name).click();
+    await page.locator(".destinations").getByText(name, { exact: true }).click();
     await expect(draft).toBeInViewport({ ratio: 1 });
   }
   await button("Focus mode").click();
@@ -166,6 +168,7 @@ test("one color drag is one undo action", async ({ page }) => {
 
 test("the appearance of Alloy is saved and never recolors the product", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByRole("button", { name: "Scene", exact: true }).click();
   const sample = page.locator(".sample");
   const paint = () => sample.evaluate(el => [el, ...el.querySelectorAll("*")].map(node => {
     const { color, backgroundColor, borderColor } = getComputedStyle(node);
@@ -194,6 +197,7 @@ test.describe("phone", () => {
   test("the product comes first and the inspector leads back to it", async ({ page }) => {
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     const panes = page.locator(".space > :visible");
+    await button("Scene").tap();
     await expect(button("Login")).toBeVisible();
     await expect(panes).toHaveCount(1);
     await button("Login").tap();

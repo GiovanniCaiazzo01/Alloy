@@ -23,18 +23,15 @@ The license does not cover the third-party material listed below, including
 ## npm dependencies
 
 The [lockfile](package-lock.json) records MIT for `@base-ui/react`, `@tabler/icons-react`, `react`, `react-dom`,
-`react-colorful`, `tailwindcss` and `@tailwindcss/vite`, and ISC for
-`lucide-react`. Preserve the applicable copyright and permission notices.
+`react-colorful`, `tailwindcss` and `@tailwindcss/vite`. Preserve the
+applicable copyright and permission notices.
 
-The installed `node_modules/lucide-react/LICENSE` also lists Feather-derived
-icons under MIT with credit to Cole Bemis. Preserve that notice alongside
-the ISC notice for Lucide Icons and Contributors when shipping those icons.
 The Inter package credits The Inter Project Authors in
 `node_modules/@fontsource-variable/inter/LICENSE`.
 
-Across all 346 dependency records in the lockfile, including development
+Across all 345 dependency records in the lockfile, including development
 and optional platform packages, the declared licenses are MIT (278),
-Apache-2.0 (19), MPL-2.0 (25), ISC (12), BSD-2-Clause (5), BSD-3-Clause (2),
+Apache-2.0 (19), MPL-2.0 (25), ISC (11), BSD-2-Clause (5), BSD-3-Clause (2),
 0BSD (1), BlueOak-1.0.0 (2), CC-BY-4.0 (1) and OFL-1.1 (1).
 
 Every web build collects the license texts of the packages it bundles, the

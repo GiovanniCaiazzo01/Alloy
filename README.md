@@ -191,13 +191,32 @@ the file has several definitions with the same name and context.
 Cancelling a scan keeps the selected source visible.
 
 In **Graph**, select a token from the palette or choose a start node.
-Follow **Consumers** downstream or **Dependencies** upstream. Arrows always
-point toward the consumer. Drag or scroll the map to pan. Zoom out for node
-names and in for full IDs and evidence types. Filter by text or result type.
-**List** keeps the same paths, filters and selection. Tab to a path and
-press Enter, then use **View evidence** to reach its source locations.
-Cycles end at the repeated node. Incomplete paths show the analyzer’s reason.
+Follow **Consumers** downstream or **Dependencies** upstream. Each node
+appears once, even when several paths reach it. Arrows always point toward
+the consumer. Line styles separate confirmed, observed, inferred and unknown
+links. Dashed boxes are routes that the start does not reach. They say **No path
+found** instead of **Not affected** when the index has gaps.
+
+Drag or scroll the map to pan. At 50% zoom, nodes of the same kind and area
+form groups. Open one to see its nodes, or zoom in for files and evidence.
+Graphs with more than 80 nodes start at 50%. Filter by text or result type to
+keep the matches and the paths that lead to them. Press Enter in the filter to
+select the first match.
+
+By keyboard, Tab to the map and use the arrow keys to pan it. Tab again to
+reach a node, then use the arrow keys to follow links, Enter to select or open
+a group and Escape to close the group. Press + or − to zoom and 0 to reset.
+**Map** and **List** share one Tab stop. Use the left and right arrow keys
+between them. **List** keeps the same nodes, filters and selection, and is the
+default on a phone. **View evidence** goes to the source location of every link between the
+start and the selected node. Nodes in a cycle or with incomplete analysis are
+labeled, and their evidence names the cycle or the analyzer’s reason.
 Locations without line information show the available file or byte range.
+
+Beside the map, a portable theme shows the scene open in **Studio**, and the
+RouteCard sample while it is selected in **Components**. For a
+project token, Graph shows its indexed value. Studio does not run project code,
+so open the page in Orbit to see it rendered.
 
 For local clients, the URL fragment is a per-launch token. Use it as a
 Bearer credential for `GET /api` (current state) and `POST /api` (JSON
@@ -212,10 +231,19 @@ Chromium installed to exercise both transports offline.
 
 ### Compare frames in Orbit
 
-Open **Orbit** from the workspace navigation. Start with the light and dark
-dashboards or choose a scene, viewport and initial component state for each
-frame. **Current** uses your open document. **Add frame** copies the selected
-settings, up to 24 frames.
+**Orbit** is the main area of Studio, between the token list and the inspector.
+Choose **Scene** beside it for a single preview or the color matrix. Start with
+the light and dark dashboards or choose a scene, viewport and initial component
+state for each frame. **Edit RouteCard in Orbit** in **Overview** adds a light
+and a dark RouteCard side by side. Frames show every edit you make in the
+inspector. **Current** uses your open document, while **Light** and **Dark** add
+your edits to the default themes. RouteCard always uses your document, on a light
+or dark background. **Add frame** copies the selected settings, up to 24 frames.
+
+**Second pane** splits the area. It shows the selected frame before your edits,
+**Audit** or **Changes**. Drag the divider or use the arrow keys on it. The split,
+its tab and **Focus mode** are saved for each branch. On a phone the second pane
+replaces the frame, and **Back to preview** returns to it.
 
 - In **Design**, drag a title or focus it and press the arrow keys. Shift
   moves in larger steps. Drag the dotted background to pan, scroll with a
@@ -224,9 +252,10 @@ settings, up to 24 frames.
   layout** stores frame settings, positions, zoom and pan in this browser for
   this branch. Previews unmount offscreen. Scenario steps still reach suspended dashboards.
 - **Interact** runs scene controls. **Inspect** shows the token behind a
-  scene action or heading. **Apply draft** previews one primitive color across
-  scenes that use it, including linked roles. **Discard** restores their original
-  colors. Drafts never enter the document, layout or export.
+  scene action or heading and selects it in the inspector. **Scene color** opens
+  a trial: **Apply draft** previews one primitive color across scenes that use it,
+  including linked roles. **Discard** restores their original colors. Trials never
+  enter the document, layout or export.
 
 #### Record an Orbit scenario
 
@@ -275,8 +304,8 @@ Restart the server, then select **Reload page** to open the authorized URL
 again. **Stop** closes a session at any time, even while the page is busy.
 Other frames keep their own browser, storage and origin.
 
-To compare one change across frames, choose a color under **Project role** and
-select **Preview in local frames**. Studio lists CSS variables from the
+To compare one change across frames, choose a color under **Project role**, below
+the token value in the inspector, and select **Preview in local frames**. Studio lists CSS variables from the
 workspace index that resolve to a color, with their alias path and source
 lines. Each visible frame shows the change or explains why it has none:
 

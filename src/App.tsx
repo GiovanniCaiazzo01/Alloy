@@ -1,5 +1,6 @@
 import { useLocalWorkspace } from "./useLocalWorkspace";
 import { FollowToken } from "./follow";
+import { SceneSample, TokenSample } from "./GraphSample";
 import { createContext, useContext } from "react";
 import { Language, useText } from "./language";
 import {
@@ -429,6 +430,9 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage, a
   const main = page === "Preview" ? "Scene" : stage;
   const inStage = page === "Studio" || page === "Preview";
   const chosen = layout.frames.find(f => f.id === frame) ?? layout.frames[0];
+  // A local page has no scene that Studio can draw itself.
+  const shown = main === "Orbit" && chosen.scene !== localPage ? chosen
+    : { scene, theme: "Current" as const, width: narrow ? 360 : 1280, completed: false };
   const projectRole = workspace && <ProjectRole registry={workspace.registry} value={draft || value}
     shared={projectDraft} share={setProjectDraft} open={layout.frames.some(f => f.scene === localPage)} tr={tr} />;
   function toggleSplit() {
@@ -541,7 +545,15 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage, a
               }
             }} />}
           workspace={workspace} start={impactStart}
-          change={node => {setImpactStart(node); setSource(undefined);}}
+          change={node => {
+            setImpactStart(node);
+            setSource(undefined);
+            if (!workspace && valid(node)) select(node);
+          }}
+          sample={node => workspace
+            ? <TokenSample registry={workspace.registry} node={node} openOrbit={() => navigate("Orbit")} tr={tr} />
+            : <SceneSample t={live} component={shown.scene === "RouteCard" ? "" : sample} scene={shown.scene}
+                narrow={shown.width === 360} node={node} pick={pick} tr={tr} />}
           page={page} selected={key} current={current} t={live} origin={origin}
           edit={() => {
             const next = withRouteCard(layout);
@@ -777,8 +789,7 @@ function Editor({ current, branches, seed, switchTo, language, changeLanguage, a
                   options={[["Original", "Originale"], ["Audit", "Verifica"], ["Changes", "Modifiche"]].map(([value, label]) =>
                     ({ value, label: tr(value, label) }))} />
               </div>
-              {second === "Original" ? <Original origin={origin} frame={main === "Orbit" ? chosen
-                : { scene, theme: "Current", width: narrow ? 360 : 1280, completed: false }} /> :
+              {second === "Original" ? <Original origin={origin} frame={main === "Orbit" ? chosen : shown} /> :
                 <div className="report"><Contents page={second} current={current} t={live} origin={origin} tr={tr} /></div>}
             </section>
           </>}

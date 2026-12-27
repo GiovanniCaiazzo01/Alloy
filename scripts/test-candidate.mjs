@@ -159,7 +159,7 @@ async function traceAndUndo(url,theme) {
     await search.fill('--ink')
     await search.press('Enter')
     const explorer = page.getByRole('region',{name:'Impact explorer'})
-    await expect(explorer.locator('ol button').first()).toHaveAccessibleName('--ink alias → --label')
+    await expect(explorer.getByRole('region',{name:'Path evidence'})).toContainText('--ink → --label')
     await click('Edit source')
     await page.getByLabel('--ink in theme.css').fill('red')
     await click('Preview changes')
