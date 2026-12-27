@@ -288,9 +288,19 @@ leaving Orbit to keep the scenario.
 
 #### Local frames
 
-In local Studio, select **Local page** and authorize a trusted loopback HTTP
-page or direct story URL per frame. Use different story URLs for component
-states. Chromium uses the selected viewport and preferred color scheme.
+In local Studio, a project opens with a light and a dark **Local page**
+frame. Start your app's development server, enter its address and select
+**Authorize preview** in each frame. **Use a demo scene** shows a built-in
+dashboard instead. In other frames, select **Local page** as the scene. A frame
+accepts a trusted loopback HTTP page or direct story URL. Use different story
+URLs for component states.
+
+Studio suggests the last page you opened, also after a restart, but every
+session needs a new authorization. The address is kept without its query and
+fragment in `.cache/alloy/studio` in the project, which Git ignores. Delete that
+directory to forget it. Story URLs are not kept.
+
+Chromium uses the selected viewport and preferred color scheme.
 Each session follows the network restrictions below. Clicks can cause side
 effects on the local server. Orbit takes a new screenshot after each click.
 Use **Refresh** for delayed updates. **Inspect** reads the element at the

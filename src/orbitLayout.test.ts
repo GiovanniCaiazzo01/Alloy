@@ -20,6 +20,12 @@ test("an edit reaches light and dark frames without replacing their other colors
   expect(frameTheme({ theme: "Dark", scene: "RouteCard" }, origin, now)).toBe(now);
 });
 
+test("a project starts with its own app instead of the demo", () => {
+  expect(restore("nothing", true).frames.map(({ scene, theme, width, x }) => [scene, theme, width, x])).toEqual([
+    ["Local page", "Light", 360, 24], ["Local page", "Dark", 360, 416],
+  ]);
+});
+
 test("RouteCard frames are added once and aligned", () => {
   const added = withRouteCard(restore("nothing"));
   expect(added.layout.frames.map(({ scene, theme, x, y }) => [scene, theme, x, y])).toEqual([

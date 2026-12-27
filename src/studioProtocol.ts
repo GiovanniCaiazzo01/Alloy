@@ -11,6 +11,8 @@ export type StudioEvent = {
   /** Read from Git's files. Absent outside a repository or on a detached HEAD. */
   branch?: string
   revision?: string
+  /** The local page opened last in this project. Opening it still needs consent. */
+  page?: string
   registry?: Definition[]
   status: 'idle' | 'indexing' | 'linking' | 'ready' | 'cancelled' | 'error'
   stale: boolean

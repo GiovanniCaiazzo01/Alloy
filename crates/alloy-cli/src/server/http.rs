@@ -193,7 +193,7 @@ fn api(workspace: &Arc<Workspace>, request: &Request, reader: &mut impl Read) ->
     if let Ok(request) = &parsed {
         let kind = request.find("type").and_then(|kind| kind.text().ok());
         if matches!(kind, Some("inspect" | "orbit")) {
-            return workspace.inspect(&request.raw);
+            return workspace.inspect(request);
         }
     }
     workspace.dispatch(&body)

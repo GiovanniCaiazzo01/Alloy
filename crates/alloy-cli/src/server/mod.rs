@@ -23,6 +23,7 @@ use std::{
 mod git;
 pub(crate) mod hash;
 mod http;
+mod page;
 mod process;
 
 /// Schema of the workspace event shared by HTTP and WebSocket clients.
@@ -81,6 +82,8 @@ struct State {
     sequence: u64,
     status: &'static str,
     checkout: git::Checkout,
+    /// The local page opened last, to suggest in new frames.
+    page: Option<String>,
     registry: Option<String>,
     snapshot: Option<String>,
     /// The registry that belongs to `snapshot` while a scan replaces it.
@@ -136,6 +139,7 @@ impl Workspace {
         for (key, value) in [
             ("branch", &state.checkout.branch),
             ("revision", &state.checkout.revision),
+            ("page", &state.page),
         ] {
             if let Some(value) = value {
                 event += &format!(r#","{key}":{}"#, quote(value));
@@ -370,11 +374,33 @@ impl Workspace {
         answer(&reply)
     }
 
-    fn inspect(&self, request: &str) -> (u16, String) {
-        match self.ask(&format!(r#""type":"inspect","request":{request}"#)) {
-            Some(reply) => answer(&reply),
+    fn inspect(&self, request: &Json) -> (u16, String) {
+        match self.ask(&format!(r#""type":"inspect","request":{}"#, request.raw)) {
+            Some(reply) => {
+                let reply = answer(&reply);
+                let text = |key| request.find(key).and_then(|value| value.text().ok());
+                if reply.0 == 200 && text("type") == Some("orbit") && text("action") == Some("open")
+                {
+                    self.remember(text("url").and_then(page::address));
+                }
+                reply
+            }
             None => (503, format!(r#"{{"error":{}}}"#, quote(INSPECT_NEEDS_NODE))),
         }
+    }
+
+    /// Suggest this page from now on. Without a writable folder, only until exit.
+    fn remember(&self, page: Option<String>) {
+        let mut state = lock(&self.state);
+        if page.is_none() || page == state.page {
+            return;
+        }
+        if let (Some(page), Ok(())) = (&page, self.check_root()) {
+            let _ = page::write(&self.root, page);
+        }
+        state.page = page;
+        state.sequence += 1;
+        self.broadcast(&mut state);
     }
 
     /// Send one message to the helper, starting it on first use.
@@ -533,6 +559,7 @@ pub fn serve(root: &Path, html: &[u8]) -> io::Result<()> {
         state: Mutex::new(State {
             status: "idle",
             checkout: git::checkout(&root),
+            page: page::read(&root),
             ..State::default()
         }),
         gate: Mutex::default(),

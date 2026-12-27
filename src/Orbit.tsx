@@ -320,6 +320,7 @@ export default function Orbit({ theme, origin, prefix, token, workspace, back, l
               }}><IconGripHorizontal />{title(f,i,txt)}</button>
             <VisiblePreview>{visible =>
               f.scene===local ? token ? <LocalFrame key={f.theme+f.width} token={token} visible={visible} shared={shared} back={back}
+                demo={() => update({scene:"Dashboard"},i)}
                 workspace={workspace} width={f.width} dark={f.theme==="Dark"} mode={mode} /> : <p>{txt("Launch local Studio to authorize this frame.")}</p>
                 : visible && <div inert={mode==="Design"}>
                   <Scene orbit dark={f.theme==="Dark"} key={f.scene+f.completed} t={t} scene={f.scene} narrow={f.width===360}
